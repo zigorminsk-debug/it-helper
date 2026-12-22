@@ -9,13 +9,18 @@ jobs:
     env: { GH_TOKEN: '${{ github.token }}', N: '${{ matrix.n }}' }
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          set +e; sudo CI=true SHOW=1 bash tests/test.sh > log.txt 2>&1; echo "код $?"; tail -3 log.txt
+      - run: shellcheck diag.sh tests/test.sh
+      - name: Образцы журналов и настоящие поломки
+        run: sudo CI=true SHOW=1 bash tests/test.sh
+      - if: failure()
+        run: |
+          set +e
           {
-            grep -E 'СБОЙ|nginx|bind' log.txt; echo "--- nginx"; pgrep -a nginx; ss -Hltnp | grep -E ':(80|443) '; sudo tail -5 /var/log/nginx/error.log
+            echo "образ $ImageVersion, после загрузки $(cut -d' ' -f1 /proc/uptime) с"; echo "--- nginx"; pgrep -a nginx; sudo ss -Hltnp | grep -E ':(80|443) '; sudo tail -5 /var/log/nginx/error.log; sudo journalctl -q --no-pager --since -5min -u nginx -u apache2 | tail -20
             echo "--- s_client"; for i in 1 2 3; do printf '' | timeout 6 openssl s_client -connect 127.0.0.1:443 -servername www.test.local > s.txt 2>&1; echo "код $?"; head -c 300 s.txt; openssl x509 -noout -enddate -checkhost www.test.local < s.txt; done
-            echo "--- файл"; sudo openssl x509 -noout -enddate -in /tmp/lab/web.pem; ls -la --time-style=full-iso /tmp/lab/*.pem; date
+            echo "--- файл"; sudo openssl x509 -noout -enddate -in /tmp/lab/web.pem; sudo ls -la --time-style=full-iso /tmp/lab; date
             grep -rhsE '^\s*(ssl_certificate|SSLCertificateFile|smtpd_tls_cert_file|ssl_cert)\b' /etc/nginx /etc/apache2/sites-enabled
-            echo "--- отчёт"; sudo python3 -c 'import json; r = json.load(open("/tmp/lab/out.json")); print(r["Skipped"], [(f["Key"], f["Title"], f["Seen"]) for f in r["Findings"] if "cert" in f["Key"]], r["Ok"])'
+            echo "--- отчёт"; sudo python3 -c 'import json; r = json.load(open("/tmp/lab/out.json")); print(r["Skipped"], [(f["Key"], f["Title"], f["Seen"]) for f in r["Findings"]], r["Ok"])'
+            echo "--- процессы"; ps -eo pid,lstart,args --sort=start_time | tail -40
           } > why.txt 2>&1
           jq -n --rawfile t why.txt --arg n "log-cert-$N" --arg s "$GITHUB_SHA" '{name: $n, head_sha: $s, status: "completed", conclusion: "neutral", output: {title: $n, summary: "проба", text: $t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
