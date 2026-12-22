@@ -65,14 +65,13 @@ function Write-Classic([string]$Log, [string]$Source, [int]$Id, [object[]]$Text)
 $star = @{ 'disk-timeout' = 'storahci'; rc4 = 'Kdcsvc' }   # чем заменить «любой источник»
 $plain = 0..24 | ForEach-Object { "поле$_" }
 $logs = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogNames()
-$t0 = (Get-Date).AddSeconds(-1)
 $samples = @(foreach ($r in $Rules) {
     foreach ($s in $r.ev.Keys) {
         $source = if ($s -ne '*') { $s } elseif ($star[$r.key]) { $star[$r.key] } else { 'MSSQLSERVER' }
         foreach ($id in $r.ev[$s]) { [pscustomobject]@{ Rule = $r; Source = $source; Id = $id; Min = [math]::Max(1, [int]$r.min); Data = $(if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $plain }); Why = 'не записалось' } }
     }
 })
-function Test-Written { Start-Sleep 3; foreach ($x in $samples | Where-Object Why) { if (@(Get-WinEvent -FilterHashtable @{ LogName = $x.Rule.log; ProviderName = $x.Source; Id = $x.Id; StartTime = $t0 } -ErrorAction SilentlyContinue).Count -ge $x.Min) { $x.Why = '' } } }
+function Test-Written { Start-Sleep 3; foreach ($x in $samples | Where-Object Why) { if (@(Get-Events $x.Rule.log "*[System[Provider[@Name='$($x.Source)'] and EventID=$($x.Id) and TimeCreated[timediff(@SystemTime) <= 600000]]]").Count -ge $x.Min) { $x.Why = '' } } }
 foreach ($x in $samples) {   # по описанию события, если оно есть
     try {
         $typed = (Get-WinEvent -ListProvider $x.Source -ErrorAction SilentlyContinue).Events | Where-Object { ($_.Id -band 0xFFFF) -eq $x.Id -and $_.Template -match '<data' }
