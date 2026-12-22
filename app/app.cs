@@ -1,0 +1,249 @@
+// Окно программы: показывает app.html во встроенном браузере Windows и запускает diag.ps1. Разбирает ответы и рисует всё страница.
+// Собирает build.ps1 компилятором, который есть в каждой Windows. Он знает только C# 5: без $"", ?. и nameof.
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        Application.EnableVisualStyles();
+        Application.Run(new MainWindow());
+    }
+    public static Stream Resource(string name) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(name); }
+}
+
+class MainWindow : Form
+{
+    readonly Browser browser = new Browser { Dock = DockStyle.Fill, AllowWebBrowserDrop = false, ScriptErrorsSuppressed = true };
+    readonly Bridge bridge;
+
+    public MainWindow()
+    {
+        Text = "IT Helper";
+        using (var s = Program.Resource("app.ico")) Icon = new Icon(s);
+        float scale;
+        using (var g = CreateGraphics()) scale = g.DpiX / 96;
+        var screen = Screen.PrimaryScreen.WorkingArea;
+        MinimumSize = new Size(Math.Min(screen.Width, (int)(960 * scale)), Math.Min(screen.Height, (int)(560 * scale)));
+        Size = new Size(Math.Min(screen.Width, (int)(1040 * scale)), Math.Min(screen.Height, (int)(820 * scale)));
+        StartPosition = FormStartPosition.CenterScreen;
+
+        bridge = new Bridge(this);
+        browser.ObjectForScripting = bridge;
+        browser.Navigating += delegate(object sender, WebBrowserNavigatingEventArgs e)
+        {
+            if (e.Url.Scheme == "about") return;   // сама страница
+            e.Cancel = true;
+            // Через Проводник, чтобы браузер не получил права администратора вместе с программой.
+            if (e.Url.Scheme == "https" || e.Url.Scheme == "http") Process.Start(Path.Combine(Environment.GetEnvironmentVariable("windir"), "explorer.exe"), "\"" + e.Url.AbsoluteUri + "\"");
+        };
+        browser.DocumentCompleted += delegate
+        {
+            // Масштаб экрана (125%, 150%) браузер сам не учитывает: 63 — OLECMDID_OPTICAL_ZOOM, 2 — без вопросов.
+            if (scale != 1) browser.ActiveXInstance.GetType().InvokeMember("ExecWB", BindingFlags.InvokeMethod, null, browser.ActiveXInstance, new object[] { 63, 2, (int)(scale * 100), null });
+            if (!true.Equals(browser.Document.InvokeScript("ready"))) MessageBox.Show(this, "Встроенный браузер Windows не показал страницу программы. Проверьте компьютер без неё: diag.cmd.", Text);
+            browser.Select();
+        };
+        browser.DocumentStream = Program.Resource("app.html");
+        Controls.Add(browser);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) { bridge.Stop(); bridge.Wait(); base.OnFormClosed(e); }
+
+    // Вызвать функцию страницы из любого потока.
+    public void Call(string function, string text)
+    {
+        try { BeginInvoke((Action)delegate { browser.Document.InvokeScript(function, new object[] { text }); }); }
+        catch (InvalidOperationException) { }   // окно уже закрыли
+    }
+}
+
+// Всё, о чём страница может попросить программу: в app.html это api.
+[ComVisible(true)]
+public class Bridge
+{
+    const int Remember = 300;   // столько проверок хранится
+    readonly MainWindow window;
+    readonly string history = Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "it-helper")).FullName;
+    Process engine;
+    Thread reader;
+
+    internal Bridge(MainWindow window)
+    {
+        this.window = window;
+        // Лишнее в истории: старые проверки и то, что осталось от прерванных.
+        var keep = Directory.GetFiles(history, "*.json").Select(Path.GetFileNameWithoutExtension).OrderByDescending(f => f).Take(Remember).ToArray();
+        foreach (var f in Directory.GetFiles(history).Where(f => !keep.Contains(Path.GetFileNameWithoutExtension(f)))) Try(() => File.Delete(f));
+    }
+
+    public string Host { get { return Environment.MachineName; } }
+    public int Build { get { return Assembly.GetExecutingAssembly().GetName().Version.Major; } }
+    public bool Elevated { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }
+
+    // ── Проверка ──
+
+    // Запускает diag.ps1 и передаёт странице его строки: engineLine — каждую, engineEnd — в конце. Возвращает имя проверки.
+    // На проверку в истории три файла: .log — строки diag.ps1, .html — отчёт, .json — краткий итог, его пишет страница.
+    public string Run(string windows, string linux, string user, string password, string days)
+    {
+        var id = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
+        var scripts = Unpack();
+        var start = new ProcessStartInfo(PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + Path.Combine(scripts, "diag.ps1") + "\" -Live -Days " + days
+            + " -Out \"" + FileOf(id, ".html") + "\"" + (windows == "" ? "" : " -ComputerName \"" + windows + "\"") + (linux == "" ? "" : " -Linux \"" + linux + "\""))
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory,
+            RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,
+            RedirectStandardError = true, StandardErrorEncoding = Encoding.GetEncoding(GetOEMCP())
+        };
+        if (user != "")
+        {   // В том же виде, что у ConvertFrom-SecureString: прочесть может только этот пользователь.
+            start.EnvironmentVariables["DIAG_USER"] = user;
+            start.EnvironmentVariables["DIAG_PASSWORD"] = BitConverter.ToString(ProtectedData.Protect(Encoding.Unicode.GetBytes(password), null, DataProtectionScope.CurrentUser)).Replace("-", "");
+        }
+        var p = engine = Process.Start(start);
+        var errors = new StringBuilder();
+        p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { errors.AppendLine(e.Data); };
+        p.BeginErrorReadLine();
+        reader = new Thread(delegate()
+        {
+            using (var log = new StreamWriter(FileOf(id, ".log")))
+                for (string line; (line = p.StandardOutput.ReadLine()) != null; )
+                    if (line.StartsWith("{")) { log.WriteLine(line); window.Call("engineLine", line); }
+            p.WaitForExit();
+            Try(() => Directory.Delete(scripts, true));
+            window.Call("engineEnd", errors.ToString().Trim());
+        });
+        reader.Start();
+        return id;
+    }
+
+    public void Stop()
+    {   // вместе со всем, что запустил diag.ps1: ssh, утилиты RAID
+        if (engine != null && !engine.HasExited)
+            Process.Start(new ProcessStartInfo(Tool("taskkill.exe"), "/T /F /PID " + engine.Id) { UseShellExecute = false, CreateNoWindow = true }).WaitForExit();
+    }
+    internal void Wait() { if (reader != null) reader.Join(10000); }
+
+    // Проверка идёт с правами администратора, поэтому подменить её файлы не должна даже программа того же пользователя без этих прав.
+    string Unpack()
+    {
+        var who = Elevated ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) : WindowsIdentity.GetCurrent().User;
+        var rights = new DirectorySecurity();
+        rights.SetOwner(who);
+        rights.SetAccessRuleProtection(true, false);
+        rights.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "it-helper-" + Guid.NewGuid().ToString("N")), rights).FullName;
+        foreach (var name in new[] { "diag.ps1", "diag.sh" })
+            using (var from = Program.Resource(name))
+            using (var to = File.Create(Path.Combine(folder, name))) from.CopyTo(to);
+        return folder;
+    }
+
+    // ── История ──
+
+    public string List() { return "[" + string.Join(",", Directory.GetFiles(history, "*.json").Select(File.ReadAllText)) + "]"; }
+    public string Read(string id) { return File.ReadAllText(FileOf(id, ".log")); }
+    public void Keep(string id, string summary) { File.WriteAllText(FileOf(id, ".json"), summary); }
+    public bool SaveReport(string id, string name)
+    {
+        using (var d = new SaveFileDialog { FileName = name, Filter = "Отчёт (*.html)|*.html" })
+        {
+            if (d.ShowDialog(window) != DialogResult.OK) return false;
+            File.Copy(FileOf(id, ".html"), d.FileName, true);
+            return true;
+        }
+    }
+    string FileOf(string id, string type) { return Path.Combine(history, id + type); }
+
+    // ── Прочее ──
+
+    public void Copy(string text) { Clipboard.SetDataObject(text, true, 10, 100); }   // буфер бывает занят другой программой, поэтому до 10 попыток
+
+    public void OpenConsole(string target, string user)
+    {
+        if (target.Contains("@")) Process.Start(Tool("cmd.exe"), "/k ssh " + target);
+        else if (target == "") Process.Start(PowerShell, "-NoExit");
+        else Process.Start(PowerShell, "-NoExit -Command \"Enter-PSSession -ComputerName '" + target + "'" + (user == "" ? "" : " -Credential '" + user.Replace("'", "''").Replace("\"", "") + "'") + "\"");
+    }
+
+    public void Elevate()
+    {
+        try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { Verb = "runas" }); window.BeginInvoke((Action)window.Close); }
+        catch (Win32Exception) { }   // в запросе прав нажали «Нет»
+    }
+
+    // Полный путь: иначе Windows сначала ищет программу рядом с it-helper.exe, а там может лежать чужая.
+    static string Tool(string name) { return Path.Combine(Environment.SystemDirectory, name); }
+    static string PowerShell { get { return Tool(@"WindowsPowerShell\v1.0\powershell.exe"); } }
+    static void Try(Action action) { try { action(); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    [DllImport("kernel32.dll")] static extern int GetOEMCP();
+}
+
+// На серверах с усиленной безопасностью Internet Explorer встроенный браузер запрещает странице сценарии и даже about:blank.
+// Страница здесь только своя, поэтому на вопрос браузера «что ей можно» отвечаем сами: всё.
+class Browser : WebBrowser
+{
+    protected override WebBrowserSiteBase CreateWebBrowserSiteBase() { return new TrustedSite(this); }
+
+    protected class TrustedSite : WebBrowserSite, IServiceProviderCom, IInternetSecurityManager
+    {
+        const int Ok = 0, NoInterface = unchecked((int)0x80004002), Default = unchecked((int)0x800C0011);   // Default — INET_E_DEFAULT_ACTION: решай сам
+
+        public TrustedSite(WebBrowser host) : base(host) { }
+
+        int IServiceProviderCom.QueryService(ref Guid service, ref Guid wanted, out IntPtr result)
+        {
+            result = IntPtr.Zero;
+            if (service != typeof(IInternetSecurityManager).GUID || wanted != typeof(IInternetSecurityManager).GUID) return NoInterface;
+            result = Marshal.GetComInterfaceForObject(this, typeof(IInternetSecurityManager));
+            return Ok;
+        }
+
+        int IInternetSecurityManager.MapUrlToZone(string url, out int zone, int flags) { zone = 0; return Ok; }   // 0 — этот компьютер
+        int IInternetSecurityManager.ProcessUrlAction(string url, int action, IntPtr policy, int size, IntPtr context, int contextSize, int flags, int reserved)
+        {
+            if (policy != IntPtr.Zero && size >= 4) Marshal.WriteInt32(policy, 0);   // 0 — URLPOLICY_ALLOW
+            return Ok;
+        }
+        int IInternetSecurityManager.SetSecuritySite(IntPtr site) { return Default; }
+        int IInternetSecurityManager.GetSecuritySite(out IntPtr site) { site = IntPtr.Zero; return Default; }
+        int IInternetSecurityManager.GetSecurityId(string url, IntPtr id, IntPtr size, IntPtr reserved) { return Default; }
+        int IInternetSecurityManager.QueryCustomPolicy(string url, ref Guid key, IntPtr policy, IntPtr size, IntPtr context, int contextSize, int reserved) { return Default; }
+        int IInternetSecurityManager.SetZoneMapping(int zone, string pattern, int flags) { return Default; }
+        int IInternetSecurityManager.GetZoneMappings(int zone, IntPtr list, int flags) { return Default; }
+    }
+}
+
+[ComImport, Guid("6d5140c1-7436-11ce-8034-00aa006009fa"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IServiceProviderCom
+{
+    [PreserveSig] int QueryService(ref Guid service, ref Guid wanted, out IntPtr result);
+}
+
+[ComImport, Guid("79eac9ee-baf9-11ce-8c82-00aa004ba90b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IInternetSecurityManager
+{
+    [PreserveSig] int SetSecuritySite(IntPtr site);
+    [PreserveSig] int GetSecuritySite(out IntPtr site);
+    [PreserveSig] int MapUrlToZone([MarshalAs(UnmanagedType.LPWStr)] string url, out int zone, int flags);
+    [PreserveSig] int GetSecurityId([MarshalAs(UnmanagedType.LPWStr)] string url, IntPtr id, IntPtr size, IntPtr reserved);
+    [PreserveSig] int ProcessUrlAction([MarshalAs(UnmanagedType.LPWStr)] string url, int action, IntPtr policy, int size, IntPtr context, int contextSize, int flags, int reserved);
+    [PreserveSig] int QueryCustomPolicy([MarshalAs(UnmanagedType.LPWStr)] string url, ref Guid key, IntPtr policy, IntPtr size, IntPtr context, int contextSize, int reserved);
+    [PreserveSig] int SetZoneMapping(int zone, [MarshalAs(UnmanagedType.LPWStr)] string pattern, int flags);
+    [PreserveSig] int GetZoneMappings(int zone, IntPtr list, int flags);
+}

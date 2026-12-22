@@ -2,7 +2,7 @@
 # Находит сбои на сервере Linux, называет вероятную причину и порядок ремонта.
 # Только читает, ничего не меняет. Нужны bash 4.2+ и права root: sudo bash diag.sh
 #
-#   --days N      за сколько дней читать журналы, по умолчанию 14
+#   --days N      за сколько дней читать журналы, по умолчанию 14, можно дробное: 0.5
 #   --seconds N   сколько секунд измерять нагрузку, по умолчанию 10
 #   --json        вывести JSON, его собирает в отчёт diag.ps1 -Linux пользователь@сервер
 #
@@ -12,6 +12,7 @@
 # Диск может быть переполнен, поэтому скрипт не создаёт временных файлов, в том числе через << и <<<.
 # shellcheck disable=SC1091,SC1112,SC2015,SC2016
 
+BUILD=0   # номер сборки подставляет build.ps1
 TABLES_CHECKED=2026-12-22   # когда сверяли сроки поддержки
 
 # Конец поддержки по данным endoflife.date: дистрибутив, версия, дата.
@@ -76,6 +77,7 @@ lines() { [[ $1 ]] && printf '%s\n' "$1" | wc -l || echo 0; }
 day() { date -d "@$1" +%d.%m.%Y; }
 days_to() { echo $(( ($(date -ud "$(date -d "@$1" +%F)" +%s) - $(date -ud "$(date -d "@$NOW" +%F)" +%s)) / 86400 )); }   # 0 — сегодня, меньше нуля — прошло
 when() { local d; d=$(date -d "@${1%.*}" +%d.%m); if [[ $d == "$TODAY" ]]; then date -d "@${1%.*}" 'сегодня в %H:%M' 2>/dev/null || date -d "@${1%.*}" '+сегодня в %H:%M'; else date -d "@${1%.*}" '+%d.%m в %H:%M'; fi; }
+span() { if (( PERIOD >= 86400 )); then echo "$(( (PERIOD + 43200) / 86400 )) дн."; elif (( PERIOD >= 7200 )); then echo "$(( (PERIOD + 1800) / 3600 )) ч"; else echo "$(( (PERIOD + 59) / 60 )) мин."; fi; }   # за какой срок читаем журналы
 times() { local n=$1; if (( n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) )); then echo "$n раза"; else echo "$n раз"; fi; }
 mem() { awk -v k="$1:" '$1 == k { printf "%.0f", $2 * 1024 }' /proc/meminfo; }
 size() { awk -v b="$1" 'BEGIN { g = b / 2^30; if (g >= 1024) printf "%.1f ТБ", g / 1024; else if (g >= 10) printf "%.0f ГБ", g; else if (g >= 1) printf "%.1f ГБ", g; else printf "%.0f МБ", b / 2^20 }' | tr . ,; }
@@ -346,7 +348,7 @@ rule() {
 }
 
 read_klog() {
-    if have journalctl; then journalctl -q --no-pager -o short-unix _TRANSPORT=kernel --since "-$DAYS days" 2>/dev/null | tail -n 60000
+    if have journalctl; then journalctl -q --no-pager -o short-unix _TRANSPORT=kernel --since "-$PERIOD seconds" 2>/dev/null | tail -n 60000
     else dmesg 2>/dev/null | sed "s/^/$(date +%s) - kernel: /" | tail -n 20000; fi
 }
 check_kernel() {
@@ -380,21 +382,21 @@ check_kernel() {
 check_boots() {
     [[ $CONTAINER == none ]] || return $NA
     local id bad='' n=0 ids last panic
-    panic=$(find /var/lib/systemd/pstore /sys/fs/pstore /var/crash -maxdepth 3 \( -name 'dmesg*' -o -name 'vmcore*' \) -mtime "-$DAYS" 2>/dev/null | first 4)
+    panic=$(find /var/lib/systemd/pstore /sys/fs/pstore /var/crash -maxdepth 3 \( -name 'dmesg*' -o -name 'vmcore*' \) -mmin "-$(( PERIOD / 60 + 1 ))" 2>/dev/null | first 4)
     [[ $panic ]] && found crit kernel-panic 'Ядро аварийно останавливалось (kernel panic)' "$panic" 'Сервер перезагрузился из-за ошибки ядра, драйвера или железа. Перед остановкой он сохранил журнал.' '' 'Откройте файл dmesg и найдите строку «Kernel panic» или «BUG»: рядом указан модуль.' 'Обновите ядро и этот драйвер. Разные модули каждый раз: проверьте память.'
     have journalctl || return $NA
     ids=$(journalctl --list-boots --no-pager 2>/dev/null | awk '$1 ~ /^-[0-9]+$/ { print $1 }' | sort -n | tail -8)
     if [[ ! $ids ]]; then
-        (( UPTIME < DAYS * 86400 )) && [[ ! -d /var/log/journal ]] && SKIPPED+=('Прошлые перезагрузки: журнал не переживает перезагрузку. Включите хранение: `mkdir -p /var/log/journal && systemctl restart systemd-journald`.')
+        (( UPTIME < PERIOD )) && [[ ! -d /var/log/journal ]] && SKIPPED+=('Прошлые перезагрузки: журнал не переживает перезагрузку. Включите хранение: `mkdir -p /var/log/journal && systemctl restart systemd-journald`.')
         return
     fi
     for id in $ids; do
         last=$(journalctl -b "$id" -n 1 -q --no-pager -o short-unix 2>/dev/null | cut -d. -f1)
-        (( $(num "$last") > NOW - DAYS * 86400 )) || continue
+        (( $(num "$last") > NOW - PERIOD )) || continue
         journalctl -b "$id" -n 60 -q --no-pager -o cat 2>/dev/null | grep -qE 'Journal stopped|Shutting down|systemd-shutdown|Reached target.*(Reboot|Power|Shut|Halt)|Received SIGTERM from PID 1' && continue
         bad+="${bad:+, }$(when "$last")"; (( n++ ))
     done
-    (( n )) && found "$( (( n >= 3 )) && echo crit || echo warn)" power 'Сервер останавливался аварийно' "$(times $n) за $DAYS дн.: $bad" 'Журнал обрывается без следов завершения работы: пропало питание, сервер завис или его сбросили.' 'https://access.redhat.com/articles/2642741' \
+    (( n )) && found "$( (( n >= 3 )) && echo crit || echo warn)" power 'Сервер останавливался аварийно' "$(times $n) за $(span): $bad" 'Журнал обрывается без следов завершения работы: пропало питание, сервер завис или его сбросили.' 'https://access.redhat.com/articles/2642741' \
         "$([[ $VIRT == none ]] && echo 'Проверьте журнал iDRAC, iLO или IPMI за это время (`ipmitool sel list`) и питание.' || echo 'Проверьте на хосте, не сбрасывали ли машину и не перезагружался ли сам хост.')" 'Прочитайте последние строки перед обрывом: `journalctl -b -1 -n 100`.' 'Чтобы поймать причину в следующий раз, включите kdump.'
 }
 
@@ -619,7 +621,7 @@ check_ssh() {
 
 collect_other() {   # частые ошибки, которых нет в базе: специалист должен их видеть
     have journalctl || return
-    journalctl -q --no-pager -o short-unix -p 3 --since "-$DAYS days" 2>/dev/null | tail -n 20000 | grep -vE ' (kernel|systemd|sshd|sshd-session|sudo)(\[[0-9]+\])?: ' |
+    journalctl -q --no-pager -o short-unix -p 3 --since "-$PERIOD seconds" 2>/dev/null | tail -n 20000 | grep -vE ' (kernel|systemd|sshd|sshd-session|sudo)(\[[0-9]+\])?: ' |
         awk 'NF > 3 { t = $1; s = $3; sub(/(\[[0-9]+\])?:$/, "", s); $1 = $2 = $3 = ""; x = substr($0, 4, 200); k = s x; gsub(/[0-9a-f]*[0-9][0-9a-f]*/, "#", k); n[k]++; last[k] = t; src[k] = s; txt[k] = x } END { for (k in n) if (n[k] >= 5) print n[k] "\t" last[k] "\t" src[k] "\t" txt[k] }' | sort -rn | first 6
 }
 
@@ -668,7 +670,7 @@ print_text() {
     (( n )) || printf '\nСбоев не найдено.\n'
     (( ${#SKIPPED[@]} )) && { printf '\n%sНе проверено%s\n' "$bold" "$off"; for s in "${SKIPPED[@]}"; do printf '   %s\n' "$s" | sed -E "$cmd"; done; }
     [[ $OTHER ]] && { printf '\n%sДругие частые ошибки в журнале%s\n' "$bold" "$off"; printf '%s\n' "$OTHER" | while IFS=$'\t' read -r c _ s x; do printf '   %s, %s: %s\n' "$(times "$c")" "$s" "$x"; done; }
-    printf '\n%sВ порядке: %d%s\n' "$dim" "${#OK[@]}" "$off"
+    printf '\n%sВ порядке: %d%s%s\n' "$dim" "${#OK[@]}" "$( (( BUILD )) && echo ". Сборка it-helper: $BUILD")" "$off"
     [[ $(date +%s) -gt $(date -d "$TABLES_CHECKED +6 months" +%s) ]] && printf 'Сроки поддержки сверялись %s. Обновите diag.sh.\n' "$TABLES_CHECKED"
     return 0
 }
@@ -679,7 +681,7 @@ prepare() {
     PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
     if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then export LC_ALL=C.UTF-8; else export LC_ALL=C; fi
     unset LANGUAGE; shopt -u patsub_replacement 2>/dev/null
-    DAYS=14 SECONDS_LOAD=10 JSON='' RAID_CARD='' LOAD='' CPU=0 OTHER='' KLOG=''
+    PERIOD=1209600 SECONDS_LOAD=10 JSON='' RAID_CARD='' LOAD='' CPU=0 OTHER='' KLOG=''
     NOW=$(date +%s); TODAY=$(date +%d.%m); HOST=$(uname -n); UPTIME=$(cut -d. -f1 /proc/uptime)
     OS="$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}"), ядро $(uname -r)"
     VIRT=$(systemd-detect-virt --vm 2>/dev/null)
@@ -706,13 +708,13 @@ main() {
     while (( $# )); do
         case $1 in
             --json) JSON=1 ;;
-            --days) DAYS=$(num "$2"); shift ;;
+            --days) PERIOD=$(awk -v d="$2" 'BEGIN { printf "%d", d * 86400 }'); shift ;;
             --seconds) SECONDS_LOAD=$(num "$2"); shift ;;
             *) echo 'Использование: sudo bash diag.sh [--days 14] [--seconds 10] [--json]' >&2; exit 64 ;;
         esac
         shift
     done
-    (( DAYS > 0 && SECONDS_LOAD > 0 )) || { echo 'Нужны целые числа больше нуля.' >&2; exit 64; }
+    (( PERIOD > 0 && SECONDS_LOAD > 0 )) || { echo 'Нужны числа больше нуля, для --seconds целое.' >&2; exit 64; }
     [[ $JSON ]] || echo 'Проверяю этот сервер. Обычно до минуты.' >&2
     (( EUID == 0 )) || SKIPPED+=('Скрипт запущен без прав root: SMART, часть журналов и чужие процессы не видны. Запустите через sudo.')
 
@@ -721,7 +723,7 @@ main() {
     check 'Число файлов (inode)' check_inodes
     check 'Здоровье дисков (SMART)' check_smart
     check 'RAID, ZFS, LVM' check_raid
-    check "Журнал ядра за $DAYS дн." check_kernel
+    check "Журнал ядра за $(span)" check_kernel
     check 'Разделы, сетевые папки, fstab' check_mounts
     check 'Аварийные перезагрузки' check_boots
     check 'Службы' check_units

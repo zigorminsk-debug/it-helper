@@ -1,0 +1,43 @@
+name: Проба окна
+on: push
+permissions: { contents: read, checks: write }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env: { GH_TOKEN: '${{ github.token }}', OS: '${{ matrix.os }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Проба
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'
+          $log = "$env:RUNNER_TEMP\log.txt"
+          & {
+            Add-Type -AssemblyName System.Windows.Forms
+            "экран: $([Windows.Forms.Screen]::PrimaryScreen.Bounds), сеанс $((Get-Process -Id $PID).SessionId), explorer: $(@(Get-Process explorer -EA 0).Count), интерактивный: $([Environment]::UserInteractive)"
+            powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Number 7
+            Get-Item dist\* | ForEach-Object { "$($_.Name) $($_.Length) $($_.VersionInfo.FileVersion) $($_.VersionInfo.FileDescription)" }
+            $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"; if (Test-Path $mp) { "Defender:"; & $mp -Scan -ScanType 3 -File (Resolve-Path dist\it-helper.exe).Path -DisableRemediation; "код $LASTEXITCODE" }
+            $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'
+            $z = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+            $show = { "IEHarden: $((Get-ItemProperty "$z\ZoneMap" -EA 0).IEHarden); зона 3: 1400=$((Get-ItemProperty "$z\Zones\3" -EA 0).1400) level=$((Get-ItemProperty "$z\Zones\3" -EA 0).CurrentLevel); зона 0: 1400=$((Get-ItemProperty "$z\Zones\0" -EA 0).1400)" }
+            & $show
+            $k = 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{A509B1A7-37EF-4b3f-8CFC-4F3A74704073}'
+            if (Test-Path $k) { "ESC: IsInstalled=$((Get-ItemProperty $k).IsInstalled), $((Get-ItemProperty $k).StubPath)"; Set-ItemProperty $k IsInstalled 1; Start-Process rundll32.exe 'iesetup.dll,IEHardenAdmin' -Wait; Start-Sleep 3; & $show }
+            else { 'ESC нет, запрещаю сценарии в зонах сам'; foreach ($i in 0, 3) { $null = New-Item "$z\Zones\$i" -Force; Set-ItemProperty "$z\Zones\$i" 1400 3 -Type DWord }; & $show }
+            '=== программа'
+            powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Exe "$PWD\dist\it-helper.exe" -Shots "$env:RUNNER_TEMP\shots"
+            '=== она же без своего менеджера безопасности'
+            $cs = Get-Content app\app.cs -Raw; Set-Content app\app.cs ($cs.Replace('return new TrustedSite(this);', 'return base.CreateWebBrowserSiteBase();')) -Encoding utf8BOM
+            powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out "$PWD\plain"
+            powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Exe "$PWD\plain\it-helper.exe" -Shots "$env:RUNNER_TEMP\plain"
+          } *>&1 | ForEach-Object { "$_" } | Tee-Object $log
+          function Post($Name, $Text) { @{ name = $Name; head_sha = $env:GITHUB_SHA; status = 'completed'; conclusion = 'neutral'; output = @{ title = $Name; summary = 'проба'; text = $Text } } | ConvertTo-Json -Depth 5 | gh api "repos/$env:GITHUB_REPOSITORY/check-runs" --input - --jq .id }
+          $t = Get-Content $log -Raw; Post "log-$env:OS" $t.Substring(0, [math]::Min(60000, $t.Length))
+          foreach ($d in 'shots', 'plain') { foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\$d\*.png" -EA 0) {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = [math]::Ceiling($b.Length / 65000)
+            for ($i = 0; $i -lt $n; $i++) { Post "img-$env:OS-$d-$($f.BaseName)-$($i + 1)of$n" $b.Substring($i * 65000, [math]::Min(65000, $b.Length - $i * 65000)) }
+          } }
+          exit 0

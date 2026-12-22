@@ -11,13 +11,15 @@
 .PARAMETER Credential
   Учётная запись для -ComputerName, если текущая не администратор на тех машинах.
 .PARAMETER Days
-  За сколько дней читать журналы событий.
+  За сколько дней читать журналы событий. Можно дробное: 0.5 — за 12 часов.
 .PARAMETER Seconds
   Сколько секунд измерять нагрузку.
 .PARAMETER Out
   Куда сохранить отчёт. По умолчанию рядом со скриптом.
 .PARAMETER Json
   Вывести результат в JSON вместо отчёта, например для мониторинга.
+.PARAMETER Live
+  Для программы it-helper.exe: по ходу проверки выводить строки JSON, каждую отдельно. Отчёт сохраняется как обычно.
 .EXAMPLE
   .\diag.ps1
 .EXAMPLE
@@ -30,11 +32,14 @@ param(
     [string[]]$ComputerName,
     [string[]]$Linux,
     [pscredential]$Credential,
-    [int]$Days = 14,
+    [double]$Days = 14,
     [int]$Seconds = 10,
     [string]$Out,
-    [switch]$Json
+    [switch]$Json,
+    [switch]$Live
 )
+
+$Build = 0   # номер сборки подставляет build.ps1
 
 # ═══ БАЗА ЗНАНИЙ ═══ Чтобы добавить правило, допишите запись по образцу соседних.
 
@@ -618,24 +623,32 @@ function Measure-Load([int]$Seconds, [int]$Cores) {
     [pscustomobject]@{ Cpu = [math]::Max(0, 100 * (1 - ($b.cpu.PercentProcessorTime - $a.cpu.PercentProcessorTime) / $time)); Apps = @($apps); Disks = @($disks) }
 }
 
+function Send($Line) {
+    # Строка JSON в UTF-8 мимо консоли: её кодировка нужна для чтения w32tm, vssadmin и других программ.
+    $b = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Line -Depth 7 -Compress) + "`n")
+    $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush()
+}
+
 # ═══ ПРОВЕРКА ОДНОГО КОМПЬЮТЕРА ═══
 
-function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
+function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
     $ErrorActionPreference = 'Stop'
     $now = Get-Date
     $found = New-Object Collections.Generic.List[object]
     $ok = New-Object Collections.Generic.List[string]
     $skipped = New-Object Collections.Generic.List[string]
     $state = @{ load = $null; other = @(); updated = $null }   # общее для проверок: у каждой своя область видимости
-    $since = "TimeCreated[timediff(@SystemTime) <= $($Days * 86400000)]"
+    $since = "TimeCreated[timediff(@SystemTime) <= $([long]($Days * 86400000))]"
+    $span = if ($Days -ge 1) { "$([math]::Round($Days)) дн." } elseif ($Days * 24 -ge 2) { "$([math]::Round($Days * 24)) ч" } else { "$([math]::Ceiling($Days * 1440)) мин." }
 
     function Found([hashtable]$f) {
+        if ($Live) { Send @{ Found = $f.title; Level = $f.level } }
         $found.Add([pscustomobject]@{ N = $found.Count; Key = $f.key; Level = $f.level; Title = $f.title; Seen = @($f.seen | Where-Object { $_ })
             Why = $f.why; Fix = @($f.fix | Where-Object { $_ }); Url = "$($f.url)"; After = $(if ($f.ContainsKey('cause')) { $f.cause } else { $CausedBy[$f.key] }) })   # пока ключи возможных причин, в конце — заголовок найденной
     }
     function Check([string]$Name, [scriptblock]$Do) {
         # Сбой одной проверки не мешает остальным, а попадает в раздел «Не проверено».
-        $n = $found.Count
+        $n = $found.Count; if ($Live) { Send @{ Step = $Name } }
         try { $out = & $Do; if ($found.Count -eq $n -and $out -notcontains $NA) { $ok.Add($Name) } } catch { $skipped.Add("${Name}: $("$($_.Exception.Message)".Trim())") }
     }
     function When($d) { if ($d.Date -eq $now.Date) { 'сегодня в {0:HH:mm}' -f $d } else { '{0:dd.MM} в {0:HH:mm}' -f $d } }
@@ -829,7 +842,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         if ($power) {
             $held = @($power | Where-Object { $_.Id -eq 41 -and $_.Properties[6].Value }).Count
             Found @{ key = 'power'; level = $(if ($power.Count -ge 3) { 'crit' } else { 'warn' }); title = 'Компьютер выключался без завершения работы'; url = $MSCrash
-                seen = "$(Times $power.Count) за $Days дн.: $(($power | Select-Object -First 4 | ForEach-Object { When $_.TimeCreated }) -join ', ')$(if ($power.Count -gt 4) { ' и раньше' })",
+                seen = "$(Times $power.Count) за ${span}: $(($power | Select-Object -First 4 | ForEach-Object { When $_.TimeCreated }) -join ', ')$(if ($power.Count -gt 4) { ' и раньше' })",
                     $(if ($held) { "Кнопку питания удерживали: $(Times $held). Значит, компьютер зависал." })
                 why = 'Синего экрана не было: пропало питание, компьютер завис или его выключили кнопкой.'
                 fix = $(if ($isVM) { 'ВМ: проверьте на хосте, не сбрасывали ли её и не перезагружался ли сам хост.' } else {
@@ -1349,7 +1362,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     # ── Журналы событий по базе знаний ──
     $known = @{}
     foreach ($g in $Rules | Group-Object { $_.log } | Where-Object { $_.Name -in $logs }) {
-        Check "Журнал «$($g.Name)» за $Days дн." {
+        Check "Журнал «$($g.Name)» за $span" {
             $want = @{}; foreach ($r in $g.Group) { foreach ($s in $r.ev.Keys) { $want[$s] = @($want[$s]) + $r.ev[$s] | Where-Object { $_ } } }
             $xml = foreach ($s in $want.Keys) { "<Select Path='$($g.Name)'>*[System[$(if ($s -ne '*') { "Provider[@Name='$s'] and " })($(($want[$s] | ForEach-Object { "EventID=$_" }) -join ' or ')) and $($since.Replace('<', '&lt;'))]]</Select>" }
             $which = @{}; $hits = @{}
@@ -1510,8 +1523,9 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
 @media(max-width:620px){.f{display:block}.f>div:first-child{margin-bottom:8px}}@media print{button,textarea{display:none}body{max-width:none}}
 </style></head><body>
 '@)
+    $by = if ($Build) { " it-helper, сборка $Build." }
     if ($many) {
-        $html += "<h1>Проверено машин: $($Results.Count)</h1><p class='sub'>$(Esc $one.When)</p>"
+        $html += "<h1>Проверено машин: $($Results.Count)</h1><p class='sub'>$(Esc $one.When).$by</p>"
         $same = @($Results | ForEach-Object { $r = $_; $r.Findings | Where-Object { $_.Level -ne 'info' -and $_.Key -ne 'offline' } | ForEach-Object { $_.Title -replace '\d+(?= дн)|(?<=: )\d+$', '…' } | Select-Object -Unique | ForEach-Object { [pscustomobject]@{ Title = $_; Host = $r.Host } } } | Group-Object Title | Where-Object Count -ge 2 | Sort-Object Count -Descending)
         if ($same) {
             $html += "<h2>Повторяется на нескольких машинах</h2><p class='sub'>Ищите общую причину: обновление, политика, DNS, коммутатор, хранилище.</p><div class='wide'><table><tr><th>Проблема</th><th class='n'>Машин</th><th>Где</th></tr>"
@@ -1523,7 +1537,7 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
         $html += '</table></div><h2>Подробно</h2>'
         $i = 0; $html += foreach ($r in $sorted) { $i++; "<details id='m$i'><summary>$(Esc $r.Host)</summary><p class='sub'>$(Esc $r.OS)</p>"; Format-Machine $r $i; '</details>' }
     } else {
-        $html += "<h1>$(Esc $one.Host)</h1><p class='sub'>$(Esc $one.OS)<br>Проверено $(Esc $one.When) за $($one.Took) с. Скрипт только читал и ничего не менял.</p><p>$(Tags (Get-Counts $one.Findings))</p>"
+        $html += "<h1>$(Esc $one.Host)</h1><p class='sub'>$(Esc $one.OS)<br>Проверено $(Esc $one.When) за $($one.Took) с. Скрипт только читал и ничего не менял.$by</p><p>$(Tags (Get-Counts $one.Findings))</p>"
         $html += Format-Machine $one 1
     }
     if ((Get-Date) -gt $TablesChecked.AddMonths(6)) { $html += "<p class='sub'>Сроки поддержки и коды ошибок сверялись $('{0:dd.MM.yyyy}' -f $TablesChecked). Обновите diag.ps1.</p>" }
@@ -1533,15 +1547,16 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
 # ═══ НЕСКОЛЬКО МАШИН ═══
 
 function New-Offline([string]$Name, [string[]]$Seen, [string[]]$Fix) {
-    [pscustomobject]@{ Host = $Name; OS = 'Нет связи'; When = '{0:dd.MM.yyyy HH:mm}' -f (Get-Date); Took = 0; Facts = @(); Load = $null; Other = @(); Ok = @(); Skipped = @()
+    [pscustomobject]@{ Host = $Name; Target = $Name; OS = 'Нет связи'; When = '{0:dd.MM.yyyy HH:mm}' -f (Get-Date); Took = 0; Facts = @(); Load = $null; Other = @(); Ok = @(); Skipped = @()
         Findings = @([pscustomobject]@{ N = 0; Key = 'offline'; Level = 'crit'; Title = 'Не удалось подключиться'; Seen = @($Seen | Where-Object { $_ }); Why = 'Проверка на этой машине не запускалась.'; Fix = $Fix; Url = ''; After = '' }) }
 }
 
-function Invoke-Fleet {
+function Invoke-Fleet {   # Target в результате — имя, по которому машину просили проверить: своё она может назвать иначе
     $ssh = @(foreach ($s in $Linux) {
         $sh = Join-Path $PSScriptRoot 'diag.sh'; if (-not (Test-Path -LiteralPath $sh)) { throw 'Рядом с diag.ps1 нужен diag.sh' }
         $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
-        $run = '"if [ $(id -u) != 0 ] && sudo -n true 2>/dev/null; then sudo -n bash -s -- --json; else bash -s -- --json; fi"'
+        $how = "--json --days $Days --seconds $Seconds"
+        $run = '"if [ $(id -u) != 0 ] && sudo -n true 2>/dev/null; then sudo -n bash -s -- HOW; else bash -s -- HOW; fi"'.Replace('HOW', $how)
         $job = [pscustomobject]@{ Name = $s; Out = $o; Err = $e; Proc = $null; Why = '' }
         try { $job.Proc = Start-Process ssh -ArgumentList '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', $s, $run -RedirectStandardInput $sh -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru -ErrorAction Stop }
         catch { $job.Why = "$($_.Exception.Message)" }   # нет клиента ssh или он сразу закрылся
@@ -1552,7 +1567,7 @@ function Invoke-Fleet {
         foreach ($c in $dead) {
             try { $null = [Net.Dns]::GetHostAddresses($c) } catch { New-Offline $c 'Имя не находится в DNS' "Проверьте имя и запись в DNS: ``nslookup $c``."; continue }
             $ping = try { "$((New-Object Net.NetworkInformation.Ping).Send($c, 1500).Status)" -eq 'Success' } catch { $false }
-            if ($ping) { New-Offline $c 'Отвечает на ping, но удалённое управление закрыто (порт 5985)' 'Включите WinRM на той машине: `Enable-PSRemoting -Force`, в домене — групповой политикой.', 'Или запустите `diag.cmd` прямо на ней.' }
+            if ($ping) { New-Offline $c 'Отвечает на ping, но удалённое управление закрыто (порт 5985)' 'Включите WinRM на той машине: `Enable-PSRemoting -Force`, в домене — групповой политикой.', 'Или запустите проверку прямо на ней.' }
             else { New-Offline $c 'Не отвечает ни на ping, ни на порт 5985' 'Проверьте, включена ли машина, питание и сеть.', 'Сервер: зайдите через iDRAC, iLO или консоль гипервизора.' }
         }
         $live = @($ComputerName | Where-Object { $_ -notin $dead })
@@ -1561,11 +1576,11 @@ function Invoke-Fleet {
             $a = @{ ComputerName = $live; ScriptBlock = $code; ArgumentList = $Days, $Seconds; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'bad' }
             if ($Credential) { $a.Credential = $Credential }
             $done = @{}
-            Invoke-Command @a | ForEach-Object { $done[$_.PSComputerName] = $true; "$_" | ConvertFrom-Json }
+            Invoke-Command @a | ForEach-Object { $done[$_.PSComputerName] = $true; $r = "$_" | ConvertFrom-Json; $r | Add-Member Target "$($_.PSComputerName)"; $r }
             foreach ($c in $live | Where-Object { -not $done[$_] }) {
                 $m = $bad | Where-Object { "$($_.TargetObject)" -eq $c -or "$($_.OriginInfo.PSComputerName)" -eq $c } | Select-Object -First 1
                 $why = "$($m.Exception.Message)".Trim()
-                New-Offline $c 'Машина на связи, но проверку не запустила', $why 'Нужны права администратора на той машине. Другая учётная запись: `-Credential (Get-Credential)`.', "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``."
+                New-Offline $c 'Машина на связи, но проверку не запустила', $why "Нужны права администратора на той машине. Другая учётная запись: $(if ($Live) { 'впишите её вместе с паролем на первой странице программы' } else { '`-Credential (Get-Credential)`' }).", "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``."
             }
         }
     }
@@ -1573,7 +1588,7 @@ function Invoke-Fleet {
         if ($j.Proc -and -not $j.Proc.WaitForExit(300000)) { $j.Proc.Kill(); $j.Why = 'Проверка не закончилась за 5 минут' }
         $r = try { Get-Content -LiteralPath $j.Out -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
         $why = "$(Get-Content -LiteralPath $j.Err -Raw)".Trim(); if (-not $why) { $why = $j.Why }
-        if ($r.Host) { $r } else { New-Offline $j.Name 'Проверка по SSH не удалась', $why "Проверьте вход по ключу: ``ssh $($j.Name)``. Пароль скрипт не спрашивает.", 'На сервере нужен bash, для полной проверки — root или sudo без пароля.' }
+        if ($r.Host) { $r | Add-Member Target $j.Name; $r } else { New-Offline $j.Name 'Проверка по SSH не удалась', $why "Проверьте вход по ключу: ``ssh $($j.Name)``. Пароль скрипт не спрашивает.", 'На сервере нужен bash, для полной проверки — root или sudo без пароля.' }
         Remove-Item -LiteralPath $j.Out, $j.Err -ErrorAction SilentlyContinue
     }
 }
@@ -1585,26 +1600,32 @@ if ($env:DIAG_TEST) { return }   # тесты подключают скрипт 
 # Через powershell -File список приходит одной строкой: «SRV1,SRV2».
 $ComputerName = @($ComputerName -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique); $Linux = @($Linux -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique)
 
+function Start-Check { if ($ComputerName -or $Linux) { Invoke-Fleet } else { Invoke-Diagnosis $Days $Seconds } }
+
 if ($Json) {   # одна машина — объект, несколько — массив
-    $results = @(if ($ComputerName -or $Linux) { Invoke-Fleet } else { Invoke-Diagnosis $Days $Seconds })
+    $results = @(Start-Check)
     if ($PSCommandPath) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { } }
     ConvertTo-Json -InputObject $(if ($results.Count -eq 1) { $results[0] } else { $results }) -Depth 6 -Compress
 } else {
-    if ($ComputerName -or $Linux) {
-        Write-Host "Проверяю машин: $($ComputerName.Count + $Linux.Count). Обычно до двух минут."
-        $results = @(Invoke-Fleet)
+    if ($Live) {
+        try {
+            if ($env:DIAG_USER) {   # пароль из окна программы, зашифрован для текущего пользователя
+                $Credential = New-Object pscredential $env:DIAG_USER, (ConvertTo-SecureString $env:DIAG_PASSWORD); Remove-Item Env:DIAG_PASSWORD
+            }
+            $results = @(Start-Check | ForEach-Object { Send @{ Result = $_; Ticket = ConvertTo-Ticket $_ }; $_ })
+        } catch { Send @{ Error = "$($_.Exception.Message)" }; exit 3 }
     } else {
-        Write-Host 'Проверяю этот компьютер. Обычно до минуты.'
-        $results = @(Invoke-Diagnosis $Days $Seconds)
-    }
-    foreach ($r in $results) {
-        Write-Host "`n$($r.Host)  $($r.OS)" -ForegroundColor White
-        foreach ($f in $r.Findings) {
-            Write-Host ('  {0,-11}' -f $LevelName[$f.Level]) -ForegroundColor @{ crit = 'Red'; warn = 'Yellow'; info = 'Gray' }[$f.Level] -NoNewline; Write-Host $f.Title
-            foreach ($s in $f.Seen) { Write-Host "             $s" -ForegroundColor DarkGray }
+        Write-Host $(if ($ComputerName -or $Linux) { "Проверяю машин: $($ComputerName.Count + $Linux.Count). Обычно до двух минут." } else { 'Проверяю этот компьютер. Обычно до минуты.' })
+        $results = @(Start-Check)
+        foreach ($r in $results) {
+            Write-Host "`n$($r.Host)  $($r.OS)" -ForegroundColor White
+            foreach ($f in $r.Findings) {
+                Write-Host ('  {0,-11}' -f $LevelName[$f.Level]) -ForegroundColor @{ crit = 'Red'; warn = 'Yellow'; info = 'Gray' }[$f.Level] -NoNewline; Write-Host $f.Title
+                foreach ($s in $f.Seen) { Write-Host "             $s" -ForegroundColor DarkGray }
+            }
+            if (-not $r.Findings) { Write-Host '  Сбоев не найдено' -ForegroundColor Green }
+            foreach ($s in $r.Skipped) { Write-Host "  Не проверено: $s" -ForegroundColor DarkYellow }
         }
-        if (-not $r.Findings) { Write-Host '  Сбоев не найдено' -ForegroundColor Green }
-        foreach ($s in $r.Skipped) { Write-Host "  Не проверено: $s" -ForegroundColor DarkYellow }
     }
     if (-not $Out) {
         $name = "diag-$(if ($results.Count -eq 1) { $results[0].Host } else { 'сводка' })-$('{0:yyyy-MM-dd_HHmm}' -f (Get-Date)).html"
@@ -1613,8 +1634,10 @@ if ($Json) {   # одна машина — объект, несколько — 
     }
     $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
     [IO.File]::WriteAllText($Out, (ConvertTo-Report $results), (New-Object Text.UTF8Encoding $true))
-    Write-Host "`nОтчёт: $Out"
-    if ([Environment]::UserInteractive -and -not $env:CI) { try { Invoke-Item -LiteralPath $Out } catch { } }
+    if (-not $Live) {
+        Write-Host "`nОтчёт: $Out"
+        if ([Environment]::UserInteractive -and -not $env:CI) { try { Invoke-Item -LiteralPath $Out } catch { } }
+    }
 }
 
 if ($PSCommandPath) {
