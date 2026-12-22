@@ -34,6 +34,6 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -Command '[Console]::OutputEncoding=[Text.Encoding]::UTF8; & .\b.ps1' > out.txt 2>&1 || true
       - name: report
         run: |
-          post(){ head -c 64000 "$2" | iconv -c -t utf-8 > cut.txt; gh api repos/${{ github.repository }}/check-runs -f name="$1" -f head_sha=${{ github.sha }} -f status=completed -f conclusion=neutral -f 'output[title]=x' -f 'output[summary]=x' -F 'output[text]=@cut.txt' --jq .id; }
+          post(){ head -c 64000 "$2" | iconv -c -f utf-8 -t utf-8 > cut.txt || true; gh api repos/${{ github.repository }}/check-runs -f name="$1" -f head_sha=${{ github.sha }} -f status=completed -f conclusion=neutral -f 'output[title]=x' -f 'output[summary]=x' -F 'output[text]=@cut.txt' --jq .id; }
           post "out-${{ matrix.os }}" out.txt
-          [ -f r.html ] && gzip -9c r.html | base64 -w0 > r.b64 && post "html-${{ matrix.os }}" r.b64
+          if [ -f r.html ]; then gzip -9c r.html | base64 -w0 > r.b64; post "html-${{ matrix.os }}" r.b64; fi
