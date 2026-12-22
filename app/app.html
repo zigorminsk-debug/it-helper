@@ -66,7 +66,7 @@ th { color: #56606b; font-size: 13px; font-weight: 600; }
 .toc .crit { border-color: #b3261e; }
 .toc .warn { border-color: #c98a2b; }
 .f { display: flex; padding: 20px 0; border-top: 1px solid #d9dee3; }
-.f:first-of-type { margin-top: 20px; }
+.f:first-of-type, .changes + .f { margin-top: 20px; }
 .f > div:first-child { flex: 0 0 116px; }
 .f > div:last-child { flex: 1 1 0%; min-width: 0; word-wrap: break-word; }
 .seen { margin: 0 0 8px; padding: 0; list-style: none; }
@@ -153,14 +153,15 @@ function tags(n) {
   return t.length ? t : el('b', { className: 'good' }, 'Сбоев не найдено');
 }
 function keyOf(r) { return String(r.Target || r.Host).toLowerCase(); }
+function unreachable(r) { return (list(r.Findings)[0] || {}).Key === 'offline'; }
 function same(f) { return f.Key + '|' + f.Title.replace(/\d+/g, '#'); }   // «через 5 дн.» и «через 4 дн.» — одна проблема
 function two(n) { return (n < 10 ? '0' : '') + n; }
 function stamp(id) { var m = /^(\d+)-(\d+)-(\d+)_(\d\d)(\d\d)(\d\d)/.exec(id); return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); }   // имя проверки — это время её начала
 function when(id) { var d = stamp(id), today = new Date().toDateString() === d.toDateString(); return (today ? 'сегодня' : two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear()) + ' в ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
 function machines(n) { return n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'машина' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'машины' : 'машин'); }
 function history() { return JSON.parse(api.List()).sort(function (a, b) { return a.id < b.id ? 1 : -1; }); }
-function before(head, key) {   // с чем сравнивать: после ремонта — с той проверкой, по которой чинили, иначе — с прошлой такой же полной
-  return history().filter(function (h) { return h.hosts[key] && (head.after ? h.id === head.after : h.id < head.id && !h.after); })[0];
+function before(head, key) {   // с чем сравнивать: после ремонта — с той проверкой, по которой чинили, иначе — с прошлой за такой же срок
+  return history().filter(function (h) { return h.hosts[key] && (head.after ? h.id === head.after : h.id < head.id && !h.after && h.days === head.days); })[0];
 }
 
 /* ── Начало ── */
@@ -204,7 +205,7 @@ function home(message, all) {   // all — показать всю истори�
 function start(names, after) {   // names пуст — этот компьютер; after — имя прошлой проверки, после которой чинили
   var days = parseFloat(String(form.days).replace(',', '.')), limit = days > 0 && days <= 365 ? days : 14;
   if (after) limit = Math.min(limit, Math.max((new Date() - stamp(after)) / 864e5, 1 / 1440));
-  run = { names: names, after: after, results: [], found: {}, steps: 0, began: new Date() };
+  run = { names: names, after: after, days: limit, results: [], found: {}, steps: 0, began: new Date() };
   try {
     run.id = api.Run(names.filter(function (n) { return n.indexOf('@') < 0; }).join(','), names.filter(function (n) { return n.indexOf('@') >= 0; }).join(','), form.user, form.password, limit.toFixed(5));
   } catch (e) { run = null; home('Проверка не запустилась: ' + e.message); return; }
@@ -241,11 +242,11 @@ function engineEnd(error) {   // вызывает программа: diag.ps1 �
   run = null; clearInterval(r.timer);
   if (!r.results.length) { home(r.stopped ? 'Проверка остановлена.' : 'Проверка не удалась. ' + (r.error || error || 'Причина неизвестна.')); return; }
   one = r.results[0].Result;
-  head = { id: r.id, title: r.results.length > 1 ? machines(r.results.length) + ': ' + r.results.map(function (x) { return x.Result.Target || x.Result.Host; }).join(', ') : one.Target || one.Host, after: r.after, names: r.names, n: { crit: 0, warn: 0, info: 0 }, hosts: {} };
+  head = { id: r.id, title: r.results.length > 1 ? machines(r.results.length) + ': ' + r.results.map(function (x) { return x.Result.Target || x.Result.Host; }).join(', ') : one.Target || one.Host, after: r.after, days: r.days, names: r.names, n: { crit: 0, warn: 0, info: 0 }, hosts: {} };
   r.results.forEach(function (x) {
     var n = count(x.Result.Findings);
     LEVELS.forEach(function (l) { head.n[l] += n[l]; });
-    head.hosts[keyOf(x.Result)] = list(x.Result.Findings).filter(function (f) { return f.Level !== 'info'; }).map(function (f) { return [same(f), f.Title]; });
+    if (!unreachable(x.Result)) head.hosts[keyOf(x.Result)] = list(x.Result.Findings).map(function (f) { return [same(f), f.Title]; });
   });
   view = { head: head, results: r.results };
   if (r.stopped) toast('Проверка остановлена'); else { api.Keep(r.id, JSON.stringify(head)); view.saved = true; }
@@ -293,12 +294,12 @@ function summary(view) {   // несколько машин
 }
 
 function machine(view, i) {
-  var r = view.results[i].Result, found = list(r.Findings), key = keyOf(r), id = view.head.id, names = r.Target ? [r.Target] : [], offline = found.length && found[0].Key === 'offline';
-  var old = view.saved ? before(view.head, key) : null, was = {}, now = {}, gone, fresh = 0, load = r.Load, linux = r.Target && r.Target.indexOf('@') >= 0;
+  var r = view.results[i].Result, found = list(r.Findings), key = keyOf(r), id = view.head.id, names = r.Target ? [r.Target] : [], offline = unreachable(r);
+  var old = view.saved && !offline ? before(view.head, key) : null, was = {}, now = {}, gone, fresh = 0, load = r.Load, linux = r.Target && r.Target.indexOf('@') >= 0;
   if (old) old.hosts[key].forEach(function (f) { was[f[0]] = true; });
   found.forEach(function (f) { now[same(f)] = true; });
   gone = old ? old.hosts[key].filter(function (f) { return !now[f[0]]; }) : [];
-  function isNew(f) { return old && f.Level !== 'info' && !was[same(f)]; }
+  function isNew(f) { return old && !was[same(f)]; }
   found.forEach(function (f) { if (isNew(f)) fresh++; });
 
   show([
@@ -309,8 +310,9 @@ function machine(view, i) {
     el('h1', null, r.Host),
     el('p', { className: 'sub' }, r.OS, el('br'), 'Проверено ' + when(id) + (r.Took ? ' за ' + r.Took + ' с.' : '.'), view.head.after ? ' В журналах только новое, после проверки ' + when(view.head.after) + '.' : ''),
     el('p', null, tags(count(found))),
-    old ? el('div', { className: 'changes', id: 'changes' }, 'По сравнению с прошлой проверкой (' + when(old.id) + '): ' + (gone.length || fresh ? 'больше не видно ' + gone.length + ', появилось ' + fresh + '.' : 'без изменений.'),
-      gone.map(function (f) { return el('div', null, '✓ ' + f[1]); })) : null,
+    old ? el('div', { className: 'changes', id: 'changes' }, 'По сравнению с прошлой проверкой (' + when(old.id) + '): ' + ([gone.length ? 'больше не видно: ' + gone.length : '', fresh ? 'появилось: ' + fresh : ''].filter(String).join(', ') || 'без изменений') + '.',
+      gone.map(function (f) { return el('div', null, '✓ ' + f[1]); }),
+      gone.length && list(r.Skipped).length ? el('div', null, 'Часть проверок не прошла, смотрите «Не проверено»: проблема могла остаться.') : null) : null,
     found.length > 5 ? el('ul', { className: 'toc' }, found.map(function (f) { return el('li', { className: f.Level }, button(f.Title, function () { document.getElementById('f' + f.N).scrollIntoView(); }, 'link')); })) : null,
     found.map(function (f) {
       return el('div', { className: 'f', id: 'f' + f.N },

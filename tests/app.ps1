@@ -102,7 +102,7 @@ Part 'Этот компьютер' {
 Part 'После ремонта' {
     $null = sc.exe delete diagtest; Invoke-Page "document.querySelectorAll('.history button')[0].click()"; $null = Wait-Result
     Click 'again'; Start-Sleep 1; $text = Wait-Result; Shot '4-after'
-    Want 'исправленное названо' ($text -match 'больше не видно' -and $text -match 'В журналах только новое') $text
+    Want 'исправленное названо' ($text -match '✓[^\n]*Проверочная служба' -and $text -match 'В журналах только новое') $text
 }
 Part 'Прошлые проверки' {
     Shot '5-history'; Invoke-Page "document.querySelectorAll('.history button')[1].click()"; $text = Wait-Result
@@ -118,7 +118,7 @@ Part 'Машины в сети' {
     Want 'подробности машины из сводки' ($text -match 'Windows' -and $text -notmatch 'Не удалось подключиться') $text
     Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'names' }; Type-In 'names' 'localhost'; Type-In 'password' 'неверный'
     Click 'fleet'; $text = Wait-Result; Shot '8-denied'
-    Want 'неверный пароль назван' ($text -match 'проверку не запустила') $text
+    Want 'неверный пароль назван, а проблемы не названы исправленными' ($text -match 'проверку не запустила' -and $text -notmatch '✓') $text
 }
 Part 'Закрытие во время проверки' {
     Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 2

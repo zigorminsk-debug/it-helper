@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          sudo CI=true SHOW=1 bash tests/test.sh > log.txt 2>&1; echo "код $?"; tail -3 log.txt
+          set +e; sudo CI=true SHOW=1 bash tests/test.sh > log.txt 2>&1; echo "код $?"; tail -3 log.txt
           {
             grep -E 'СБОЙ|nginx|bind' log.txt; echo "--- nginx"; pgrep -a nginx; ss -Hltnp | grep -E ':(80|443) '; sudo tail -5 /var/log/nginx/error.log
             echo "--- s_client"; for i in 1 2 3; do printf '' | timeout 6 openssl s_client -connect 127.0.0.1:443 -servername www.test.local > s.txt 2>&1; echo "код $?"; head -c 300 s.txt; openssl x509 -noout -enddate -checkhost www.test.local < s.txt; done
@@ -42,14 +42,3 @@ jobs:
             echo "--- отчёт"; sudo python3 -c 'import json; r = json.load(open("/tmp/lab/out.json")); print(r["Skipped"], [(f["Key"], f["Title"], f["Seen"]) for f in r["Findings"] if "cert" in f["Key"]], r["Ok"])'
           } > why.txt 2>&1
           jq -n --rawfile t why.txt --arg n "log-cert-$N" --arg s "$GITHUB_SHA" '{name: $n, head_sha: $s, status: "completed", conclusion: "neutral", output: {title: $n, summary: "проба", text: $t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
-  tag:
-    runs-on: ubuntu-24.04
-    permissions: { contents: write, checks: write }
-    env: { GH_TOKEN: '${{ github.token }}' }
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          { echo "--- API"; gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/probe-1 -f sha="$GITHUB_SHA"; echo "код $?"
-            echo "--- git push"; git push origin HEAD:refs/tags/probe-2; echo "код $?"
-            echo "--- убрать"; git push origin :refs/tags/probe-1 :refs/tags/probe-2; git ls-remote --tags origin; } > why.txt 2>&1
-          jq -n --rawfile t why.txt --arg s "$GITHUB_SHA" '{name: "log-tag", head_sha: $s, status: "completed", conclusion: "neutral", output: {title: "tag", summary: "проба", text: $t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
