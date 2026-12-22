@@ -95,8 +95,8 @@ Write-Classic 'Veeam Backup' 'Veeam MP' 190 @("Backup job 'Ночная копи
 '── Поломки'
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserver"
-$driver = 'Generic / Text Only'; try { Add-PrinterDriver -Name $driver } catch { $driver = @(Get-PrinterDriver)[0].Name }   # на ARM такого драйвера нет
-Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-Printer -Name 'Бухгалтерия' -DriverName $driver -PortName testport
+Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; try { Add-PrinterDriver -Name 'Generic / Text Only' } catch { }   # на ARM его нет, подойдёт любой другой
+foreach ($d in (Get-PrinterDriver).Name) { try { Add-Printer -Name 'Бухгалтерия' -DriverName $d -PortName testport; break } catch { } }
 Set-Content "$env:TEMP\dp.txt" "create vdisk file=`"$env:TEMP\t.vhd`" maximum=3000 type=expandable`r`nselect vdisk file=`"$env:TEMP\t.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick`r`nassign letter=T" -Encoding ASCII
 $null = diskpart /s "$env:TEMP\dp.txt"; $null = fsutil file createnew T:\big.bin 2950000000
 try {   # зеркало Storage Spaces из двух виртуальных дисков, затем один диск пропадает
@@ -105,17 +105,13 @@ try {   # зеркало Storage Spaces из двух виртуальных д�
     Start-Sleep 5
     $null = New-StoragePool -FriendlyName lab -StorageSubSystemFriendlyName 'Windows Storage*' -PhysicalDisks (Get-PhysicalDisk -CanPool $true | Where-Object { "$($_.BusType)" -eq 'File Backed Virtual' })
     $null = New-VirtualDisk -StoragePoolFriendlyName lab -FriendlyName 'Зеркало' -ResiliencySettingName Mirror -NumberOfDataCopies 2 -Size 2GB -ProvisioningType Fixed
-    & $dp "select vdisk file=`"$env:TEMP\s2.vhdx`"", 'detach vdisk' | Select-Object -Last 3 | ForEach-Object { "        diskpart: $_" }; Start-Sleep 5
-    if (-not (Get-VirtualDisk | Where-Object { "$($_.HealthStatus)" -ne 'Healthy' })) {
-        Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object FriendlyName -match 'Virtual Disk' | ForEach-Object { "        диск: $($_.FriendlyName) $($_.InstanceId)" }
-        Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object FriendlyName -match 'Msft Virtual Disk|Microsoft Virtual Disk' | Select-Object -Last 1 | Disable-PnpDevice -Confirm:$false; Start-Sleep 5
-    }
+    $null = Dismount-DiskImage -ImagePath "$env:TEMP\s2.vhdx"; Start-Sleep 5
     Get-VirtualDisk | ForEach-Object { "        массив: $($_.FriendlyName), $($_.HealthStatus), $($_.OperationalStatus -join '+'), $($_.DetachedReason)" }
-    Get-PhysicalDisk | ForEach-Object { "        диск: $($_.DeviceId) $($_.FriendlyName), $($_.BusType), $($_.HealthStatus), $($_.OperationalStatus -join '+')" }
 } catch { "        Storage Spaces: $($_.Exception.Message)" }
 $rest = 190 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; Start-Sleep ([math]::Max(5, $rest))   # в первые 3 минуты службы не проверяются
 
 $expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; backup = 'задание Veeam' }
+if (-not (Get-Printer -Name 'Бухгалтерия' -ErrorAction SilentlyContinue)) { $expect.Remove('printer'); '        принтер: нет подходящего драйвера' }
 $raw = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
 $one = $raw | ConvertFrom-Json
 foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key): $($r.title)" ($one.Findings.Title -contains $r.title) }
