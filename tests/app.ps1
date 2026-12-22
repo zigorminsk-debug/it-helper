@@ -34,7 +34,7 @@ public static class Page {   // страница встроенного брау
         if (dialog == IntPtr.Zero) return false;
         EnumChildWindows(dialog, delegate(IntPtr h, IntPtr p) { GetClassName(h, name, 99); if (name.ToString() == "Edit" && GetDlgCtrlID(h) == 1001) edit = h; if (name.ToString() == "Button" && GetDlgCtrlID(h) == 1) ok = h; return true; }, IntPtr.Zero);
         if (edit == IntPtr.Zero || ok == IntPtr.Zero) return false;
-        SendMessage(edit, 0x000C, IntPtr.Zero, file); PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero); return true;   // WM_SETTEXT, BM_CLICK
+        SendMessage(edit, 0x000C, IntPtr.Zero, file); PostMessage(dialog, 0x0111, (IntPtr)1, ok); return true;   // WM_SETTEXT, WM_COMMAND
     }
     public static void Shot(IntPtr window, string file) {
         Rect r; GetWindowRect(window, out r);
@@ -51,8 +51,9 @@ function Wait-For([string]$What, [scriptblock]$Do, [int]$Seconds = 20) {
     try { Shot 'error' } catch { }
     throw "не дождались: $What. На экране: $(try { Read-Page } catch { "ничего, $_" })"
 }
-function Start-App {
-    $script:app = Start-Process $Exe -PassThru
+function Start-App([switch]$Weak) {   # Weak — без прав администратора
+    if ($Weak) { $null = runas.exe /trustlevel:0x20000 "`"$Exe`""; $script:app = Wait-For 'программа без прав' { Get-Process it-helper -ErrorAction SilentlyContinue | Select-Object -First 1 } }
+    else { $script:app = Start-Process $Exe -PassThru }
     $null = Wait-For 'первая страница' { $app.Refresh(); $script:main = $app.MainWindowHandle; Test-Part 'local' } 60
 }
 function Shot([string]$Name) { [Page]::Shot($main, "$Shots\$Name.png") }
@@ -86,8 +87,7 @@ try {
     Click 'ticket'; Start-Sleep 1; $clip = [Windows.Forms.Clipboard]::GetText()
     Want 'текст для заявки' ($clip -match 'Проверочная служба' -and $clip -match 'Что делать:') $clip
     $file = "$env:TEMP\saved.html"; Click 'save'
-    $null = Wait-For 'окно «Сохранить как»' { [Page]::Save($app.Id, $file) }
-    $null = Wait-For 'сохранённый отчёт' { Test-Path $file }
+    $null = Wait-For 'сохранённый отчёт' { Start-Sleep 1; $null = [Page]::Save($app.Id, $file); Start-Sleep 1; Test-Path $file } 40
     Want 'сохранённый отчёт' ((Get-Content $file -Raw -Encoding UTF8) -match 'Проверочная служба')
     Click 'console'; $shell = Wait-For 'окно PowerShell' { Get-Child '-NoExit' }; Want 'кнопка «Открыть PowerShell»' $shell; $shell | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
@@ -118,6 +118,10 @@ try {
     Click 'brand'; Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 2
     $null = $app.CloseMainWindow(); $gone = $app.WaitForExit(20000)
     Want 'за собой ничего не оставляет' ($gone -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) "закрылась: $gone, проверок: $(@(Get-Child '-Live').Count), папок: $(@(Get-Item $garbage).Count)"
+
+    '── Без прав администратора'
+    Start-App -Weak; $text = Read-Page; Click 'local'; $result = Wait-Result; Shot '8-weak'
+    Want 'проверка без прав администратора' ($text -match 'без прав администратора' -and $result -match 'Проверено сегодня' -and $result -match 'Не проверено') "$text $result"
 } catch { Want 'программа' $false "$_"; $_.ScriptStackTrace }
 finally { if ($app -and -not $app.HasExited) { $app.Kill() } }
 
