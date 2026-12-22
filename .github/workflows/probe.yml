@@ -1,0 +1,27 @@
+name: Проба окна
+on: push
+permissions: { contents: read, checks: write }
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env: { GH_TOKEN: '${{ github.token }}', OS: windows-2025 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Проба
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'
+          $log = "$env:RUNNER_TEMP\log.txt"
+          & {
+            powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Number 1
+            powershell -NoProfile -ExecutionPolicy Bypass -File tests\test.ps1 | Select-Object -Last 8
+            powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1
+          } *>&1 | ForEach-Object { "$_" } | Tee-Object $log
+          function Post($Name, $Text) { @{ name = $Name; head_sha = $env:GITHUB_SHA; status = 'completed'; conclusion = 'neutral'; output = @{ title = $Name; summary = 'проба'; text = $Text } } | ConvertTo-Json -Depth 5 | gh api "repos/$env:GITHUB_REPOSITORY/check-runs" --input - --jq .id }
+          $t = Get-Content $log -Raw; Post "log-$env:OS" $t.Substring(0, [math]::Min(60000, $t.Length))
+          foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\shots\*.png" -EA 0) {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = [math]::Ceiling($b.Length / 65000)
+            for ($i = 0; $i -lt $n; $i++) { Post "img-$env:OS-$($f.BaseName)-$($i + 1)of$n" $b.Substring($i * 65000, [math]::Min(65000, $b.Length - $i * 65000)) }
+          }
+          exit 0

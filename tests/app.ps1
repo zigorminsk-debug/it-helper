@@ -111,9 +111,9 @@ Part 'Прошлые проверки' {
 Part 'Машины в сети' {
     Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
     $password = "Пароль-$([guid]::NewGuid())"; $null = New-LocalUser diagadmin -Password (ConvertTo-SecureString $password -AsPlainText -Force); Add-LocalGroupMember -SID S-1-5-32-544 -Member diagadmin
-    Type-In 'names' 'localhost\nnohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1'
+    Type-In 'names' 'localhost\nnohost.invalid\nroot@nohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1'
     Click 'fleet'; Start-Sleep 2; Shot '6-fleet-progress'; $text = Wait-Result; Shot '7-fleet'
-    Want 'сводка по двум машинам' ($text -match 'Проверено: 2 машины' -and $text -match 'nohost\.invalid[^\n]*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению|Сбоев не найдено)') $text
+    Want 'сводка по трём машинам' ($text -match 'Проверено: 3 машины' -and $text -match '(?m)^nohost\.invalid.*Не удалось подключиться' -and $text -match '(?m)^root@nohost\.invalid.*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению|Сбоев не найдено)') $text
     Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page
     Want 'подробности машины из сводки' ($text -match 'Windows' -and $text -notmatch 'Не удалось подключиться') $text
     Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'names' }; Type-In 'names' 'localhost'; Type-In 'password' 'неверный'
