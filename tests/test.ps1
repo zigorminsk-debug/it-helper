@@ -4,6 +4,7 @@ if (-not $env:CI) { throw 'Тест пишет в журналы Windows. Зап
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot; $diag = "$root\diag.ps1"; $failed = 0
 function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })" } }
+function Show($Findings) { if ($env:SHOW) { $Findings | ForEach-Object { "        [$($_.Level)] $($_.Title)$(if ($_.After) { " <- $($_.After)" })"; $_.Seen | ForEach-Object { "            $_" } } } }
 
 '── База знаний'
 $bad = $null; $null = [Management.Automation.Language.Parser]::ParseFile($diag, [ref]$null, [ref]$bad)
@@ -20,20 +21,42 @@ Want 'заголовки правил не повторяются' (-not $twice)
 $lost = @($CausedBy.Keys) + @($CausedBy.Values | ForEach-Object { $_ }) | Select-Object -Unique | Where-Object { $text -notmatch "key = '$_'" }
 Want 'ключи в таблице причин существуют' (-not $lost) ($lost -join ', ')
 
-'── Образцы событий'
+'── Образцы событий в настоящих журналах'
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Etw {
+    [StructLayout(LayoutKind.Sequential)] struct Desc { public ushort Id; public byte Version, Channel, Level, Opcode; public ushort Task; public ulong Keyword; }
+    [StructLayout(LayoutKind.Sequential)] struct Data { public ulong Ptr; public uint Size, Reserved; }
+    [DllImport("advapi32.dll")] static extern uint EventRegister(ref Guid id, IntPtr callback, IntPtr context, out long handle);
+    [DllImport("advapi32.dll")] static extern uint EventWrite(long handle, ref Desc d, uint n, [In] Data[] data);
+    [DllImport("advapi32.dll")] static extern uint EventUnregister(long handle);
+    public static uint Write(Guid provider, ushort id, byte version, byte channel, byte level, byte opcode, ushort task, ulong keyword, byte[][] fields) {
+        long h; uint r = EventRegister(ref provider, IntPtr.Zero, IntPtr.Zero, out h); if (r != 0) return r;
+        var d = new Desc { Id = id, Version = version, Channel = channel, Level = level, Opcode = opcode, Task = task, Keyword = keyword };
+        var data = new Data[fields.Length]; var pins = new GCHandle[fields.Length];
+        for (int i = 0; i < fields.Length; i++) { pins[i] = GCHandle.Alloc(fields[i], GCHandleType.Pinned); data[i].Ptr = (ulong)pins[i].AddrOfPinnedObject().ToInt64(); data[i].Size = (uint)fields[i].Length; }
+        r = EventWrite(h, ref d, (uint)data.Length, data); foreach (var p in pins) p.Free(); EventUnregister(h); return r;
+    }
+}
+'@
+$about = @{}
 function Write-Typed([string]$Source, [int]$Id, [hashtable]$Set = @{}) {
     # Поля берём из описания события. Текстовые заполняем их же именами: в отчёте видно, то ли поле показано.
-    $e = (Get-WinEvent -ListProvider $Source).Events | Where-Object { $_.Id -eq $Id -and $_.Template } | Sort-Object Version | Select-Object -Last 1
-    $data = New-Object Collections.Generic.List[object]
-    foreach ($d in ([xml]$e.Template).template.data) {
-        $v = $Set[$data.Count]
-        $data.Add($(switch -regex ($d.inType) {
-            'String' { "$(if ($null -ne $v) { $v } else { $d.name })" } 'GUID' { [guid]::NewGuid() } 'Int8|Boolean' { if ($_ -match 'Boolean') { [int]1 } else { [byte]1 } } 'UInt16' { [uint16]1 } 'Int16' { [int16]1 }
-            'Int32' { if ($_ -match 'U|Hex') { [uint32]$(if ($null -ne $v) { $v } else { 1 }) } else { [int]1 } } 'Int64|FILETIME|Pointer' { if ($null -ne $v) { [uint64]$v } else { [uint64]1 } } 'Float' { [single]1 } 'Double' { [double]1 }
-            'SYSTEMTIME' { , [byte[]]::new(16) } 'SID' { , [byte[]](1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0) } default { , [byte[]](1) }
-        }))
+    if (-not $about[$Source]) { $about[$Source] = @{ p = Get-WinEvent -ListProvider $Source; t = (wevtutil gp $Source /ge:true /gm:false) -join "`n" } }
+    $e = $about[$Source].p.Events | Where-Object { ($_.Id -band 0xFFFF) -eq $Id -and $_.Template } | Sort-Object Version | Select-Object -Last 1
+    $d = [regex]::Matches($about[$Source].t, 'value: (\d+)\s+version: (\d+)\s+opcode: (\d+)\s+channel: (\d+)\s+level: (\d+)\s+task: (\d+)\s+keywords: (0x[0-9a-fA-F]+)') | Where-Object { [uint32]$_.Groups[1].Value -eq [uint32]$e.Id -and $_.Groups[2].Value -eq "$($e.Version)" } | Select-Object -First 1
+    if (-not $d) { throw "нет описания события, wevtutil ответил: $($about[$Source].t.Substring(0, [math]::Min(300, $about[$Source].t.Length)))" }
+    $i = 0
+    $fields = foreach ($f in ([xml]$e.Template).SelectNodes('//*[local-name()="data"]')) {
+        $v = $Set[$i++]; $n = if ($null -ne $v -and $v -isnot [string]) { [uint64]$v } else { [uint64]1 }; $b = [BitConverter]::GetBytes($n)
+        , [byte[]]$(switch -regex ($f.inType) {
+            'UnicodeString' { [Text.Encoding]::Unicode.GetBytes("$(if ($null -ne $v) { $v } else { $f.name })`0"); break } 'AnsiString' { [Text.Encoding]::ASCII.GetBytes("$($f.name)`0"); break }
+            'Int8' { $b[0]; break } 'Int16' { $b[0..1]; break } 'Int32|Boolean|Float' { $b[0..3]; break } 'Int64|FILETIME|Pointer|Double' { $b; break }
+            'GUID' { [guid]::NewGuid().ToByteArray(); break } 'SYSTEMTIME' { [byte[]]::new(16); break } 'SID' { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0; break } default { 1 }
+        })
     }
-    New-WinEvent -ProviderName $Source -Id $Id -Version $e.Version -Payload $data.ToArray()
+    $g = $d.Groups; $code = [Etw]::Write($about[$Source].p.Id, [uint16]$Id, $e.Version, $g[4].Value, $g[5].Value, $g[3].Value, $g[6].Value, [Convert]::ToUInt64($g[7].Value, 16), [byte[][]]@($fields))
+    if ($code) { throw (New-Object ComponentModel.Win32Exception ([int]$code)) }
 }
 function Write-Classic([string]$Log, [string]$Source, [int]$Id, [object[]]$Text) {
     if (-not [Diagnostics.EventLog]::SourceExists($Source)) { New-EventLog -LogName $Log -Source $Source }
@@ -41,22 +64,26 @@ function Write-Classic([string]$Log, [string]$Source, [int]$Id, [object[]]$Text)
 }
 $star = @{ 'disk-timeout' = 'storahci'; rc4 = 'Kdcsvc' }   # чем заменить «любой источник»
 $plain = 0..24 | ForEach-Object { "поле$_" }
+$fake = New-Object Collections.Generic.List[object]   # что Windows не дала записать, проверим ниже на поддельных событиях
+$logs = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogNames()
 foreach ($r in $Rules) {
     foreach ($s in $r.ev.Keys) {
         $source = if ($s -ne '*') { $s } elseif ($star[$r.key]) { $star[$r.key] } else { 'MSSQLSERVER' }
         foreach ($id in $r.ev[$s]) {
+            $data = if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $plain }
             try {
-                $typed = (Get-WinEvent -ListProvider $source -ErrorAction SilentlyContinue).Events | Where-Object { $_.Id -eq $id -and $_.Template -match '<data' }
-                foreach ($n in 1..[math]::Max(1, [int]$r.min)) {
-                    if ($typed) { Write-Typed $source $id } else { Write-Classic $r.log $source $id $(if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $plain }) }
-                }
-            } catch { Want "запись $source $id" $false $_.Exception.Message }
+                $typed = (Get-WinEvent -ListProvider $source -ErrorAction SilentlyContinue).Events | Where-Object { ($_.Id -band 0xFFFF) -eq $id -and $_.Template -match '<data' }
+                foreach ($n in 1..[math]::Max(1, [int]$r.min)) { if ($typed) { Write-Typed $source $id } else { Write-Classic $r.log $source $id $data } }
+            } catch {
+                "        $source ${id}: $("$($_.Exception.Message)".Trim())"
+                $fake.Add([pscustomobject]@{ Rule = $r; Log = $r.log; ProviderName = $source; Id = $id; TimeCreated = Get-Date; Level = 2; Properties = @($data | ForEach-Object { @{ Value = $_ } }) })
+            }
         }
     }
 }
 Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 0x133; 6 = 0 }
 Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 0; 6 = 0 }
-Write-Typed 'Microsoft-Windows-WindowsUpdateClient' 20 @{ 0 = 0x800f081f; 1 = 'Накопительное обновление (KB0000001)' }
+Write-Typed 'Microsoft-Windows-WindowsUpdateClient' 20 @{ 0 = 2148468767; 1 = 'Накопительное обновление (KB0000001)' }   # 0x800f081f
 Write-Classic 'Application' 'Microsoft-Windows-User Profiles Service' 1511 @()
 Write-Classic 'Veeam Backup' 'Veeam MP' 190 @("Backup job 'Ночная копия' finished with Failed.")
 
@@ -66,21 +93,24 @@ Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserv
 Add-PrinterDriver -Name 'Generic / Text Only'; Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-Printer -Name 'Бухгалтерия' -DriverName 'Generic / Text Only' -PortName testport
 Set-Content "$env:TEMP\dp.txt" "create vdisk file=`"$env:TEMP\t.vhd`" maximum=3000 type=expandable`r`nselect vdisk file=`"$env:TEMP\t.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick`r`nassign letter=T" -Encoding ASCII
 $null = diskpart /s "$env:TEMP\dp.txt"; $null = fsutil file createnew T:\big.bin 2950000000
-Start-Sleep 3
+Start-Sleep 5
 
 $expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; backup = 'задание Veeam' }
 $json = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
 $one = $json | ConvertFrom-Json
-foreach ($r in $Rules) { Want "$($r.key): $($r.title)" ($one.Findings.Title -contains $r.title) }
+foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key): $($r.title)" ($one.Findings.Title -contains $r.title) }
 foreach ($k in $expect.Keys) { Want "${k}: $($expect[$k])" ($one.Findings.Key -contains $k) }
 Want 'код выхода 2' ($code -eq 2) "$code"
 $one.Skipped | ForEach-Object { "        не проверено: $_" }
-if ($env:SHOW) { $one.Findings | ForEach-Object { "        [$($_.Level)] $($_.Title)$(if ($_.After) { " <- $($_.After)" })"; $_.Seen | ForEach-Object { "            $_" } } }
+Show $one.Findings
 
 '── Домен, SMART, нагрузка: вместо настоящих данных образцы'
 $real = ${function:Get-Events}
+$fake | Add-Member ScriptMethod FormatDescription { "Образец события $($this.Id)" }
 function Get-Events([string]$Log, [string]$Query, [int]$Max = 20000) {
-    if ($Log -eq 'Security') { 1..3 | ForEach-Object { [pscustomobject]@{ Properties = @(@{ Value = 'ivanov' }, @{ Value = 'PC-17' }) } } } else { & $real $Log $Query $Max }
+    if ($Log -eq 'Security') { return 1..3 | ForEach-Object { [pscustomobject]@{ Properties = @(@{ Value = 'ivanov' }, @{ Value = 'PC-17' }) } } }
+    & $real $Log $Query $Max
+    if (-not $Log) { foreach ($f in $fake | Where-Object { $Query -match "Path='$([regex]::Escape($_.Log))'" }) { 1..[math]::Max(1, [int]$f.Rule.min) | ForEach-Object { $f } } }
 }
 function Get-CimInstance {
     [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Namespace, $Filter)
@@ -102,22 +132,46 @@ function w32tm { if ("$args" -match 'source') { 'Local CMOS Clock' } else { '12:
 function powershell.exe { 'False' }
 function Get-SmbShare { }
 function Measure-Load { [pscustomobject]@{ Cpu = 97; Apps = @([pscustomobject]@{ Name = 'sqlservr'; Count = 1; Id = 4; Cpu = 90; Ram = 9GB; Io = 5MB }); Disks = @([pscustomobject]@{ Name = '0 C:'; Number = 0; Count = 900; Ms = 80; Busy = 99 }) } }
-$member = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'trust'
+$member = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'trust'; $role = 3
 foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, @{ role = 3; name = 'сервер в домене'; keys = $member }, @{ role = 2; name = 'контроллер домена'; keys = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'sysvol', 'lockout' }) {
     $role = $case.role; $m = Invoke-Diagnosis 1 1
     foreach ($k in $case.keys) { Want "$($case.name): $k" ($m.Findings.Key -contains $k) }
+    if ($role -eq 1) {
+        foreach ($r in $fake.Rule | Select-Object -Unique) { if ($r.log -in $logs) { Want "$($r.key): $($r.title) (образец)" ($m.Findings.Title -contains $r.title) } else { "        $($r.key): журнала «$($r.log)» здесь нет" } }
+        Show ($m.Findings | Where-Object { $_.Title -in $fake.Rule.title })
+    }
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
-    if ($env:SHOW) { $m.Findings | Where-Object { $_.Key -in $case.keys } | ForEach-Object { "        [$($_.Level)] $($_.Title)"; $_.Seen | ForEach-Object { "            $_" } } }
+    Show ($m.Findings | Where-Object { $_.Key -in $case.keys })
 }
 'Get-Events', 'Get-CimInstance', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Measure-Load' | ForEach-Object { Remove-Item "function:$_" }
 
-'── Несколько машин и запуск двойным щелчком'
+'── Запуск разными способами'
+$run = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $diag, '-Seconds', 2, '-Days', 1
 Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
-$null = & powershell -NoProfile -ExecutionPolicy Bypass -File $diag -ComputerName 'localhost,nohost.invalid' -Seconds 2 -Out "$env:TEMP\fleet.html"
+$null = & powershell $run -ComputerName 'localhost,nohost.invalid' -Out "$env:TEMP\fleet.html"
 $html = Get-Content "$env:TEMP\fleet.html" -Raw -Encoding UTF8
 Want 'удалённая проверка через WinRM' ($html -match [regex]::Escape($env:COMPUTERNAME) -and $html -match 'Заканчивается место на диске T:') ([regex]::Match($html, 'проверку не запустила.{0,300}').Value)
 Want 'недоступная машина в сводке' ($html -match 'Имя не находится в DNS')
+$both = "$(& powershell $run -ComputerName 'localhost,nohost.invalid' -Json)" | ConvertFrom-Json
+Want 'JSON для нескольких машин' (@($both).Count -eq 2 -and @($both).Host -contains 'nohost.invalid')
+
 $null = cmd /c "`"$root\diag.cmd`" -Seconds 2 -Out `"$env:TEMP\cmd.html`""
 Want 'diag.cmd' ($LASTEXITCODE -eq 2 -and (Test-Path "$env:TEMP\cmd.html")) "код $LASTEXITCODE"
+
+$sys = "$env:SystemRoot\Temp\sys.html"   # так запускают планировщик, SCCM, Intune и RMM
+$null = Register-ScheduledTask diagtest -User SYSTEM -RunLevel Highest -Force -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$diag`" -Seconds 2 -Out `"$sys`"")
+Start-ScheduledTask diagtest; for ($i = 0; $i -lt 90 -and -not (Test-Path $sys); $i++) { Start-Sleep 2 }
+Want 'запуск от имени SYSTEM' (Test-Path $sys)
+
+if (Get-Service sshd -ErrorAction SilentlyContinue) {   # Linux под рукой нет, на другом конце SSH отвечает bash из Git
+    $null = New-Item HKLM:\SOFTWARE\OpenSSH -Force; Set-ItemProperty HKLM:\SOFTWARE\OpenSSH DefaultShell "$env:ProgramFiles\Git\bin\bash.exe"
+    $dot = "$env:USERPROFILE\.ssh"; $null = New-Item $dot -ItemType Directory -Force; $null = cmd /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$dot\id_ed25519`" 2>&1"
+    $keys = "$env:ProgramData\ssh\administrators_authorized_keys"; $null = New-Item (Split-Path $keys) -ItemType Directory -Force
+    Copy-Item "$dot\id_ed25519.pub" $keys -Force; $null = icacls $keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F'
+    Start-Service sshd; cmd /c "ssh-keyscan localhost > `"$dot\known_hosts`" 2>nul"
+    $ssh = @("$(& powershell $run -Linux "$env:USERNAME@localhost,nobody@localhost" -Json)" | ConvertFrom-Json)
+    Want 'проверка по SSH' ($ssh.Count -eq 2 -and @($ssh | Where-Object { $_.Load }).Count -eq 1) (($ssh | ForEach-Object { "$($_.Host): $($_.OS), $($_.Findings[0].Seen -join '; ')" }) -join ' / ')
+    Want 'отказ SSH назван в сводке' (@($ssh | Where-Object Host -eq 'nobody@localhost').Findings.Seen -match 'denied|refused')
+}
 
 "`nСбоев: $failed"; exit [int]($failed -gt 0)

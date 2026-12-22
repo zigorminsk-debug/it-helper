@@ -102,6 +102,9 @@ MD='md0 : active raid1 sdb1[2] sda1[0]
       976630464 blocks super 1.2 [2/1] [U_]
       [==>..................]  recovery = 12.6% (123456/976630464) finish=80.1min speed=177000K/sec'
 want 'RAID: перестройка' check_raid 'warn:raid'
+MD='md127 : inactive sdb1[1](S) sda1[0](S)
+      1953260544 blocks super 1.2'
+want 'RAID: не собрался' check_raid 'crit:raid'
 MD=''; zpool() { printf 'tank\tDEGRADED\nbackup\tONLINE\n'; }
 want 'ZFS: пул повреждён' check_raid 'crit:raid'
 zpool() { :; }; (( EUID == 0 )) && { lvs() { echo '  pve/data 96.40 12.10'; }; want 'LVM: тонкий пул полон' check_raid 'crit:thin'; }
@@ -116,10 +119,21 @@ DF='/dev/sda1 vfat 535805952 522190848 13615104 98% /boot/efi'; want 'разде
 df() { printf 'Filesystem Inodes IUsed IFree IUse%% Mounted on\n/dev/sda2 6553600 6553580 20 100%% /\n/dev/sdb1 0 0 0 - /btrfs\n'; }; want 'кончились inode' check_inodes 'crit:inodes'
 unset -f df find du
 
-# ── Контейнеры ──
+# ── Сертификаты, контейнеры ──
+expires() { cert_text="notBefore=$(date -ud "$1 -90 days" '+%b %e %T %Y GMT')
+notAfter=$(date -ud "$1" '+%b %e %T %Y GMT')
+subject=CN = shop.example"; }
+ss() { echo 'LISTEN 0 511 0.0.0.0:443 0.0.0.0:*'; }; grep() { [[ $1 == -rhsE ]] || command grep "$@"; }
+openssl() { [[ $1 != x509 || ! $cert_text ]] || printf '%s\n' "$cert_text"; }
+cert_text='';           want 'порт без сертификата: тихо' check_certs ''
+expires '+60 days';     want 'сертификат живёт долго' check_certs ''
+expires '+3 days';      want 'сертификат скоро истечёт' check_certs 'crit:cert'
+expires '-1 hour';      want 'сертификат просрочен' check_certs 'crit:cert'; [[ ${F_TITLE[0]} == *просрочен ]] || { (( failed++ )); echo "СБОЙ    просроченный назван «${F_TITLE[0]}»"; }
+unset -f ss openssl grep
 docker() { printf 'web|Up 3 days\ndb|Up 3 days (unhealthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: не проходит проверку' check_docker 'warn:container'
 docker() { printf 'web|Restarting (1) 5 seconds ago\n'; }; want 'Docker: падает по кругу' check_docker 'crit:container'
 docker() { printf 'web|Up 3 days (healthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: всё хорошо' check_docker ''
+docker() { return 1; }; OK=(); check 'Docker' check_docker; (( checked++ )); (( ${#OK[@]} == 0 )) || { (( failed++ )); echo 'СБОЙ    неприменимая проверка попала в «В порядке»'; }
 unset -f docker
 
 # ── Каждый шаг ремонта должен дойти до JSON без искажений ──
@@ -129,27 +143,40 @@ found crit fs 'Кавычки " и \ черта' $'строка 1\nстрока\
 elif print_json | python3 -c 'import json, sys; f = json.load(sys.stdin)["Findings"]; assert f[0]["Title"] == "Кавычки \" и \\ черта" and len(f[0]["Seen"]) == 2 and f[0]["Fix"] == ["шаг `a \\| b`", "шаг 2"] and f[0]["After"] == "Диск"'; then echo '  ок    JSON'; else (( failed++ )); echo 'СБОЙ    JSON'; fi
 
 # Ключ в таблице причин с опечаткой молча не сработает, поэтому сверяем его с кодом.
-for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k " diag.sh || { (( failed++ )); echo "СБОЙ    ключа $k нет ни в одной проверке"; }; done
+for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k |key=$k(;|$)" diag.sh || { (( failed++ )); echo "СБОЙ    ключа $k нет ни в одной проверке"; }; done
 
 # ── Настоящие поломки ──
 if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
-    unset -f timeout read_mdstat read_klog; root=$PWD; mkdir -p /tmp/lab /mnt/{full,inodes,ro}; cd /tmp/lab || exit
-    truncate -s 200M raid1 raid2; a=$(losetup -f --show raid1); b=$(losetup -f --show raid2)
-    mdadm --create /dev/md127 --run --level=1 --raid-devices=2 --metadata=1.2 "$a" "$b"; mdadm --wait /dev/md127; mdadm --manage /dev/md127 --fail "$b"
+    unset -f timeout read_mdstat read_klog; root=$PWD; export DEBIAN_FRONTEND=noninteractive
+    mkdir -p /tmp/lab /mnt/{full,inodes,ro,nfs} /srv/share; cd /tmp/lab || exit
+    apt-get install -y -qq mdadm lvm2 thin-provisioning-tools nfs-kernel-server zfsutils-linux nginx >/dev/null 2>&1
+    disk() { truncate -s "$2" "$1"; losetup -f --show "$1"; }
+    a=$(disk raid1 200M); b=$(disk raid2 200M); expect='raid space inodes fs svc-own svc-crash cert cert-old deleted-open fstab oom container nfs'
+    { mdadm --create /dev/md127 --run --level=1 --raid-devices=2 --metadata=1.2 "$a" "$b"; mdadm --wait /dev/md127; mdadm --manage /dev/md127 --fail "$b"; } 2>/dev/null
     truncate -s 400M full inodes ro; mkfs.ext4 -q full; mkfs.ext4 -q -N 64 inodes; mkfs.ext4 -q ro
-    mount full /mnt/full; mount inodes /mnt/inodes; mount -o ro ro /mnt/ro; fallocate -l 365M /mnt/full/big; touch /mnt/inodes/{1..200} 2>/dev/null
-    unit() { printf '[Service]\nExecStart=/bin/sh -c "%s"\n%s\n' "$2" "${3-}" > "/run/systemd/system/$1.service"; }
-    unit nginx 'echo bind to 0.0.0.0:80 failed: Address already in use; exit 1'; unit looper 'sleep 0.2; exit 3' $'Restart=always\nRestartSec=0.3\nStartLimitIntervalSec=0'
-    systemctl daemon-reload; systemctl start nginx looper 2>/dev/null
-    openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 1 -subj /CN=test.local 2>/dev/null; openssl s_server -accept 8443 -cert cert.pem -key key.pem -quiet >/dev/null 2>&1 &
-    fallocate -l 1200M deleted; sleep 300 3<deleted & rm deleted
+    mount full /mnt/full; mount inodes /mnt/inodes; mount -o ro ro /mnt/ro; fallocate -l 340M /mnt/full/big; touch /mnt/inodes/{1..200} 2>/dev/null
+    a=$(disk lvm 400M); vgcreate -q vgt "$a" >/dev/null && lvcreate -q -L 200M -V 300M -T vgt/pool -n vol >/dev/null && dd if=/dev/urandom of=/dev/vgt/vol bs=1M count=194 oflag=direct 2>/dev/null && expect+=' thin'
+    a=$(disk zfs1 200M); b=$(disk zfs2 200M); zpool create -f tank mirror "$a" "$b" 2>/dev/null && zpool offline tank "$b" && expect+=' zfs'
+    unit() { printf '%s\n[Service]\nExecStart=/bin/sh -c "%s"\n%s\n' "${4-}" "$2" "${3-}" > "/run/systemd/system/$1.service"; }
+    unit zabbix-agent 'echo bind to 0.0.0.0:80 failed: Address already in use; exit 1'; unit looper 'sleep 0.2; exit 3' $'Restart=always\nRestartSec=0.3' $'[Unit]\nStartLimitIntervalSec=0'
+    systemctl daemon-reload; systemctl start zabbix-agent looper 2>/dev/null
+    cert() { openssl req -x509 -newkey rsa:2048 -nodes -keyout "$1.key" -out "$1.pem" -days "$2" -subj "/CN=$3" -addext "subjectAltName=DNS:$3" 2>/dev/null; }
+    cert short 1 test.local; openssl s_server -accept 8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
+    python3 -m http.server 8883 >/dev/null 2>&1 &   # порт из списка, но без сертификата
+    cert web 40 www.test.local; echo "server { listen 443 ssl; server_name www.test.local; ssl_certificate $PWD/web.pem; ssl_certificate_key $PWD/web.key; }" > /etc/nginx/conf.d/lab.conf
+    systemctl stop nginx apache2 2>/dev/null; nginx; cert web 90 www.test.local
+    docker run -d --restart=always --name loop alpine sh -c 'exit 1' >/dev/null 2>&1
+    fallocate -l 1200M deleted; sleep 900 3<deleted & rm deleted
     echo 'UUID=00000000-0000-0000-0000-000000000000 /data ext4 defaults 0 2' >> /etc/fstab
     echo '<3>Out of memory: Killed process 4242 (mysqld) total-vm:1kB' > /dev/kmsg
+    echo '/srv/share 127.0.0.1(rw,no_root_squash)' >> /etc/exports; exportfs -ra; mount -t nfs -o vers=4,hard 127.0.0.1:/srv/share /mnt/nfs && ls /mnt/nfs && iptables -I INPUT -p tcp --dport 2049 -j DROP
     sleep 4; bash "$root/diag.sh" --json --seconds 3 > out.json; code=$?
-    for k in raid space inodes fs svc-down svc-crash cert deleted-open fstab oom; do
-        (( checked++ )); if grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else (( failed++ )); echo "СБОЙ    поломка $k не найдена"; fi
+    for k in $expect; do
+        (( checked++ )); if [[ $k == zfs ]] && grep -q 'Пул ZFS повреждён' out.json || grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else (( failed++ )); echo "СБОЙ    поломка $k не найдена"; fi
     done
     (( checked++ )); (( code == 2 )) || { (( failed++ )); echo "СБОЙ    код выхода $code"; }
+    (( checked++ )); [[ $(grep -o '"Key":"cert"' out.json | wc -l) == 1 ]] || { (( failed++ )); echo 'СБОЙ    порт без сертификата принят за просроченный'; }
+    cd "$root" || exit
 fi
 
 echo; echo "Проверок: $checked, сбоев: $failed"; (( failed == 0 ))

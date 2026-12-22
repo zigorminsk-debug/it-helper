@@ -48,7 +48,7 @@ jobs:
           {
             shellcheck diag.sh tests/test.sh; echo "shellcheck $?"
             for i in centos:7 rockylinux:8 rockylinux:9 debian:11 debian:13 ubuntu:26.04 opensuse/leap:15.6; do echo "=== $i"; docker run --rm -v "$PWD:/w:ro" "$i" bash -c 'bash --version | head -1; bash /w/tests/test.sh 2>&1 | grep -vE "^ +ок|^      "; bash /w/diag.sh --seconds 1 2>&1 | tail -n +2 | head -40'; done
-            sudo CI=true SHOW=1 bash tests/test.sh; echo "exit $?"
+            sudo CI=true bash tests/test.sh; echo "exit $?"
             sudo bash diag.sh --seconds 2; echo "exit $?"
             sudo mkdir -p /root/.ssh; ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519; sudo sh -c "cat $HOME/.ssh/id_ed25519.pub >> /root/.ssh/authorized_keys"; sudo systemctl start ssh; ssh-keyscan localhost >> ~/.ssh/known_hosts 2>/dev/null
             pwsh -NoProfile -File diag.ps1 -Linux 'root@localhost,nobody@localhost' -Out fleet.html; echo "exit $?"

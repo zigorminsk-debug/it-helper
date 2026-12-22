@@ -164,7 +164,8 @@ $Rules = @(
        why = 'Экран гаснет на пару секунд, программы закрываются. Причина в драйвере, перегреве или самой видеокарте.'
        fix = 'Поставьте драйвер с сайта производителя ПК.',
              'Началось после обновления: Диспетчер устройств → Видеоадаптеры → Драйвер → «Откатить».',
-             'Проверьте температуру и питание видеокарты.' }
+             'Снимите разгон, проверьте температуру и питание видеокарты.'
+       url = 'https://pcworkman.dev/guides/windows-errors/' }
 
     @{ key = 'registry'; level = 'warn'; log = 'System'; ev = @{ 'Microsoft-Windows-Kernel-General' = 5 }; who = '{2}'
        title = 'Реестр был повреждён и восстановлен'
@@ -333,7 +334,7 @@ $Rules = @(
        fix = 'Запустите пул: `Start-WebAppPool -Name ИМЯ`.',
              'Причина в журнале «Приложение»: события .NET Runtime 1026 и Application Error 1000 с w3wp.exe.',
              '5059: проверьте пароль учётной записи пула.',
-             'WsusPool: в дополнительных параметрах пула поставьте Private Memory Limit = 0 и Queue Length = 2000.'
+             'WsusPool: в дополнительных параметрах пула поставьте Queue Length = 2000, Private Memory Limit = 0, Idle Time-out = 0, Regular Time Interval = 0, Ping Enabled = False.'
        url = "$MS/mem/configmgr/update-management/windows-server-update-services-best-practices" }
 
     @{ key = 'sql-disk'; level = 'crit'; log = 'Application'; ev = @{ '*' = 823, 824, 825 }; match = '^MSSQL'; id = $true
@@ -411,7 +412,7 @@ $StopCodes = @{
 
 $DismFix = 'Почините хранилище компонентов: `DISM /Online /Cleanup-Image /RestoreHealth`, затем `sfc /scannow`, и поставьте обновление снова.'
 $UpdateFix = @{
-    '0x800f081f' = "$DismFix Если на Windows 11 стоял KB5127936 (предварительное обновление октября 2026): Параметры → Система → Восстановление → «Переустановить сейчас», файлы и программы останутся."
+    '0x800f081f' = "$DismFix Нет доступа к Windows Update: добавьте к DISM ``/Source:\\СЕРВЕР\C`$\Windows /LimitAccess``, где та же версия Windows. Если на Windows 11 стоял KB5127936 (предварительное обновление октября 2026): Параметры → Система → Восстановление → «Переустановить сейчас», файлы и программы останутся."
     '0x800f0922' = 'Не хватает места в системном разделе (нужно около 500 МБ) или мешает VPN. Отключите VPN и проверьте раздел.'
     '0x80070070' = 'Нет места на диске C:. Освободите 20 ГБ.'
     '0x8024402c' = 'Не найден сервер обновлений: проверьте прокси и DNS. Прокси системы: `netsh winhttp show proxy`.'
@@ -476,12 +477,14 @@ $WriterService = @{   # veeam.com/kb2041
 
 $Antivirus = 'Kaspersky|Dr\.?Web|\bESET\b|VBA32|Symantec|CrowdStrike|SentinelOne|Sentinel Agent|Sophos|Trend Micro|Apex One|Bitdefender|McAfee|Trellix|Cortex XDR|Carbon Black|Avast|\bAVG\b|Check Point Endpoint'
 $NotAntivirus = 'klnagent|kladminserver|Network Agent|Агент администрирования|Security Center'
+$BackupTools = 'Veeam|Acronis|Кибер ?Бэкап|Cyber ?(Protect|Backup)|Commvault|NetBackup|Backup ?Exec|Arcserve|Bacula|Bareos|Altaro|Hornetsecurity|Nakivo|Handy ?Backup|RuBackup|Cobian|Iperius|UrBackup|Duplicati|Rubrik|Cohesity|Azure Backup|obengine|Macrium|Unitrends|Datto|Druva|Zerto|Avamar|NetWorker|Spectrum Protect|TSM Client|Data Protector'
 $KeyServices = '^(MSSQL|SQLAgent|NTDS|DNS|DHCPServer|Kdc|Netlogon|Lanman|Dnscache|Dhcp|W3SVC|Spooler|MSExchange|1C|postgres|MySQL|MariaDB|vmms|ClusSvc|Veeam|TermService|NlaSvc|CertSvc|WsusService|DFSR|ADWS|TSGateway|Winmgmt|EventLog)'
 $IdleServices = '^(edgeupdate|gupdate|GoogleUpdater|MapsBroker|sppsvc|RemoteRegistry|cbdhsvc|CDPSvc|OneSyncSvc|WbioSrvc|clr_optimization|ShellHWDetection|TrustedInstaller|tiledatamodelsvc|BITS|DoSvc|dbupdate|gpsvc|TabletInputService|TextInputManagementService|Intel\(R\) TPM)'
 $NoiseEvents = '^(Microsoft-Windows-DistributedCOM\|10016|Microsoft-Windows-Security-SPP\||Schannel\||Microsoft-Windows-Perflib\||Perflib\||ESENT\||SideBySide\||Microsoft-Windows-Hyper-V-|volmgr\|46)'
 
 $LevelName = @{ crit = 'Срочно'; warn = 'Важно'; info = 'К сведению' }
 $LevelRank = @{ crit = 0; warn = 1; info = 2 }
+$NA = 'неприменимо'   # так отвечает проверка, которой здесь нечего смотреть: она не попадёт в «В порядке»
 
 # ═══ ПОМОЩНИКИ ═══
 
@@ -585,7 +588,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     function Check([string]$Name, [scriptblock]$Do) {
         # Сбой одной проверки не мешает остальным, а попадает в раздел «Не проверено».
         $n = $found.Count
-        try { & $Do | Out-Null; if ($found.Count -eq $n) { $ok.Add($Name) } } catch { $skipped.Add("${Name}: $("$($_.Exception.Message)".Trim())") }
+        try { $out = & $Do; if ($found.Count -eq $n -and $out -notcontains $NA) { $ok.Add($Name) } } catch { $skipped.Add("${Name}: $("$($_.Exception.Message)".Trim())") }
     }
     function When($d) { if ($d.Date -eq $now.Date) { 'сегодня в {0:HH:mm}' -f $d } else { '{0:dd.MM} в {0:HH:mm}' -f $d } }
     function Day($d) { '{0:dd.MM.yyyy}' -f [datetime]$d }
@@ -697,6 +700,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
                 why = 'Диск ещё работает, но его запас прочности уходит.'
                 fix = 'Проверьте, что данные с него копируются.', 'Запланируйте замену. Число растёт от проверки к проверке: меняйте сразу.' }
         }
+        if ($isVM) { return $NA }   # у виртуального диска SMART нет, смотреть надо на хосте
         if (Get-Disk | Where-Object { "$($_.BusType)" -eq 'RAID' }) { $skipped.Add("SMART дисков за RAID: Windows их не видит, проверьте массив в $(if ($isPC) { 'Intel Rapid Storage или утилите производителя' } else { 'iDRAC, iLO или утилите контроллера' }).") }
     }
 
@@ -1043,7 +1047,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
 
     Check 'Сертификаты Secure Boot' {
         $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
-        if ((Get-ItemProperty "$k\State" -ErrorAction SilentlyContinue).UEFISecureBootEnabled -ne 1) { return }
+        if ((Get-ItemProperty "$k\State" -ErrorAction SilentlyContinue).UEFISecureBootEnabled -ne 1) { return $NA }
         $st = "$((Get-ItemProperty "$k\Servicing" -ErrorAction SilentlyContinue).UEFICA2023Status)"
         $e = Get-Events 'System' "*[System[Provider[@Name='Microsoft-Windows-TPM-WMI'] and (EventID=1032 or EventID=1795 or EventID=1796 or EventID=1800 or EventID=1801 or EventID=1802 or EventID=1803 or EventID=1808)]]" 1
         if ($st -eq 'Updated' -or $e.Id -eq 1808) { return }
@@ -1122,7 +1126,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         Check 'Время загрузки' {
             $log = 'Microsoft-Windows-Diagnostics-Performance/Operational'
             $boots = @(Get-Events $log '*[System[EventID=100]]' 5 | ForEach-Object { $_.Properties[5].Value / 1000 } | Sort-Object)
-            if (-not $boots -or $boots[[math]::Floor($boots.Count / 2)] -lt 120) { return }
+            if (-not $boots) { return $NA }; if ($boots[[math]::Floor($boots.Count / 2)] -lt 120) { return }
             $slow = Get-Events $log "*[System[(EventID=101 or EventID=102 or EventID=103) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]" 200 | ForEach-Object {
                 [pscustomobject]@{ Name = (@("$($_.Properties[4].Value)", "$($_.Properties[2].Value)") -replace '\0' | Where-Object { $_.Trim() } | Select-Object -First 1); Sec = $_.Properties[8].Value / 1000 } } |
                 Group-Object Name | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Sec = ($_.Group | Measure-Object Sec -Maximum).Maximum } } | Sort-Object Sec -Descending | Select-Object -First 4
@@ -1180,8 +1184,16 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
                         'Проверьте: `vssadmin list writers`, у всех должно быть состояние [1]. Не помогло: перезагрузите сервер.' + 'Повторяется: смотрите нагрузку на диск во время копирования и события VSS в журнале «Приложение».' }
             }
         }
-        Check 'Система архивации Windows' {
-            $e = @(Get-Events 'Microsoft-Windows-Backup' '*[System[(EventID=4 or Level=2) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]' 50); if (-not $e) { return }
+        Check 'Резервное копирование сервера' {
+            $e = @(Get-Events 'Microsoft-Windows-Backup' '*[System[(EventID=4 or Level=2) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]' 50)
+            if (-not $e) {
+                if ($services | Where-Object { "$($_.Name) $($_.DisplayName)" -match $BackupTools }) { return $NA }   # копирует другая программа, её итог отсюда не виден
+                Found @{ key = 'no-backup'; level = $(if ($isVM) { 'info' } else { 'warn' }); title = 'Не видно, чтобы этот сервер копировали'; seen = 'Нет ни службы программы копирования, ни записей архивации Windows за месяц'
+                    why = $(if ($isVM) { 'Виртуальную машину обычно копируют через гипервизор, изнутри этого не видно. Но если её забыли добавить в задание, восстанавливать будет не из чего.' } else { 'При отказе диска или атаке шифровальщика восстанавливать будет не из чего.' })
+                    fix = 'Найдите этот сервер в заданиях копирования и проверьте дату последней копии.', 'Не нашли: сделайте копию сейчас, `Install-WindowsFeature Windows-Server-Backup`, затем `wbadmin start backup -backupTarget:E: -allCritical -vssFull -quiet`, и добавьте сервер в задание.',
+                        'Держите одну копию там, куда с сервера не попасть: шифровальщик портит и копии. Раз в квартал проверяйте восстановление.' }
+                return
+            }
             $good = $e | Where-Object Id -eq 4 | Select-Object -First 1
             if ($e[0].Level -eq 2 -or ($now - $e[0].TimeCreated).Days -gt 7) {
                 Found @{ key = 'backup'; level = 'crit'; title = 'Резервная копия сервера не создаётся'; seen = "Последняя удачная: $(if ($good) { When $good.TimeCreated } else { 'не найдена за месяц' })", $(if ($e[0].Level -eq 2) { "$(When $e[0].TimeCreated), событие $($e[0].Id): $(Get-EventText $e[0])" })
@@ -1266,12 +1278,14 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         if ($root) { $f.After = @($root)[0].Title }
     }
     $bios = Get-CimInstance Win32_BIOS; $l = $state.load
+    $by = try { Get-Events 'System' "*[System[Provider[@Name='User32'] and EventID=1074]]" 1 } catch { $null }   # кто и чем перезагрузил или выключил в последний раз
+    if ($by) { $by = "$(When $by.TimeCreated), $($by.Properties[6].Value), $(("$($by.Properties[0].Value)" -replace '\s*\([^)]*\)\s*$' -split '\\')[-1])$(if ("$($by.Properties[5].Value)".Trim()) { ": $($by.Properties[5].Value)" })" }
     $facts = [ordered]@{
         'Модель' = "$($cs.Manufacturer) $($cs.Model)"; 'Серийный номер' = $bios.SerialNumber; 'BIOS' = "$($bios.SMBIOSBIOSVersion)$(if ($bios.ReleaseDate) { " от $(Day $bios.ReleaseDate)" })"
         'Процессор' = "$("$(@(Get-CimInstance Win32_Processor)[0].Name)".Trim()), логических ядер: $($cs.NumberOfLogicalProcessors)"; 'Память' = Format-Size ($os.TotalVisibleMemorySize * 1KB)
         'Диски' = ($diskName.Keys | Sort-Object | ForEach-Object { $diskName[$_] }) -join '; '
         'Адреса' = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | ForEach-Object { $_.IPAddress } | Where-Object { $_ -like '*.*' }) -join ', '
-        'Домен' = $(if ($domain) { $domain } else { "рабочая группа $($cs.Workgroup)" }); 'Пользователь' = $cs.UserName; 'Работает без перезагрузки' = "$([math]::Floor($up.TotalDays)) дн. $($up.Hours) ч"
+        'Домен' = $(if ($domain) { $domain } else { "рабочая группа $($cs.Workgroup)" }); 'Пользователь' = $cs.UserName; 'Работает без перезагрузки' = "$([math]::Floor($up.TotalDays)) дн. $($up.Hours) ч"; 'Последнее выключение по команде' = $by
     }
     [pscustomobject]@{
         Host = $env:COMPUTERNAME; OS = "$($os.Caption -replace '^(Microsoft|Майкрософт)\s+') $($cv.DisplayVersion) (сборка $($os.BuildNumber).$($cv.UBR))"
@@ -1393,7 +1407,10 @@ function Invoke-Fleet {
         $sh = Join-Path $PSScriptRoot 'diag.sh'; if (-not (Test-Path -LiteralPath $sh)) { throw 'Рядом с diag.ps1 нужен diag.sh' }
         $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
         $run = '"if [ $(id -u) != 0 ] && sudo -n true 2>/dev/null; then sudo -n bash -s -- --json; else bash -s -- --json; fi"'
-        [pscustomobject]@{ Name = $s; Out = $o; Err = $e; Proc = Start-Process ssh -ArgumentList '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', $s, $run -RedirectStandardInput $sh -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru }
+        $job = [pscustomobject]@{ Name = $s; Out = $o; Err = $e; Proc = $null; Why = '' }
+        try { $job.Proc = Start-Process ssh -ArgumentList '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', $s, $run -RedirectStandardInput $sh -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru -ErrorAction Stop }
+        catch { $job.Why = "$($_.Exception.Message)" }   # нет клиента ssh или он сразу закрылся
+        $job
     })
     if ($ComputerName) {
         $dead = @(Get-DeadPorts ($ComputerName | ForEach-Object { "${_}:5985" }) 5000 | ForEach-Object { $_ -replace ':5985$' })
@@ -1412,14 +1429,16 @@ function Invoke-Fleet {
             Invoke-Command @a | ForEach-Object { $done[$_.PSComputerName] = $true; "$_" | ConvertFrom-Json }
             foreach ($c in $live | Where-Object { -not $done[$_] }) {
                 $m = $bad | Where-Object { "$($_.TargetObject)" -eq $c -or "$($_.OriginInfo.PSComputerName)" -eq $c } | Select-Object -First 1
-                New-Offline $c 'Машина на связи, но проверку не запустила', "$($m.Exception.Message)".Trim() 'Нужны права администратора на той машине. Другая учётная запись: `-Credential (Get-Credential)`.', "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``."
+                $why = "$($m.Exception.Message)".Trim()
+                New-Offline $c 'Машина на связи, но проверку не запустила', $why 'Нужны права администратора на той машине. Другая учётная запись: `-Credential (Get-Credential)`.', "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``."
             }
         }
     }
     foreach ($j in $ssh) {
-        if (-not $j.Proc.WaitForExit(300000)) { $j.Proc.Kill() }
+        if ($j.Proc -and -not $j.Proc.WaitForExit(300000)) { $j.Proc.Kill(); $j.Why = 'Проверка не закончилась за 5 минут' }
         $r = try { Get-Content -LiteralPath $j.Out -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
-        if ($r.Host) { $r } else { New-Offline $j.Name 'Нет ответа по SSH', "$(Get-Content -LiteralPath $j.Err -Raw)".Trim() "Проверьте вход по ключу: ``ssh $($j.Name)``. Пароль скрипт не спрашивает.", 'На сервере нужен bash, для полной проверки — root или sudo без пароля.' }
+        $why = "$(Get-Content -LiteralPath $j.Err -Raw)".Trim(); if (-not $why) { $why = $j.Why }
+        if ($r.Host) { $r } else { New-Offline $j.Name 'Проверка по SSH не удалась', $why "Проверьте вход по ключу: ``ssh $($j.Name)``. Пароль скрипт не спрашивает.", 'На сервере нужен bash, для полной проверки — root или sudo без пароля.' }
         Remove-Item -LiteralPath $j.Out, $j.Err -ErrorAction SilentlyContinue
     }
 }
@@ -1431,10 +1450,10 @@ if ($env:DIAG_TEST) { return }   # тесты подключают скрипт 
 # Через powershell -File список приходит одной строкой: «SRV1,SRV2».
 $ComputerName = @($ComputerName -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique); $Linux = @($Linux -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique)
 
-if ($Json) {
-    $results = @(Invoke-Diagnosis $Days $Seconds)
+if ($Json) {   # одна машина — объект, несколько — массив
+    $results = @(if ($ComputerName -or $Linux) { Invoke-Fleet } else { Invoke-Diagnosis $Days $Seconds })
     if ($PSCommandPath) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { } }
-    $results[0] | ConvertTo-Json -Depth 6 -Compress
+    ConvertTo-Json -InputObject $(if ($results.Count -eq 1) { $results[0] } else { $results }) -Depth 6 -Compress
 } else {
     if ($ComputerName -or $Linux) {
         Write-Host "Проверяю машин: $($ComputerName.Count + $Linux.Count). Обычно до двух минут."
