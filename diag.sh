@@ -14,27 +14,37 @@
 
 TABLES_CHECKED=2026-12-22   # когда сверяли сроки поддержки
 
-# Конец поддержки: дистрибутив, версия, дата.
+# Конец поддержки по данным endoflife.date: дистрибутив, версия, дата.
 END_OF_SUPPORT='
+debian 9 2022-07-01
 debian 10 2024-06-30
 debian 11 2026-08-31
 debian 12 2028-06-30
 debian 13 2030-06-30
+ubuntu 16.04 2021-04-02
 ubuntu 18.04 2023-05-31
 ubuntu 20.04 2025-05-31
-ubuntu 22.04 2027-05-31
+ubuntu 22.04 2027-06-01
 ubuntu 24.04 2029-05-31
-ubuntu 26.04 2031-05-31
+ubuntu 26.04 2031-05-29
 centos 7 2024-06-30
 centos 8 2021-12-31
 stream 8 2024-05-31
 stream 9 2027-05-31
+stream 10 2030-05-31
 rhel 7 2024-06-30
 rhel 8 2029-05-31
 rhel 9 2032-05-31
 rhel 10 2035-05-31
+sles 12.5 2024-10-31
+sles 15.5 2024-12-31
 sles 15.6 2025-12-31
 sles 15.7 2031-07-31
+sles 16.0 2027-11-30
+sles 16.1 2028-11-30
+opensuse-leap 15.6 2026-04-30
+opensuse-leap 16.0 2027-10-31
+opensuse-leap 16.1 2028-11-30
 proxmox 7 2024-07-31
 proxmox 8 2026-08-31
 '
@@ -71,10 +81,12 @@ size() { awk -v b="$1" 'BEGIN { g = b / 2^30; if (g >= 1024) printf "%.1f ТБ",
 
 # ═══ НАХОДКИ ═══
 
-F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() OK=() SKIPPED=()
+F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() F_CAUSE=() OK=() SKIPPED=()
 
 # found уровень ключ заголовок что_видно почему источник шаги...   Пустые шаги пропускаются.
+# CAUSE='ключи' перед вызовом: проверка сама знает причину. Пусто — причина своя, искать другую не нужно.
 found() {
+    F_CAUSE+=("${CAUSE-${CAUSED_BY[$2]-}}")
     F_LEVEL+=("$1") F_KEY+=("$2") F_TITLE+=("$3") F_SEEN+=("$4") F_WHY+=("$5") F_URL+=("$6"); shift 6
     local s all=''; for s in "$@"; do [[ $s ]] && all+="$s"$'\n'; done
     F_FIX+=("${all%$'\n'}")
@@ -87,9 +99,8 @@ check() {
 
 # Слева возможное следствие, справа его причины. Найдено и то и другое — отчёт советует начать с причины.
 declare -A CAUSED_BY=(
-    [fs]='disk raid disk-timeout power' [raid]='disk' [slow-disk]='disk raid disk-timeout ram-low oom' [hung]='disk raid nfs slow-disk disk-timeout'
-    [svc-down]='space inodes fs oom cert' [svc-crash]='oom space inodes' [container]='oom space inodes' [power]='hw-fatal kernel-panic'
-    [dns]='no-net' [time]='no-net dns' [update]='space dns' [app-crash]='oom hw-fatal'
+    [fs]='disk disk-timeout power' [raid]='disk' [slow-disk]='disk raid disk-timeout ram-low oom' [hung]='disk raid nfs slow-disk disk-timeout'
+    [power]='hw-fatal kernel-panic' [dns]='no-net' [time]='no-net dns' [update]='space' [app-crash]='hw-fatal'
 )
 
 # ═══ ПРОВЕРКИ ═══
@@ -242,29 +253,31 @@ check_raid() {
         [[ $state ]] && found crit raid 'Пул ZFS повреждён' "$state" 'Диск в пуле отказал или отключился. Запаса прочности может уже не быть.' 'https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Operations/Troubleshooting.html' 'Подробности: `zpool status -v`.' 'Замените диск: `zpool replace ПУЛ СТАРЫЙ НОВЫЙ` и дождитесь окончания resilver.' 'Диск исправен, пропадал кабель: `zpool clear ПУЛ`, затем `zpool scrub ПУЛ`.'
     fi
     if have lvs && (( EUID == 0 )); then
-        local lv data meta
-        while read -r lv data meta; do
+        local type lv data meta
+        while read -r type lv data meta; do
+            [[ $type == t* && $data ]] || continue
             any=1; (( ${data%.*} >= 85 || ${meta%.*} >= 85 )) || continue
             found "$( (( ${data%.*} >= 95 || ${meta%.*} >= 95 )) && echo crit || echo warn)" thin "Заканчивается место в тонком пуле $lv" "Данные заняты на $data%, метаданные на $meta%" 'Когда пул заполнится, запись остановится на всех томах и виртуальных машинах сразу, файловые системы повредятся.' 'https://man7.org/linux/man-pages/man7/lvmthin.7.html' \
                 'Удалите старые снимки и ненужные тома: `lvs`.' "Добавьте место: \`lvextend -L +50G $lv\`, метаданные: \`lvextend --poolmetadatasize +1G $lv\`." 'Верните свободное место внутри машин: `fstrim -av`, у дисков машин должен быть включён discard.'
-        done < <(timeout 20 lvs --noheadings --separator ' ' -o lv_full_name,data_percent,metadata_percent -S 'lv_layout=~thin && lv_layout=~pool' 2>/dev/null)
+        done < <(timeout 20 lvs --noheadings --separator ' ' -o lv_attr,lv_full_name,data_percent,metadata_percent 2>/dev/null)
     fi
     [[ $RAID_CARD && ! $(command -v storcli storcli64 perccli perccli64 ssacli) ]] && SKIPPED+=('Аппаратный RAID: Linux не видит состояние массива. Проверьте iDRAC, iLO или утилиту контроллера.')
     [[ $any ]] || return $NA
 }
 
 check_mounts() {
-    local dev mnt type opts err
-    while read -r dev mnt type opts _; do
-        [[ $CONTAINER == none && $dev == /dev/* && $type =~ ^(ext[234]|xfs|btrfs)$ && ,$opts, == *,ro,* && ! $mnt =~ ^/(usr|sysroot|boot|snap|etc|run)(/|$) ]] || continue
+    local dev mnt type opts err name seen=' '
+    while read -r dev mnt type opts; do
+        [[ $CONTAINER == none && $dev == /dev/* && $seen != *" $dev "* && $type =~ ^(ext[234]|xfs|btrfs)$ && ,$opts, =~ ,(ro|emergency_ro|shutdown), && ! $mnt =~ ^/(usr|sysroot|boot|snap|etc|run)(/|$) ]] || continue
         awk -v m="$mnt" '$1 !~ /^#/ && $2 == m && $4 ~ /(^|,)ro(,|$)/ { f = 1 } END { exit !f }' /etc/fstab 2>/dev/null && continue
-        printf '%s\n' "$KLOG" | grep -qiE 'remounting filesystem read-only|shutting down filesystem|forced readonly' && err=crit || err=warn
-        found $err fs "Раздел $mnt доступен только для чтения" "$dev, $type" 'Так ядро защищает данные, когда находит ошибку на диске. Базы и журналы на этот раздел не пишутся. Реже раздел подключили так вручную.' '' \
+        seen+="$dev "; name=$(readlink -f "$dev")
+        printf '%s\n' "$KLOG" | grep -iE 'remounting filesystem read-only|shutting down filesystem|forced readonly' | grep -qF "${name##*/}" && err=crit || err=warn
+        CAUSE=$([[ $err == crit ]] && echo 'disk disk-timeout') found $err fs "Раздел $mnt доступен только для чтения" "$dev, $type" 'Так ядро защищает данные, когда находит ошибку на диске. Базы и журналы на этот раздел не пишутся. Реже раздел подключили так вручную.' '' \
             'Посмотрите причину: `journalctl -k | grep -iE "error|remount"`.' 'Проверьте диск (SMART) и сделайте копию данных.' "Проверьте файловую систему на отключённом томе: \`$([[ $type == xfs ]] && echo "xfs_repair $dev" || echo "fsck -f $dev")\`. Корневой раздел проверяйте с загрузочного диска." 'Не перемонтируйте на запись до проверки: повреждения вырастут.'
-    done < /proc/mounts
+    done < <(awk '{ for (i = 7; i < NF; i++) if ($i == "-") { print $(i + 2), $5, $(i + 1), $(i + 3); break } }' /proc/self/mountinfo)   # последнее поле — состояние самой файловой системы
     while read -r dev mnt type _; do
         [[ $type =~ ^(nfs4?|cifs|smb3)$ ]] || continue
-        mnt=$(printf '%b' "$mnt"); stat -f "$mnt" >/dev/null 2>&1 & local pid=$! i=0
+        mnt=$(printf '%b' "$mnt"); stat -f "$mnt" >/dev/null 2>&1 & local pid=$! i=0; disown "$pid"   # иначе bash сообщит о его завершении
         while kill -0 "$pid" 2>/dev/null && (( i++ < 25 )); do sleep 0.2; done
         kill -9 "$pid" 2>/dev/null && found crit nfs "Сетевая папка $mnt не отвечает" "$dev, $type: нет ответа за 5 с" 'Каждый, кто обращается к папке, зависает: программы, df, ls и резервное копирование.' 'https://netopsiyon.com/en/nfs-mount-hangs-diagnosis-recovery-safe-unmount' \
             "Проверьте сервер ${dev%%:*}: сеть, службу и диск на нём. Он вернётся, и программы продолжат сами." "Сервер не вернётся: \`umount -f $mnt\`, не помогло — \`umount -l $mnt\`. Незаписанные данные пропадут."
@@ -359,25 +372,36 @@ unit_hint() {   # итог, код, последние строки журнал
         start-limit-hit*) echo 'Служба падала несколько раз подряд. Ищите самую первую ошибку в журнале, а не последнюю.' ;;
     esac
 }
+unit_cause() {   # та же строка: какая из других находок могла это вызвать
+    case "$1 $2 $3" in
+        *'No space left'*) echo 'space inodes' ;; *'Read-only file system'*) echo 'fs disk' ;; oom-kill*) echo 'oom oom-limit' ;;
+        *'ertificate has expired'*|*'ertificate expired'*) echo cert ;; *'name resolution'*|*'resolve host'*) echo 'dns no-net' ;;
+    esac
+}
 check_units() {
     if ! have systemctl || [[ ! -d /run/systemd/system ]]; then SKIPPED+=('Службы: на этом сервере нет systemd.'); return; fi
-    local unit desc result code log level n key hint down=' '
+    local unit desc result code log level n where down=' '
     while read -r unit; do
         [[ $unit ]] || continue
         desc=$(systemctl show -p Description "$unit"); desc=${desc#*=}; result=$(systemctl show -p Result "$unit"); result=${result#*=}
         code=$(systemctl show -p ExecMainStatus "$unit"); code=${code#*=}; log=$(unit_log "$unit" 2)
         if [[ $unit =~ $IDLE_UNITS ]]; then level=info; elif [[ $unit =~ $KEY_UNITS ]]; then level=crit; else level=warn; fi
-        hint=$(unit_hint "$result" "$code" "$log" | sed "s/СЛУЖБА/$unit/"); down+="$unit "
-        key=svc-down; [[ $hint =~ ^(Порт|Нет\ прав|Ошибка\ в|Файл|Нет\ пользователя|Нет\ рабочей) ]] && key=svc-own   # своя причина уже в журнале, чужую не ищем
-        found "$level" $key "Служба ${unit%.service} не работает" "$desc, итог: $result${code:+, код $code}"$'\n'"$log" 'Служба включена, но завершилась с ошибкой.' '' \
-            "$hint" "Прочитайте журнал: \`journalctl -u $unit -n 100\`." "Устраните причину и запустите: \`systemctl reset-failed $unit && systemctl restart $unit\`."
+        down+="$unit "
+        if [[ $unit == *.mount ]]; then
+            where=$(systemctl show -p Where "$unit"); where=${where#*=}
+            CAUSE='fstab disk' found warn mount "Раздел $where не подключился" "$log" 'Раздел указан в настройках, но подключить его не удалось. Программы пишут в пустую папку на системном диске.' '' \
+                "Проверьте, на месте ли диск и тот ли у него UUID: \`lsblk -f\`, \`grep $where /etc/fstab\`." "Исправьте и подключите: \`systemctl daemon-reload && systemctl restart $unit\`."
+            continue
+        fi
+        CAUSE=$(unit_cause "$result" "$code" "$log") found "$level" svc-down "Служба ${unit%.service} не работает" "$desc, итог: $result${code:+, код $code}"$'\n'"$log" 'Служба включена, но завершилась с ошибкой.' '' \
+            "$(unit_hint "$result" "$code" "$log" | sed "s/СЛУЖБА/$unit/")" "Прочитайте журнал: \`journalctl -u $unit -n 100\`." "Устраните причину и запустите: \`systemctl reset-failed $unit && systemctl restart $unit\`."
     done < <(systemctl list-units --state=failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' | head -12)
 
     n=$(systemctl show '*.service' -p Id -p NRestarts -p SubState 2>/dev/null | awk -F= '$1 == "Id" { id = $2 } $1 == "NRestarts" { r = $2 } $1 == "SubState" { s = $2 } /^$/ { if (r >= 5) print r, id, s; r = 0; s = "" } END { if (r >= 5) print r, id, s }' | sort -rn | head -5)
     while read -r n unit code; do
         [[ $unit && $down != *" $unit "* ]] || continue
         log=$(unit_log "$unit" 2)
-        found "$([[ $code == auto-restart || $unit =~ $KEY_UNITS ]] && echo crit || echo warn)" svc-crash "Служба ${unit%.service} падает и перезапускается" "Перезапусков: $n, сейчас: $code"$'\n'"$log" 'systemd поднимает службу снова и снова, а она опять падает. Пользователи видят обрывы.' 'https://jitsumi.com/posts/systemd-start-request-repeated-too-quickly-fix-restart-loop' \
+        CAUSE=$(unit_cause x "$code" "$log") found "$([[ $code == auto-restart || $unit =~ $KEY_UNITS ]] && echo crit || echo warn)" svc-crash "Служба ${unit%.service} падает и перезапускается" "Перезапусков: $n, сейчас: $code"$'\n'"$log" 'systemd поднимает службу снова и снова, а она опять падает. Пользователи видят обрывы.' 'https://jitsumi.com/posts/systemd-start-request-repeated-too-quickly-fix-restart-loop' \
             "$(unit_hint x "$code" "$log" | sed "s/СЛУЖБА/$unit/")" "Найдите первую ошибку: \`journalctl -u $unit -n 200\`."
     done < <(printf '%s\n' "$n")
 }
@@ -388,14 +412,16 @@ check_docker() {
     [[ $list ]] || return $NA
     list=$(printf '%s\n' "$list" | grep -E '\|(Restarting|Dead)|\(unhealthy\)' | head -8)
     [[ $list ]] || return
-    found "$(printf '%s\n' "$list" | grep -q Restarting && echo crit || echo warn)" container 'Контейнер не работает как надо' "$(printf '%s\n' "$list" | sed 's/|/: /')" 'Restarting: контейнер падает и запускается снова. Unhealthy: запущен, но не проходит проверку.' '' \
+    local -a names; mapfile -t names < <(printf '%s\n' "$list" | cut -d'|' -f1)
+    CAUSE=$(docker inspect -f '{{.State.OOMKilled}}' "${names[@]}" 2>/dev/null | grep -qx true && echo 'oom-limit oom') found "$(printf '%s\n' "$list" | grep -q Restarting && echo crit || echo warn)" container 'Контейнер не работает как надо' "$(printf '%s\n' "$list" | sed 's/|/: /')" 'Restarting: контейнер падает и запускается снова. Unhealthy: запущен, но не проходит проверку.' '' \
         'Прочитайте журнал: `docker logs --tail 50 ИМЯ`.' 'Проверьте, не память ли: `docker inspect -f "{{.State.OOMKilled}} {{.State.ExitCode}}" ИМЯ`. Ответ true — поднимите предел.' 'Код 1 или 2: ошибка в настройках или нет связи с базой. Код 137: контейнер завершили принудительно.'
 }
 
 check_net() {
     local gw dev sent=20 loss out n b slaves
     read -r gw dev < <(ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { if ($i == "via") g = $(i + 1); if ($i == "dev") d = $(i + 1) } if (g) { print g, d; exit } }')
-    if [[ ! $gw ]]; then
+    if ! have ip; then SKIPPED+=('Шлюз и потери в сети: нет команды ip.')
+    elif [[ ! $gw ]]; then
         [[ $CONTAINER == none ]] && ! ip -6 route show default 2>/dev/null | grep -q . && found info no-net 'Не задан основной шлюз' "Адреса: $ADDRESSES" 'Доступна только своя подсеть. Для изолированной сети это нормально.' '' 'Сверьте настройки с соседним сервером: `ip route`.'
     elif ! have ping; then SKIPPED+=('Потери в сети: нет команды ping.')
     else
@@ -461,18 +487,22 @@ check_updates() {
         [[ $old ]] && found warn update 'Установка пакетов прервана' "$(printf '%s\n' "$old" | tail -3)" 'Пакеты настроены наполовину: новые обновления не ставятся.' '' 'Завершите настройку: `dpkg --configure -a`.' 'Затем почините зависимости: `apt -f install`.'
         n=$(timeout 60 apt-get -s -o Debug::NoLocking=true upgrade 2>/dev/null | grep -ciE '^Inst .*security'); last=$(stat -c %Y /var/lib/dpkg/status 2>/dev/null)
         fresh=$(find /var/lib/apt/lists -maxdepth 1 -name '*Packages*' -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
+        if [[ ! $fresh ]]; then SKIPPED+=('Обновления безопасности: список пакетов пуст. Выполните `apt update` и повторите.')
+        elif (( NOW - ${fresh%.*} > 30 * 86400 )); then SKIPPED+=("Свежие обновления безопасности: список пакетов от $(day "${fresh%.*}"). Выполните \`apt update\` и повторите."); fi
     elif have dnf; then
-        n=$(timeout 90 dnf -C -q updateinfo list --updates --security 2>/dev/null | grep -c .); last=$(stat -c %Y /var/lib/rpm/rpmdb.sqlite /var/lib/rpm/Packages /usr/lib/sysimage/rpm/rpmdb.sqlite 2>/dev/null | sort -n | tail -1)
+        if new=$(timeout 90 dnf -C -q updateinfo list --updates --security 2>/dev/null); then n=$(printf '%s\n' "$new" | grep -ciE '/Sec|security')
+        else SKIPPED+=('Обновления безопасности: список пакетов пуст. Выполните `dnf makecache` и повторите.'); fi
+        last=$(stat -c %Y /var/lib/rpm/rpmdb.sqlite /var/lib/rpm/Packages /usr/lib/sysimage/rpm/rpmdb.sqlite 2>/dev/null | sort -n | tail -1)
     else SKIPPED+=('Обновления безопасности: проверка умеет только apt и dnf.'); return; fi
     days=$(( last ? (NOW - last) / 86400 : 0 ))
     if (( n > 0 || days > 60 )); then
-        found "$( (( days > 45 )) && echo warn || echo info)" update-old "$( (( n > 0 )) && echo "Не установлены обновления безопасности: $n" || echo "Обновления не ставились $days дн.")" "Пакеты последний раз менялись $days дн. назад$([[ $fresh ]] && (( NOW - ${fresh%.*} > 30 * 86400 )) && echo ", список пакетов старше месяца")" 'Сервер открыт для уже известных уязвимостей.' '' \
+        found "$( (( days > 45 )) && echo warn || echo info)" update-old "$( (( n > 0 )) && echo "Не установлены обновления безопасности: $n" || echo "Обновления не ставились $days дн.")" "Пакеты последний раз менялись $days дн. назад" 'Сервер открыт для уже известных уязвимостей.' '' \
             "$(have apt-get && echo 'Сделайте снимок или копию, затем: `apt update && apt upgrade`.' || echo 'Сделайте снимок или копию, затем: `dnf upgrade --security`.')" "$(have apt-get && echo 'Чтобы ставились сами: пакет `unattended-upgrades`.' || echo 'Чтобы ставились сами: пакет `dnf-automatic`.')"
     fi
 }
 
 check_support() {
-    local id ver end left like
+    local id ver end left like page
     id=$(. /etc/os-release 2>/dev/null; echo "$ID"); ver=$(. /etc/os-release 2>/dev/null; echo "$VERSION_ID"); like=$id
     have pveversion && { like=proxmox; ver=$(pveversion 2>/dev/null | sed -E 's|^pve-manager/([0-9]+).*|\1|'); }
     [[ $id =~ ^(almalinux|rocky|ol)$ ]] && like=rhel; [[ $id == centos && $OS == *Stream* ]] && like=stream
@@ -480,7 +510,9 @@ check_support() {
     [[ ! $end && $id == ubuntu && $ver =~ ^([0-9]{2})\.([0-9]{2})$ ]] && end=$(date -d "20${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-01 +10 months -1 day" +%F)   # промежуточные выпуски живут 9 месяцев
     if [[ ! $end ]]; then [[ $id =~ ^(arch|gentoo|opensuse-tumbleweed)$ ]] || SKIPPED+=("Срок поддержки: $OS нет в таблице, уточните у разработчика."); return; fi
     left=$(days_to "$(date -d "$end" +%s)"); (( left <= 180 )) || return
-    found "$( (( left > 90 )) && echo info || echo warn)" eol "$( (( left < 0 )) && echo 'Поддержка этой системы закончилась' || echo "Поддержка этой системы закончится через $left дн.")" "$OS, поддержка до $(day "$(date -d "$end" +%s)")" 'После этой даты не выходят исправления новых уязвимостей.' '' \
+    case $like in stream) page=centos-stream ;; proxmox) page=proxmox-ve ;; opensuse-leap) page=opensuse ;; rhel) [[ $id == rhel ]] && page=rhel || page=$id ;; *) page=$like ;; esac
+    [[ $page == ol ]] && page=oracle-linux; [[ $page == rocky ]] && page=rocky-linux
+    found "$( (( left > 90 )) && echo info || echo warn)" eol "$( (( left < 0 )) && echo 'Поддержка этой системы закончилась' || echo "Поддержка этой системы закончится через $left дн.")" "$OS, поддержка до $(day "$(date -d "$end" +%s)")" 'После этой даты не выходят исправления новых уязвимостей.' "https://endoflife.date/$page" \
         'Запланируйте переход: поднимите новый сервер и перенесите службы. Так проще вернуться назад, чем при обновлении на месте.' "$([[ $id == ubuntu ]] && echo 'Не успеваете: Ubuntu Pro продлевает исправления, `pro attach`.')"
 }
 
@@ -492,7 +524,7 @@ check_certs() {
         end=''; [[ $1 == *notAfter=* ]] || return   # порт без сертификата или файл не читается
         any=1; end=$(date -d "$(printf '%s\n' "$1" | sed -n 's/^notAfter=//p')" +%s)
         begin=$(date -d "$(printf '%s\n' "$1" | sed -n 's/^notBefore=//p')" +%s); left=$(days_to "$end"); name=$(printf '%s\n' "$1" | sed -nE 's/^subject=.*CN ?= ?([^,\/]*).*/\1/p')
-        (( left < 20 && left <= (end - begin) / 86400 / 4 )) && [[ $seen != *" $end/$name "* ]] || return
+        (( left < 20 && (end - NOW) * 4 <= end - begin )) && [[ $seen != *" $end/$name "* ]] || return
         seen+="$end/$name "
         found "$( (( left < 7 )) && echo crit || echo warn)" cert "$( (( end <= NOW )) && echo 'Сертификат просрочен' || { (( left )) && echo "Сертификат истекает через $left дн." || echo 'Сертификат истекает сегодня'; })" "${name:-без имени}, до $(day "$end")"$'\n'"$2" "$( (( end <= NOW )) && echo 'Сайт, почта или подключение выдают ошибку безопасности.' || echo 'Когда срок выйдет, сайт, почта или подключение начнут выдавать ошибку безопасности.')" '' \
             'Let’s Encrypt: `certbot renew` покажет, почему не продлился сам. Обычно закрыт порт 80 или сменился DNS.' 'Свой центр сертификации: выпустите новый и перезагрузите службу.' 'Проверьте, что продление запускается само: `systemctl list-timers | grep -iE "certbot|acme"`.'
@@ -556,7 +588,7 @@ print_json() {
 }
 
 after() {   # заголовок вероятной причины, если она тоже найдена
-    local k i; for k in ${CAUSED_BY[${F_KEY[$1]}]-}; do for i in $ORDER; do [[ ${F_KEY[i]} == "$k" && ${F_LEVEL[i]} != info && $i != "$1" ]] && { echo "${F_TITLE[i]}"; return; }; done; done
+    local k i; for k in ${F_CAUSE[$1]}; do for i in $ORDER; do [[ ${F_KEY[i]} == "$k" && ${F_LEVEL[i]} != info && $i != "$1" ]] && { echo "${F_TITLE[i]}"; return; }; done; done
 }
 
 print_text() {

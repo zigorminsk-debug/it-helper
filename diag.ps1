@@ -45,7 +45,7 @@ $MSPerf = "$MS/windows-server/performance/troubleshoot-performance-problems-in-w
 $MSDns = "$MS/windows-server/networking/best-practices-for-dns-client-settings"
 $MSCrash = "$MS/windows-client/performance/event-id-41-restart"
 
-# Конец поддержки Windows, берётся первая подходящая строка. esu — до какого дня продаётся продление.
+# Конец поддержки Windows по данным endoflife.date, берётся первая подходящая строка. esu — до какого дня продаётся продление.
 $WindowsEnd = @'
 build;type;edition;end;esu
 9200;srv;.;2023-10-10;
@@ -377,7 +377,7 @@ $CausedBy = @{
     'bsod' = 'hw-fatal', 'ram-bad', 'disk', 'hw-corrected'; 'power' = 'hw-fatal', 'ram-bad'
     'slow-disk' = 'disk', 'disk-timeout', 'ram-low'; 'app-hang' = 'disk', 'slow-disk', 'ram-low'
     'slow-boot' = 'disk', 'slow-disk', 'ram-low'; 'slow-logon' = 'dns', 'gpo', 'slow-disk'
-    'app-crash' = 'ram-bad', 'disk', 'commit'; 'svc-crash' = 'ram-bad', 'commit', 'space'; 'svc-down' = 'space', 'commit'
+    'app-crash' = 'ram-bad', 'disk', 'commit'; 'svc-crash' = 'ram-bad', 'commit'
     'sql-disk' = 'disk', 'disk-timeout'; 'sql-slow' = 'disk', 'disk-timeout', 'slow-disk'; 'sql-log' = 'space'; 'sql-backup' = 'space'
     'vss-lost' = 'space'; 'vss-writer' = 'space', 'disk'; 'backup' = 'space', 'vss-lost', 'vss-writer', 'disk'
     'update' = 'space', 'dns', 'wsus'; 'dns-client' = 'no-net', 'dns', 'loss'
@@ -583,7 +583,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
 
     function Found([hashtable]$f) {
         $found.Add([pscustomobject]@{ N = $found.Count; Key = $f.key; Level = $f.level; Title = $f.title; Seen = @($f.seen | Where-Object { $_ })
-            Why = $f.why; Fix = @($f.fix | Where-Object { $_ }); Url = "$($f.url)"; After = '' })
+            Why = $f.why; Fix = @($f.fix | Where-Object { $_ }); Url = "$($f.url)"; After = $(if ($f.ContainsKey('cause')) { $f.cause } else { $CausedBy[$f.key] }) })   # пока ключи возможных причин, в конце — заголовок найденной
     }
     function Check([string]$Name, [scriptblock]$Do) {
         # Сбой одной проверки не мешает остальным, а попадает в раздел «Не проверено».
@@ -922,6 +922,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
             Found @{ key = 'svc-down'; level = $(if ($s.Name -match $KeyServices) { 'crit' } elseif ($failed -or $e) { 'warn' } else { 'info' }); title = "Служба «$($s.DisplayName)» не работает"
                 seen = "Имя $($s.Name), запуск «Автоматически», сейчас остановлена$(if ($s.StartName -notmatch 'LocalSystem|NT AUTHORITY|NT SERVICE') { ", учётная запись $($s.StartName)" })",
                     $(if ($e) { "$(When $e.TimeCreated), событие $($e.Id): $(Get-EventText $e)" } elseif ($failed) { "Код ошибки ${code}: $((New-Object ComponentModel.Win32Exception $code).Message)" } else { 'Ошибок нет: её остановили вручную или она завершилась сама' })
+                cause = $(if ($code -eq 112) { 'space' } elseif ($code -in 8, 14, 1450, 1455) { 'commit' })
                 why = 'Служба должна запускаться сама, но сейчас остановлена.'
                 fix = $(if ($ServiceErrors[$code]) { $ServiceErrors[$code].Replace('ИМЯ', $s.Name) }), "Запустите: ``Start-Service '$($s.Name)'``. Не запустилась: точный текст ошибки в журнале «Система».",
                     $(if (-not $failed -and -not $e) { 'Служба не нужна: переведите её в режим «Вручную».' }) }
@@ -966,7 +967,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         if ($left -le 180) {
             $paid = $left -lt -60 -and $row.esu -and [datetime]$row.esu -gt $now -and $state.updated -and -not $stale   # обновления идут и после срока
             Found @{ key = 'eol'; level = $(if ($left -gt 90 -or $paid) { 'info' } else { 'warn' }); title = $(if ($left -lt 0) { 'Поддержка этой Windows закончилась' } else { "Поддержка этой Windows закончится через $left дн." })
-                url = $(if ($isPC) { 'https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information' })
+                url = "https://endoflife.date/windows$(if (-not $isPC) { '-server' })"
                 seen = "$($os.Caption), сборка $($os.BuildNumber)$(if ($row) { ", поддержка до $(Day $row.end)" })", $(if ($paid) { 'Обновления продолжают ставиться: похоже, куплено продление ESU' })
                 why = 'После этой даты Microsoft не закрывает новые уязвимости.'
                 fix = $(if ($isPC) { 'Обновите до Windows 11 25H2 или 26H2. Подходит ли ПК, покажет приложение PC Health Check: нужны TPM 2.0 и новый процессор.' } else { 'Запланируйте переход на Windows Server 2022 или 2025. Контроллер домена не обновляйте поверх: поднимите новый и передайте роли.' }),
@@ -985,14 +986,14 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
             $v = "$((Get-ItemProperty -LiteralPath "$key\$($i.Value)\Setup" -ErrorAction SilentlyContinue).Version)"
             $r = $SqlEnd | Where-Object major -eq ($v -split '\.')[0]
             if ($r -and [datetime]$r.end -lt $now.AddDays(180)) {
-                Found @{ key = 'eol-sql'; level = 'warn'; title = "SQL Server $($r.name): поддержка $(if ([datetime]$r.end -lt $now) { 'закончилась' } else { 'заканчивается' })"; seen = "Экземпляр $($i.Name), версия $v, поддержка до $(Day $r.end)"
+                Found @{ key = 'eol-sql'; level = 'warn'; url = 'https://endoflife.date/mssqlserver'; title = "SQL Server $($r.name): поддержка $(if ([datetime]$r.end -lt $now) { 'закончилась' } else { 'заканчивается' })"; seen = "Экземпляр $($i.Name), версия $v, поддержка до $(Day $r.end)"
                     why = 'Новые уязвимости не закрываются.'
                     fix = 'Запланируйте переход на SQL Server 2022 или 2025. Сначала проверьте совместимость с 1С и другими программами.', $(if ($r.esu -and [datetime]$r.esu -gt $now) { "Можно купить продление ESU до $(Day $r.esu)." }) }
             }
         }
         $ids = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue).ProductReleaseIds)"
         if ($ids -match '(20\d\d)' -and $OfficeEnd[$Matches[1]] -and [datetime]$OfficeEnd[$Matches[1]] -lt $now) {
-            Found @{ key = 'eol-office'; level = 'info'; title = "Office $($Matches[1]): поддержка закончилась"; seen = "$ids, поддержка до $(Day $OfficeEnd[$Matches[1]])"; why = 'Новые уязвимости в документах и почте не закрываются.'; fix = 'Перейдите на Office LTSC 2024 или Microsoft 365.' }
+            Found @{ key = 'eol-office'; level = 'info'; url = 'https://endoflife.date/office'; title = "Office $($Matches[1]): поддержка закончилась"; seen = "$ids, поддержка до $(Day $OfficeEnd[$Matches[1]])"; why = 'Новые уязвимости в документах и почте не закрываются.'; fix = 'Перейдите на Office LTSC 2024 или Microsoft 365.' }
         }
     }
 
@@ -1068,11 +1069,11 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         $rdp = Get-CimInstance -Namespace root\cimv2\TerminalServices -ClassName Win32_TSGeneralSetting -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($rdp.SSLCertificateSHA1Hash) { $used["$($rdp.SSLCertificateSHA1Hash)"] = 'удалённый рабочий стол' }
         foreach ($c in Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Issuer -notmatch 'MS-Organization' }) {
-            $left = [math]::Floor(($c.NotAfter - $now).TotalDays); $where = $used[$c.Thumbprint]
-            if ($left -ge 20 -or $left -gt ($c.NotAfter - $c.NotBefore).TotalDays / 4 -or ($left -lt 0 -and -not $where)) { continue }   # короткоживущие продлеваются сами
-            Found @{ key = 'cert'; level = $(if ($left -lt 7 -and $where) { 'crit' } else { 'warn' }); title = $(if ($left -lt 0) { 'Сертификат просрочен' } elseif ($left) { "Сертификат истекает через $left дн." } else { 'Сертификат истекает сегодня' })
+            $left = ($c.NotAfter.Date - $now.Date).Days; $where = $used[$c.Thumbprint]; $over = $c.NotAfter -le $now
+            if ($left -ge 20 -or ($c.NotAfter - $now).TotalDays -gt ($c.NotAfter - $c.NotBefore).TotalDays / 4 -or ($over -and -not $where)) { continue }   # короткоживущие продлеваются сами
+            Found @{ key = 'cert'; level = $(if ($left -lt 7 -and $where) { 'crit' } else { 'warn' }); title = $(if ($over) { 'Сертификат просрочен' } elseif ($left) { "Сертификат истекает через $left дн." } else { 'Сертификат истекает сегодня' })
                 seen = "$(if ($c.Subject) { $c.Subject } else { $c.Thumbprint }), до $(Day $c.NotAfter)", $(if ($where) { "Используется: $where" })
-                why = $(if ($left -lt 0) { 'Сайт, почта или подключение выдают ошибку безопасности.' } else { 'Когда срок выйдет, сайт, почта или подключение начнут выдавать ошибку безопасности.' })
+                why = $(if ($over) { 'Сайт, почта или подключение выдают ошибку безопасности.' } else { 'Когда срок выйдет, сайт, почта или подключение начнут выдавать ошибку безопасности.' })
                 fix = 'Выпустите новый сертификат и привяжите его в той же программе.', 'Публичные сертификаты живут не дольше 200 дней, с марта 2027 — 100. Настройте автоматический выпуск (ACME).' }
         }
     }
@@ -1274,12 +1275,15 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     # ── Итог ──
     $list = @($found | Sort-Object { $LevelRank[$_.Level] }, N)
     foreach ($f in $list) {
-        $root = foreach ($k in $CausedBy[$f.Key]) { $list | Where-Object { $_.Key -eq $k -and $_.Level -ne 'info' } }
-        if ($root) { $f.After = @($root)[0].Title }
+        $root = @(foreach ($k in $f.After) { $list | Where-Object { $_.Key -eq $k -and $_.Level -ne 'info' } })
+        $f.After = "$(if ($root) { $root[0].Title })"
     }
     $bios = Get-CimInstance Win32_BIOS; $l = $state.load
     $by = try { Get-Events 'System' "*[System[Provider[@Name='User32'] and EventID=1074]]" 1 } catch { $null }   # кто и чем перезагрузил или выключил в последний раз
-    if ($by) { $by = "$(When $by.TimeCreated), $($by.Properties[6].Value), $(("$($by.Properties[0].Value)" -replace '\s*\([^)]*\)\s*$' -split '\\')[-1])$(if ("$($by.Properties[5].Value)".Trim()) { ": $($by.Properties[5].Value)" })" }
+    if ($by) {
+        $who = Split-Path ("$($by.Properties[0].Value)" -replace '\s*\([^)]*\)\s*$') -Leaf; $note = "$($by.Properties[5].Value)".Trim()
+        $by = "$(When $by.TimeCreated), $($by.Properties[6].Value), $who$(if ($note) { ": $note" })"
+    }
     $facts = [ordered]@{
         'Модель' = "$($cs.Manufacturer) $($cs.Model)"; 'Серийный номер' = $bios.SerialNumber; 'BIOS' = "$($bios.SMBIOSBIOSVersion)$(if ($bios.ReleaseDate) { " от $(Day $bios.ReleaseDate)" })"
         'Процессор' = "$("$(@(Get-CimInstance Win32_Processor)[0].Name)".Trim()), логических ядер: $($cs.NumberOfLogicalProcessors)"; 'Память' = Format-Size ($os.TotalVisibleMemorySize * 1KB)

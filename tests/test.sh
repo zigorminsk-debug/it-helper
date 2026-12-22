@@ -8,7 +8,7 @@ prepare; failed=0 checked=0
 
 # want что_проверяем проверка ожидаемые «уровень:ключ» через пробел. Подменяем команды функциями с образцами.
 want() {
-    local got i; F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() SKIPPED=()
+    local got i; F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() F_CAUSE=() SKIPPED=()
     "$2"; got=$(for i in "${!F_KEY[@]}"; do echo "${F_LEVEL[i]}:${F_KEY[i]}"; done | sort | paste -sd' ')
     (( checked++ ))
     if [[ $got == "$(printf '%s\n' $3 | sort | paste -sd' ')" ]]; then echo "  ок    $1"; else (( failed++ )); echo "СБОЙ    $1: ждали «$3», получили «$got»"; fi
@@ -107,7 +107,7 @@ MD='md127 : inactive sdb1[1](S) sda1[0](S)
 want 'RAID: не собрался' check_raid 'crit:raid'
 MD=''; zpool() { printf 'tank\tDEGRADED\nbackup\tONLINE\n'; }
 want 'ZFS: пул повреждён' check_raid 'crit:raid'
-zpool() { :; }; (( EUID == 0 )) && { lvs() { echo '  pve/data 96.40 12.10'; }; want 'LVM: тонкий пул полон' check_raid 'crit:thin'; }
+zpool() { :; }; (( EUID == 0 )) && { lvs() { printf '%s\n' '  -wi-ao---- pve/root  ' '  twi-aotz-- pve/data 96.40 12.10' '  Vwi-aotz-- pve/vm-100 98.00 '; }; want 'LVM: тонкий пул полон' check_raid 'crit:thin'; }
 unset -f zpool lvs
 
 find() { :; }; du() { echo "1	x"; }
@@ -137,21 +137,21 @@ docker() { return 1; }; OK=(); check 'Docker' check_docker; (( checked++ )); (( 
 unset -f docker
 
 # ── Каждый шаг ремонта должен дойти до JSON без искажений ──
-F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() SKIPPED=() OK=(a) FACTS='Модель|X "Y" \Z' OTHER=''
+F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() F_CAUSE=() SKIPPED=() OK=(a) FACTS='Модель|X "Y" \Z' OTHER=''
 found crit fs 'Кавычки " и \ черта' $'строка 1\nстрока\t2' 'почему' '' 'шаг `a \| b`' '' 'шаг 2'; found warn disk 'Диск' 'x' 'y' '' 'z'; ORDER='0 1'
 (( checked++ )); if ! have python3; then echo '  —     JSON: нет python3'
 elif print_json | python3 -c 'import json, sys; f = json.load(sys.stdin)["Findings"]; assert f[0]["Title"] == "Кавычки \" и \\ черта" and len(f[0]["Seen"]) == 2 and f[0]["Fix"] == ["шаг `a \\| b`", "шаг 2"] and f[0]["After"] == "Диск"'; then echo '  ок    JSON'; else (( failed++ )); echo 'СБОЙ    JSON'; fi
 
 # Ключ в таблице причин с опечаткой молча не сработает, поэтому сверяем его с кодом.
-for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k |key=$k(;|$)" diag.sh || { (( failed++ )); echo "СБОЙ    ключа $k нет ни в одной проверке"; }; done
+for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k " diag.sh || { (( failed++ )); echo "СБОЙ    ключа $k нет ни в одной проверке"; }; done
 
 # ── Настоящие поломки ──
 if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     unset -f timeout read_mdstat read_klog; root=$PWD; export DEBIAN_FRONTEND=noninteractive
     mkdir -p /tmp/lab /mnt/{full,inodes,ro,nfs} /srv/share; cd /tmp/lab || exit
-    apt-get install -y -qq mdadm lvm2 thin-provisioning-tools nfs-kernel-server zfsutils-linux nginx >/dev/null 2>&1
+    apt-get install -y -qq mdadm lvm2 thin-provisioning-tools nfs-kernel-server zfsutils-linux nginx faketime >/dev/null 2>&1
     disk() { truncate -s "$2" "$1"; losetup -f --show "$1"; }
-    a=$(disk raid1 200M); b=$(disk raid2 200M); expect='raid space inodes fs svc-own svc-crash cert cert-old deleted-open fstab oom container nfs'
+    a=$(disk raid1 200M); b=$(disk raid2 200M); expect='raid space inodes fs svc-down svc-crash cert cert-old deleted-open fstab oom container nfs'
     { mdadm --create /dev/md127 --run --level=1 --raid-devices=2 --metadata=1.2 "$a" "$b"; mdadm --wait /dev/md127; mdadm --manage /dev/md127 --fail "$b"; } 2>/dev/null
     truncate -s 400M full inodes ro; mkfs.ext4 -q full; mkfs.ext4 -q -N 64 inodes; mkfs.ext4 -q ro
     mount full /mnt/full; mount inodes /mnt/inodes; mount -o ro ro /mnt/ro; fallocate -l 340M /mnt/full/big; touch /mnt/inodes/{1..200} 2>/dev/null
@@ -160,10 +160,10 @@ if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     unit() { printf '%s\n[Service]\nExecStart=/bin/sh -c "%s"\n%s\n' "${4-}" "$2" "${3-}" > "/run/systemd/system/$1.service"; }
     unit zabbix-agent 'echo bind to 0.0.0.0:80 failed: Address already in use; exit 1'; unit looper 'sleep 0.2; exit 3' $'Restart=always\nRestartSec=0.3' $'[Unit]\nStartLimitIntervalSec=0'
     systemctl daemon-reload; systemctl start zabbix-agent looper 2>/dev/null
-    cert() { openssl req -x509 -newkey rsa:2048 -nodes -keyout "$1.key" -out "$1.pem" -days "$2" -subj "/CN=$3" -addext "subjectAltName=DNS:$3" 2>/dev/null; }
-    cert short 1 test.local; openssl s_server -accept 8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
+    cert() { ${4-} openssl req -x509 -newkey rsa:2048 -nodes -keyout "$1.key" -out "$1.pem" -days "$2" -subj "/CN=$3" -addext "subjectAltName=DNS:$3" 2>/dev/null; }
+    cert short 90 test.local 'faketime -88d'; openssl s_server -accept 8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
     python3 -m http.server 8883 >/dev/null 2>&1 &   # порт из списка, но без сертификата
-    cert web 40 www.test.local; echo "server { listen 443 ssl; server_name www.test.local; ssl_certificate $PWD/web.pem; ssl_certificate_key $PWD/web.key; }" > /etc/nginx/conf.d/lab.conf
+    cert web 40 www.test.local; printf '%s\n' 'server {' 'listen 443 ssl;' 'server_name www.test.local;' "  ssl_certificate $PWD/web.pem;" "  ssl_certificate_key $PWD/web.key;" '}' > /etc/nginx/conf.d/lab.conf
     systemctl stop nginx apache2 2>/dev/null; nginx; cert web 90 www.test.local
     docker run -d --restart=always --name loop alpine sh -c 'exit 1' >/dev/null 2>&1
     fallocate -l 1200M deleted; sleep 900 3<deleted & rm deleted
@@ -175,7 +175,8 @@ if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
         (( checked++ )); if [[ $k == zfs ]] && grep -q 'Пул ZFS повреждён' out.json || grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else (( failed++ )); echo "СБОЙ    поломка $k не найдена"; fi
     done
     (( checked++ )); (( code == 2 )) || { (( failed++ )); echo "СБОЙ    код выхода $code"; }
-    (( checked++ )); [[ $(grep -o '"Key":"cert"' out.json | wc -l) == 1 ]] || { (( failed++ )); echo 'СБОЙ    порт без сертификата принят за просроченный'; }
+    (( checked++ )); n=$(grep -o '"Key":"cert"' out.json | wc -l); (( n == 1 )) || { (( failed++ )); echo "СБОЙ    находок о сертификатах: $n, а кончается один"; }
+    (( checked++ )); [[ $(python3 -c 'import json; print(*[f["After"] for f in json.load(open("out.json"))["Findings"] if f["Key"] in ("svc-down", "svc-crash", "container", "fs")], sep="")') == '' ]] || { (( failed++ )); echo 'СБОЙ    причиной названа чужая поломка'; }
     cd "$root" || exit
 fi
 
