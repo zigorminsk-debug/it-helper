@@ -32,7 +32,7 @@ jobs:
             'Service Control Manager'=7000,7001,7009,7011,7022,7023,7024,7031,7034,7038; 'Microsoft-Windows-WindowsUpdateClient'=19,20
             'NETLOGON'=3210,5719,5783; 'Microsoft-Windows-GroupPolicy'=1006,1030,1054,1055,1058,1096,1129; 'Tcpip'=4199,4227,4231
             'Microsoft-Windows-Resource-Exhaustion-Detector'=2004; 'Microsoft-Windows-Kernel-Processor-Power'=37; 'Microsoft-Windows-TPM-WMI'=1032,1795,1796,1800,1801,1802,1803,1808
-            'Microsoft-Windows-Kerberos-Key-Distribution-Center'=201,202,203,204,205,206,207,208,209; 'KDCSVC'=203,204,205,208,209; 'Kdcsvc'=203
+            'Microsoft-Windows-Kerberos-Key-Distribution-Center'=201,202,203,204,205,206,207,208,209; 'KDCSVC'=203,204,205,208,209
             'Microsoft-Windows-PrintService'=315,372,808; 'Microsoft-Windows-Time-Service'=36,47,50,129; 'Microsoft-Windows-DNS-Client'=1014
             'Microsoft-Windows-SMBClient'=30803,30804,31017,32000; 'Microsoft-Windows-Windows Defender'=1116,1117,2001,5001; 'Application Error'=1000; 'Application Hang'=1002
             'Microsoft-Windows-FailoverClustering'=1069,1135,1177; 'DFSR'=2213,4012,5002; 'Microsoft-Windows-ActiveDirectory_DomainService'=1311,1864,2042,2095; 'NTDS Replication'=1864,2042
