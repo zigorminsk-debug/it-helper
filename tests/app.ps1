@@ -40,13 +40,12 @@ function Wait-For([string]$What, [scriptblock]$Do, [int]$Seconds = 20) {
 }
 function Start-App {
     $script:app = Start-Process $Exe -PassThru
-    $script:main = Wait-For 'окно программы' { $app.Refresh(); $app.MainWindowHandle } 60
-    $null = Wait-For 'первая страница' { Test-Part 'local' }
+    $null = Wait-For 'первая страница' { $app.Refresh(); $script:main = $app.MainWindowHandle; Test-Part 'local' } 60
 }
 function Shot([string]$Name) { [Page]::Shot($main, "$Shots\$Name.png") }
 function Get-Part([string]$Id) { [Page]::Call([Page]::Document($main), 'getElementById', $Id) }
 function Test-Part([string]$Id) { $e = Get-Part $Id; $e -and $e -isnot [DBNull] }
-function Read-Page { [Page]::Call([Page]::Call([Page]::Document($main), 'body'), 'innerText') }
+function Read-Page { 'actions', 'build', 'main' | ForEach-Object { [Page]::Call((Get-Part $_), 'innerText') } | Out-String }
 function Invoke-Page([string]$Script) { $null = [Page]::Call([Page]::Call([Page]::Document($main), 'parentWindow'), 'setTimeout', $Script, 0) }   # не ждём: сценарий может открыть диалог
 function Click([string]$Id) { $null = Wait-For "кнопка $Id" { Test-Part $Id }; Invoke-Page "document.getElementById('$Id').click()" }
 function Click-Text([string]$Text) { Invoke-Page "[].filter.call(document.getElementsByTagName('button'), function (b) { return b.textContent === '$Text'; })[0].click()" }
