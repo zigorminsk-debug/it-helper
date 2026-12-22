@@ -1,0 +1,71 @@
+name: test
+on: [push]
+permissions:
+  contents: read
+  checks: write
+jobs:
+  windows-facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: facts
+        shell: powershell
+        run: |
+          $o = New-Object System.Collections.Generic.List[string]
+          function W($s){ $o.Add([string]$s); Write-Host $s }
+          W "PS $($PSVersionTable.PSVersion) culture $((Get-Culture).Name)"
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          W "$($os.Caption) build $($os.BuildNumber).$($cv.UBR) edition $($cv.EditionID) disp $($cv.DisplayVersion) ptype $($os.ProductType)"
+          $cs = Get-CimInstance Win32_ComputerSystem
+          W "model $($cs.Manufacturer) / $($cs.Model) role $($cs.DomainRole) partofdomain $($cs.PartOfDomain) hv $($cs.HypervisorPresent)"
+          W "admin $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+          W '=== event templates'
+          $want = [ordered]@{
+            'disk'=7,11,51,52,153,154,157; 'Ntfs'=55,98,137,140; 'Microsoft-Windows-Ntfs'=55,98,140; 'storahci'=129; 'stornvme'=11,129; 'Volsnap'=25,35,36
+            'Microsoft-Windows-WHEA-Logger'=1,17,18,19,47; 'Microsoft-Windows-Kernel-Power'=41; 'EventLog'=6008; 'Microsoft-Windows-WER-SystemErrorReporting'=1001
+            'Service Control Manager'=7000,7001,7009,7011,7022,7023,7024,7031,7034,7038; 'Microsoft-Windows-WindowsUpdateClient'=19,20
+            'NETLOGON'=3210,5719,5783; 'Microsoft-Windows-GroupPolicy'=1006,1030,1054,1055,1058,1096,1129; 'Tcpip'=4199,4227,4231
+            'Microsoft-Windows-Resource-Exhaustion-Detector'=2004; 'Microsoft-Windows-Kernel-Processor-Power'=37; 'Microsoft-Windows-TPM-WMI'=1032,1795,1796,1800,1801,1802,1803,1808
+            'Microsoft-Windows-Kerberos-Key-Distribution-Center'=201,202,203,204,205,206,207,208,209; 'KDCSVC'=203,204,205,208,209; 'Kdcsvc'=203
+            'Microsoft-Windows-PrintService'=315,372,808; 'Microsoft-Windows-Time-Service'=36,47,50,129; 'Microsoft-Windows-DNS-Client'=1014
+            'Microsoft-Windows-SMBClient'=30803,30804,31017,32000; 'Microsoft-Windows-Windows Defender'=1116,1117,2001,5001; 'Application Error'=1000; 'Application Hang'=1002
+            'Microsoft-Windows-FailoverClustering'=1069,1135,1177; 'DFSR'=2213,4012,5002; 'Microsoft-Windows-ActiveDirectory_DomainService'=1311,1864,2042,2095; 'NTDS Replication'=1864,2042
+            'Microsoft-Windows-Backup'=5,9,517; 'VSS'=8193,12289,12293; 'Schannel'=36874,36887; 'Microsoft-Windows-DistributedCOM'=10016; 'Microsoft-Windows-Dhcp-Client'=1001,1002; 'Microsoft-Windows-Winlogon'=6005
+            'Microsoft-Windows-User Profiles Service'=1508,1511,1515,1530; 'Microsoft-Windows-Kernel-General'=5,12
+          }
+          foreach($p in $want.Keys){
+            try { $prov = Get-WinEvent -ListProvider $p -ErrorAction Stop } catch { W "[$p] NOPROVIDER $($_.FullyQualifiedErrorId)"; continue }
+            $logs = ($prov.LogLinks | ForEach-Object LogName) -join ','
+            W "[$($prov.Name)] logs=$logs"
+            foreach($id in $want[$p]){
+              $ev = $prov.Events | Where-Object { ($_.Id -band 0xFFFF) -eq $id } | Select-Object -Last 1
+              if(-not $ev){ W "  $id -"; continue }
+              $names = ''; if($ev.Template){ $names = ([regex]::Matches($ev.Template,'<data name="([^"]+)"') | ForEach-Object { $_.Groups[1].Value }) -join ',' }
+              $d = ([string]$ev.Description -replace '\s+',' '); if($d.Length -gt 190){ $d = $d.Substring(0,190) }
+              W "  $id lvl=$($ev.Level.Name) log=$($ev.LogLink.LogName) data=[$names] :: $d"
+            }
+          }
+          W '=== FQID for the empty cases'
+          foreach($f in @{LogName='System';Id=65000}, @{LogName='System';ProviderName='NoSuchProvider';Id=1}, @{LogName='NoSuchLog';Id=1}, @{LogName='System';ProviderName='MSSQLSERVER';Id=823}, @{LogName='Application';ProviderName='disk';Id=7}, @{LogName='Security';Id=4740}){
+            try { $null = Get-WinEvent -FilterHashtable $f -MaxEvents 1 -ErrorAction Stop; W "found" } catch { W "$(($f.Keys|ForEach-Object{"$_=$($f[$_])"}) -join ';') -> $($_.FullyQualifiedErrorId) / $($_.Exception.GetType().Name)" }
+          }
+          W '=== auto services not running'
+          Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -and $_.State -ne 'Running' } | ForEach-Object {
+            W "  $($_.Name) exit=$($_.ExitCode) svc=$($_.ServiceSpecificExitCode) delayed=$($_.DelayedAutoStart) trigger=$(Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$($_.Name)\TriggerInfo")" }
+          W '=== noise: errors in System/Application, 60 days'
+          foreach($l in 'System','Application'){ Get-WinEvent -FilterHashtable @{LogName=$l;Level=1,2;StartTime=(Get-Date).AddDays(-60)} -MaxEvents 3000 -ErrorAction SilentlyContinue | Group-Object ProviderName,Id | Sort-Object Count -Descending | Select-Object -First 14 | ForEach-Object { W "  $l $($_.Count) x $($_.Name)" } }
+          W '=== registry / hardware'
+          foreach($k in 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot','HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State','HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'){ $v=Get-ItemProperty $k -ErrorAction SilentlyContinue; W "$k :: $(($v.PSObject.Properties | Where-Object Name -notlike 'PS*' | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '; ')" }
+          Get-PhysicalDisk | ForEach-Object { W "pdisk $($_.DeviceId) $($_.FriendlyName) media=$($_.MediaType) bus=$($_.BusType) health=$($_.HealthStatus) op=$($_.OperationalStatus)" }
+          foreach($c in 'MSStorageDriver_FailurePredictStatus','MSStorageDriver_FailurePredictData'){ try { $x=@(Get-CimInstance -Namespace root\wmi -ClassName $c -ErrorAction Stop); W "$c n=$($x.Count)" } catch { W "$c $($_.FullyQualifiedErrorId)" } }
+          $r=Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk | Select-Object -First 1; W "perfraw: $(($r.CimInstanceProperties | ForEach-Object Name) -join ',')"
+          Get-NetAdapter | ForEach-Object { W "nic $($_.Name) $($_.InterfaceDescription) $($_.Status) speed=$($_.Speed) link=$($_.LinkSpeed) virt=$($_.Virtual) hw=$($_.HardwareInterface) media=$($_.MediaType)/$($_.PhysicalMediaType)" }
+          Get-CimInstance Win32_QuickFixEngineering | Select-Object -Last 4 | ForEach-Object { W "qfe $($_.HotFixID) [$($_.InstalledOn)] $($_.Description)" }
+          try { $m=Get-MpComputerStatus -ErrorAction Stop; W "defender mode=$($m.AMRunningMode) rtp=$($m.RealTimeProtectionEnabled) sigage=$($m.AntivirusSignatureAge) svc=$($m.AMServiceEnabled)" } catch { W "defender $($_.FullyQualifiedErrorId)" }
+          W "stripchart:"; w32tm /stripchart /computer:time.windows.com /samples:1 /dataonly | ForEach-Object { W "  $_" }
+          $body = @{ name="facts-${{ matrix.os }}"; head_sha='${{ github.sha }}'; status='completed'; conclusion='neutral'; output=@{ title='facts'; summary='see text'; text=(($o -join "`n").Substring(0,[Math]::Min(64000,($o -join "`n").Length))) } } | ConvertTo-Json -Depth 5
+          Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/${{ github.repository }}/check-runs" -Headers @{ Authorization='Bearer ${{ github.token }}'; Accept='application/vnd.github+json' } -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json; charset=utf-8' | Out-Null
