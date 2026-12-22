@@ -858,15 +858,15 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $cfg = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE')
         $net.dns = @($cfg | ForEach-Object { $_.DNSServerSearchOrder } | Where-Object { $_ } | Select-Object -Unique)
         $net.gw = $gw = $cfg | ForEach-Object { $_.DefaultIPGateway } | Where-Object { $_ -like '*.*' } | Select-Object -First 1
-        $cards = @(Get-NetAdapter -Physical); $live = @($cards | Where-Object { "$($_.Status)" -eq 'Up' })
+        $cards = @(Get-NetAdapter -Physical); $linked = @($cards | Where-Object { "$($_.Status)" -eq 'Up' })
         $ask = 'Так только на одном ПК: проверьте кабель, порт и VLAN, затем `ipconfig /renew`.', 'Так на многих: проверьте службу DHCP и не закончились ли адреса в области.'
-        if (-not $live) {
+        if (-not $linked) {
             Found @{ key = 'no-net'; level = 'crit'; title = 'Сеть не подключена'; seen = $cards | ForEach-Object { "$($_.Name): $($_.Status)" }
                 why = 'Кабель не подключён, порт коммутатора выключен или карта отключена.'
                 fix = 'Проверьте кабель и индикатор порта, переставьте в другой порт коммутатора.', 'Проверьте, включена ли карта: `Get-NetAdapter`. Включить: `Enable-NetAdapter -Name "Имя"`.' }
             return
         }
-        $noDhcp = @($cfg | Where-Object { $_.InterfaceIndex -in $live.ifIndex -and $_.DHCPEnabled -and "$($_.IPAddress)" -match '\b169\.254\.' })
+        $noDhcp = @($cfg | Where-Object { $_.InterfaceIndex -in $linked.ifIndex -and $_.DHCPEnabled -and "$($_.IPAddress)" -match '\b169\.254\.' })
         if ($noDhcp) {
             Found @{ key = 'no-net'; level = $(if ($gw) { 'info' } else { 'crit' }); title = 'Компьютер не получил адрес от DHCP'; seen = $noDhcp | ForEach-Object { "$($_.Description): $($_.IPAddress -like '169.254.*')" }
                 why = 'Адрес 169.254.x.x Windows назначает себе сама, когда сервер DHCP не ответил.'; fix = $ask }
@@ -891,11 +891,11 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         }
         if ($isVM) { return }
         $cable = 'Замените патч-корд, затем попробуйте другой порт и розетку.', 'Скорость на карте и коммутаторе должна быть «Авто» с обеих сторон.'
-        foreach ($n in $live | Where-Object { "$($_.MediaType)" -eq '802.3' -and $_.Speed -gt 0 -and $_.Speed -le 100000000 -and $_.InterfaceDescription -match 'Gig|GbE|Ethernet Con' }) {
+        foreach ($n in $linked | Where-Object { "$($_.MediaType)" -eq '802.3' -and $_.Speed -gt 0 -and $_.Speed -le 100000000 -and $_.InterfaceDescription -match 'Gig|GbE|Ethernet Con' }) {
             Found @{ key = 'link'; level = $(if ($isPC) { 'info' } else { 'warn' }); title = "Гигабитная карта работает на $([math]::Round($n.Speed / 1e6)) Мбит/с"; seen = "$($n.Name): $($n.InterfaceDescription)"
                 why = 'Карта откатывается на 100 Мбит/с, когда в кабеле повреждена пара проводов. Старый коммутатор или IP-телефон на 100 Мбит/с дают то же самое.'; fix = $cable }
         }
-        foreach ($s in $live | Get-NetAdapterStatistics -ErrorAction SilentlyContinue) {
+        foreach ($s in $linked | Get-NetAdapterStatistics -ErrorAction SilentlyContinue) {
             $err = $s.ReceivedPacketErrors + $s.OutboundPacketErrors; $all = $s.ReceivedUnicastPackets + $s.SentUnicastPackets
             if ($err -gt 100 -and $err -gt $all * 0.0005) {
                 Found @{ key = 'link'; level = 'warn'; title = 'Сетевая карта теряет повреждённые пакеты'; seen = "$($s.Name): $err ошибок на $all пакетов с момента загрузки"
@@ -911,14 +911,14 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             try { $null = Resolve-DnsName @ask -Server $s -DnsOnly -NoHostsFile -QuickTimeout }
             catch { $c = [int]$_.Exception.NativeErrorCode; if ($c -lt 9001 -or $c -gt 9701) { $net.dead += $s } elseif ($domain -and $c -eq 9003) { $net.foreign += $s } }   # 9001–9701: сервер ответил, 9003: имени не знает
         }
-        $live = @($net.dns | Where-Object { $_ -notin $net.dead })
+        $answers = @($net.dns | Where-Object { $_ -notin $net.dead })
         if ($net.dead) {
-            Found @{ key = 'dns'; level = $(if ($live) { 'warn' } else { 'crit' }); title = $(if ($live) { 'Один из DNS-серверов не отвечает' } else { 'DNS не работает' }); url = $MSDns
+            Found @{ key = 'dns'; level = $(if ($answers) { 'warn' } else { 'crit' }); title = $(if ($answers) { 'Один из DNS-серверов не отвечает' } else { 'DNS не работает' }); url = $MSDns
                 seen = "Не отвечают: $($net.dead -join ', ')", "Заданы: $($net.dns -join ', ')"
-                why = $(if ($live) { 'Часть запросов ждёт мёртвый сервер, отсюда паузы в несколько секунд.' } else { 'Имена не находятся: не открываются сайты, папки и домен, хотя сеть исправна.' })
+                why = $(if ($answers) { 'Часть запросов ждёт мёртвый сервер, отсюда паузы в несколько секунд.' } else { 'Имена не находятся: не открываются сайты, папки и домен, хотя сеть исправна.' })
                 fix = 'Сервера больше нет: уберите его из настроек карты или DHCP.', 'Сервер должен работать: проверьте на нём службу DNS и порт 53 на брандмауэре.', 'Затем очистите кэш: `ipconfig /flushdns`.' }
         }
-        if ($net.foreign -and $net.foreign.Count -lt $live.Count) {
+        if ($net.foreign -and $net.foreign.Count -lt $answers.Count) {
             Found @{ key = 'dns'; level = 'crit'; title = 'В настройках сети чужой DNS-сервер'; seen = "$($net.foreign -join ', ') не знает домен $domain"; url = $MSDns
                 why = 'Компьютер в домене то и дело спрашивает имена у внешнего DNS. Вход, политики и сетевые папки то работают, то нет.'
                 fix = 'Оставьте на карте и в DHCP только DNS-серверы домена.', 'Внешние адреса впишите на самих DNS-серверах в «Серверы пересылки».', "Затем: ``ipconfig /flushdns`` и ``nltest /dsgetdc:$domain /force``." }
@@ -927,7 +927,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 why = 'Так бывает вне офиса без VPN. В офисе это значит, что в сетевых настройках нет DNS-сервера домена.'
                 fix = 'Вне офиса: подключите VPN.', 'В офисе: укажите в DHCP или на карте только DNS-серверы домена.' }
         }
-        $away = $live.Count -eq $net.foreign.Count   # домена не видно совсем, остальные доменные проверки бессмысленны
+        $away = $answers.Count -eq $net.foreign.Count   # домена не видно совсем, остальные доменные проверки бессмысленны
         if ($domain -and -not $away -and -not (Get-NetConnectionProfile | Where-Object { "$($_.NetworkCategory)" -eq 'DomainAuthenticated' })) {
             Found @{ key = 'net-profile'; level = 'warn'; title = 'Windows не узнала доменную сеть'; seen = Get-NetConnectionProfile | ForEach-Object { "$($_.InterfaceAlias): профиль $($_.NetworkCategory)" }
                 why = 'Брандмауэр включил правила для чужой сети: могут не работать RDP, папки и удалённое управление.'
@@ -1165,9 +1165,9 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         } else {
             $services | Where-Object { $_.State -eq 'Running' -and "$($_.DisplayName) $($_.PathName)" -match $Antivirus -and "$($_.Name) $($_.DisplayName)" -notmatch $NotAntivirus } | Select-Object -First 1 | ForEach-Object { [pscustomobject]@{ Name = $_.DisplayName; On = $true; Old = $false } }
         })
-        $live = @($other | Where-Object On)
-        $old = @($live | Where-Object Old | ForEach-Object { "$($_.Name): базы устарели" })
-        if (-not $live) {
+        $on = @($other | Where-Object On)
+        $old = @($on | Where-Object Old | ForEach-Object { "$($_.Name): базы устарели" })
+        if (-not $on) {
             try { $m = Get-MpComputerStatus } catch { $m = $null }
             if (-not $m.AMServiceEnabled -or -not $m.RealTimeProtectionEnabled) {
                 Found @{ key = 'av'; level = 'warn'; title = 'Антивирус выключен'; seen = $(if ($m) { 'Защита Microsoft Defender в реальном времени выключена' } else { 'Microsoft Defender не установлен или не отвечает' }), 'Другого работающего антивируса не видно'
@@ -1570,14 +1570,14 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
             if ($ping) { New-Offline $c 'Отвечает на ping, но удалённое управление закрыто (порт 5985)' 'Включите WinRM на той машине: `Enable-PSRemoting -Force`, в домене — групповой политикой.', 'Или запустите проверку прямо на ней.' }
             else { New-Offline $c 'Не отвечает ни на ping, ни на порт 5985' 'Проверьте, включена ли машина, питание и сеть.', 'Сервер: зайдите через iDRAC, iLO или консоль гипервизора.' }
         }
-        $live = @($ComputerName | Where-Object { $_ -notin $dead })
-        if ($live) {
+        $online = @($ComputerName | Where-Object { $_ -notin $dead })
+        if ($online) {
             $code = [scriptblock]::Create("param(`$d, `$s) & {`n$(Get-Content -LiteralPath $PSCommandPath -Raw -Encoding UTF8)`n} -Json -Days `$d -Seconds `$s")
-            $a = @{ ComputerName = $live; ScriptBlock = $code; ArgumentList = $Days, $Seconds; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'bad' }
+            $a = @{ ComputerName = $online; ScriptBlock = $code; ArgumentList = $Days, $Seconds; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'bad' }
             if ($Credential) { $a.Credential = $Credential }
             $done = @{}
             Invoke-Command @a | ForEach-Object { $done[$_.PSComputerName] = $true; $r = "$_" | ConvertFrom-Json; $r | Add-Member Target "$($_.PSComputerName)"; $r }
-            foreach ($c in $live | Where-Object { -not $done[$_] }) {
+            foreach ($c in $online | Where-Object { -not $done[$_] }) {
                 $m = $bad | Where-Object { "$($_.TargetObject)" -eq $c -or "$($_.OriginInfo.PSComputerName)" -eq $c } | Select-Object -First 1
                 $why = "$($m.Exception.Message)".Trim()
                 New-Offline $c 'Машина на связи, но проверку не запустила', $why "Нужны права администратора на той машине. Другая учётная запись: $(if ($Live) { 'впишите её вместе с паролем на первой странице программы' } else { '`-Credential (Get-Credential)`' }).", "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``."

@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { name: it-helper, path: dist }
-      - name: Окно программы, все кнопки
+      - name: Открыть программу, нажать кнопки, прочитать страницы
         shell: pwsh
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -101,3 +101,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker run --rm -v "$PWD:/w:ro" '${{ matrix.image }}' bash -c 'bash /w/tests/test.sh && { bash /w/diag.sh --seconds 1; [ $? -le 2 ]; }'
+
+  publish:   # всё прошло: сборка получает номер
+    needs: [build, program, windows, linux, containers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: write }
+    env: { GH_TOKEN: '${{ github.token }}', TAG: 'build-${{ needs.build.outputs.number }}' }
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v8
+        with: { name: it-helper, path: dist }
+      - name: Тег
+        run: |
+          bash .github/number.sh --notes > notes.md
+          git push origin "HEAD:refs/tags/$TAG"
+      - name: Выпуск
+        run: gh release create "$TAG" dist/it-helper.exe dist/it-helper-scripts.zip --title "Сборка ${TAG#build-}" --notes-file notes.md --verify-tag --latest
+      - name: Выпуск не вышел, номер снова свободен
+        if: failure() || cancelled()
+        run: if git ls-remote origin "refs/tags/$TAG" | grep -q "^$GITHUB_SHA" && ! gh release view "$TAG" > /dev/null; then git push --delete origin "$TAG"; fi

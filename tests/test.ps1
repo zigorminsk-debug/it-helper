@@ -21,6 +21,13 @@ $twice = $Rules | Group-Object { $_.title } | Where-Object Count -gt 1
 Want 'заголовки правил не повторяются' (-not $twice) "$($twice.Name)"
 $lost = @($CausedBy.Keys) + @($CausedBy.Values | ForEach-Object { $_ }) | Select-Object -Unique | Where-Object { $text -notmatch "key = '$_'" }
 Want 'ключи в таблице причин существуют' (-not $lost) ($lost -join ', ')
+# Переменные проверки видны и функциям, которые она вызывает, а регистр PowerShell не различает: $live в проверке подменила бы им ключ -Live.
+$ast = [Management.Automation.Language.Parser]::ParseFile($diag, [ref]$null, [ref]$null)
+function Find($In, [string[]]$Types) { $In.FindAll({ $args[0].GetType().Name -replace 'Ast$' -in $Types }, $true) }
+function Get-Own($In) { Find $In 'AssignmentStatement', 'ForEachStatement', 'Parameter' | ForEach-Object { if ($_.Left) { Find $_.Left 'VariableExpression' } elseif ($_.Variable) { $_.Variable } else { $_.Name } } | ForEach-Object { "$($_.VariablePath)" } }
+$shared = Find $ast 'FunctionDefinition' | Where-Object Name -in 'Found', 'Check', 'When', 'Day', 'Often', 'Times' | ForEach-Object { $own = Get-Own $_; Find $_ 'VariableExpression' | ForEach-Object { "$($_.VariablePath)" } | Where-Object { $_ -ne '_' -and $_ -notin $own } } | Select-Object -Unique
+$clash = Find $ast 'Command' | Where-Object { $_.GetCommandName() -eq 'Check' } | ForEach-Object { $c = $_; Get-Own $c | Where-Object { $_ -in $shared } | ForEach-Object { "$($c.CommandElements[1]): `$$_" } }
+Want 'проверки не подменяют общие переменные' ($shared -contains 'Live' -and -not $clash) "$($clash -join ', '); общие: $($shared -join ', ')"
 
 '── Поломки'
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest

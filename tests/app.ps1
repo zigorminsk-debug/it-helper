@@ -120,6 +120,8 @@ Part 'Машины в сети' {
     Want 'сводка по трём машинам' ($text -match 'Проверено: 3 машины' -and $text -match '(?m)^nohost\.invalid.*Не удалось подключиться' -and $text -match '(?m)^root@nohost\.invalid.*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению|Сбоев не найдено)') $text
     Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page
     Want 'подробности машины из сводки' ($text -match 'Windows' -and $text -notmatch 'Не удалось подключиться') $text
+    Click 'back'; $null = Wait-For 'сводка' { (Read-Page) -match 'Проверено: 3 машины' }; Click-Text 'root@nohost.invalid'; $null = Wait-For 'страница машины' { Test-Part 'back' }
+    Click 'console'; $shell = Wait-For 'окно SSH' { Get-Child '/k ssh root@nohost\.invalid' }; Want 'кнопка «Открыть SSH»' $shell; $shell | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
     Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'names' }; Type-In 'names' 'localhost'; Type-In 'password' 'неверный'
     Click 'fleet'; $text = Wait-Result; Shot '8-denied'
     Want 'неверный пароль назван, а проблемы не названы исправленными' ($text -match 'проверку не запустила' -and $text -notmatch '✓') $text
@@ -132,6 +134,9 @@ Part 'Закрытие во время проверки' {
 Part 'Без прав администратора' -Weak {
     $text = Read-Page; Click 'local'; $result = Wait-Result; Shot '9-weak'
     Want 'проверка без прав администратора' ($text -match 'без прав администратора' -and $result -match 'Проверено сегодня' -and $result -match 'Не проверено') "$text $result"
+    Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'local' }; Click-Text 'Перезапустить с правами'
+    $new = Wait-For 'новое окно' { Get-Process it-helper -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id | Select-Object -First 1 } 40   # прав на машинах GitHub оно не получит: запрос прав там выключен
+    Want 'кнопка «Перезапустить с правами»' $app.WaitForExit(20000) 'старое окно не закрылось'; $script:app = $new
 }
 
 "`nСбоев: $failed"; exit [int]($failed -gt 0)
