@@ -30,7 +30,7 @@ jobs:
             '=== программа'
             powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Exe "$PWD\dist\it-helper.exe" -Shots "$env:RUNNER_TEMP\shots"
             '=== масштаб 150%'
-            $cs = Get-Content app\app.cs -Raw; Set-Content app\app.cs ($cs.Replace('scale = g.DpiX / 96;', 'scale = 1.5f;')) -Encoding utf8BOM
+            $cs = Get-Content app\app.cs -Raw; Set-Content app\app.cs ($cs.Replace('if (e.Url.Scheme == "about") return;', 'File.AppendAllText(Path.Combine(Path.GetTempPath(), "nav.txt"), "      Navigating " + e.Url + "\r\n"); if (e.Url.Scheme == "about") return;').Replace('int flags, int reserved)' + "`r`n        {", 'int flags, int reserved)' + "`r`n        { File.AppendAllText(Path.Combine(Path.GetTempPath(), ""nav.txt""), ""      action "" + action.ToString(""X"") + "" "" + url + ""\r\n"");")) -Encoding utf8BOM
             powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out "$PWD\big"
             $p = Start-Process big\it-helper.exe -PassThru; Start-Sleep 12
             powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1 -Id $p.Id -Shot "$env:RUNNER_TEMP\plain\big.png" -Link

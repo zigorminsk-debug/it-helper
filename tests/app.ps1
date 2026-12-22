@@ -51,6 +51,10 @@ function Click([string]$Id) { $null = Wait-For "кнопка $Id" { Test-Part $I
 function Click-Text([string]$Text) { Invoke-Page "[].filter.call(document.getElementsByTagName('button'), function (b) { return b.textContent === '$Text'; })[0].click()" }
 function Type-In([string]$Id, [string]$Text) { Invoke-Page "document.getElementById('$Id').value = '$Text'"; Start-Sleep -Milliseconds 300 }
 function Wait-Result { $null = Wait-For 'итог проверки' { Test-Part 'again' } 300; Read-Page }
+function Find-Control([string]$Class, [string]$Id) {   # в окнах самой Windows
+    $c = [Windows.Automation.AutomationElement]; $is = { param($What, $Value) New-Object Windows.Automation.PropertyCondition $What, $Value }
+    $c::RootElement.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (& $is $c::ProcessIdProperty $app.Id), (& $is $c::ClassNameProperty $Class), (& $is $c::AutomationIdProperty $Id)))
+}
 function Get-Child([string]$Pattern) { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $Pattern }) }
 $garbage = "$env:TEMP\it-helper-*"
 
@@ -71,10 +75,8 @@ try {
     Click 'ticket'; Start-Sleep 1; $clip = [Windows.Forms.Clipboard]::GetText()
     Want 'текст для заявки' ($clip -match 'Проверочная служба' -and $clip -match 'Что делать:') $clip
     $file = "$env:TEMP\saved.html"; Click 'save'
-    $dialog = Wait-For 'окно сохранения' { $c = [Windows.Automation.AutomationElement]; $c::RootElement.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $c::ClassNameProperty, '#32770'), (New-Object Windows.Automation.PropertyCondition $c::ProcessIdProperty, $app.Id))) }
-    $part = { param($Id) $dialog.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty), $Id)) }
-    (& $part '1001').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($file)
-    (& $part '1').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    (Wait-For 'имя файла в окне сохранения' { Find-Control 'Edit' '1001' }).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($file)
+    (Find-Control 'Button' '1').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $null = Wait-For 'сохранённый отчёт' { Test-Path $file }
     Want 'сохранённый отчёт' ((Get-Content $file -Raw -Encoding UTF8) -match 'Проверочная служба')
     Click 'console'; $shell = Wait-For 'окно PowerShell' { Get-Child '-NoExit' }; Want 'кнопка «Открыть PowerShell»' $shell; $shell | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }

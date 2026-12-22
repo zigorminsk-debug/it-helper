@@ -7,10 +7,12 @@ $h = (Get-Process -Id $Id).MainWindowHandle; "окно $h"
 [Page]::Shot($h, $Shot)
 $d = [Page]::Document($h); "страница: $([Page]::Call([Page]::Call($d, 'body'), 'innerText') -replace '\s+', ' ')"; "режим документа: $([Page]::Call($d, 'documentMode'))"
 if ($Link) {
-    function New-Ones($What) { Start-Sleep 8; Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -gt $script:from -and $_.ProcessId -ne $PID } | ForEach-Object { "  $What -> $($_.Name) $("$($_.CommandLine)".Substring(0, [math]::Min(200, "$($_.CommandLine)".Length)))" } }
-    $w = [Page]::Call($d, 'parentWindow')
-    $script:from = Get-Date; $null = [Page]::Call($w, 'setTimeout', "document.getElementById('build').click()", 0); New-Ones 'щелчок'
-    $script:from = Get-Date; Start-Process explorer.exe '"https://example.com/?a=1&b=2,3"'; New-Ones 'explorer'
-    $script:from = Get-Date; try { Start-Process 'https://example.com/direct' } catch { "$_" }; New-Ones 'напрямую'
-    "https: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice' -EA 0).ProgId)"
+    Add-Type -Namespace N -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);'
+    function New-Ones($What) { Start-Sleep 8; "  ${What}:"; Get-Content "$env:TEMP\nav.txt" -EA 0; Remove-Item "$env:TEMP\nav.txt" -EA 0; Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -gt $script:from -and $_.ProcessId -ne $PID -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { "      процесс $($_.Name) $($_.CommandLine)" } }
+    $w = [Page]::Call($d, 'parentWindow'); $script:from = Get-Date; New-Ones 'до щелчка'
+    $script:from = Get-Date; $null = [Page]::Call($w, 'setTimeout', "document.getElementById('build').click()", 0); New-Ones 'click()'
+    $script:from = Get-Date; $null = [Page]::Call($w, 'setTimeout', "location.href = 'https://example.com/b'", 0); New-Ones 'location'
+    $null = [N.M]::SetWindowPos($h, [IntPtr]-1, 0, 0, 0, 0, 3); $null = [N.M]::SetCursorPos(960, 58); Start-Sleep 1; $script:from = Get-Date
+    [N.M]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [N.M]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); New-Ones 'мышь'
+    [Page]::Shot($h, $Shot)
 }
