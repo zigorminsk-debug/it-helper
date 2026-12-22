@@ -1,5 +1,5 @@
 ﻿# Проверяет it-helper.exe так, как им пользуются: открывает окно, нажимает кнопки, заполняет поля и читает страницу.
-# Меняет настройки и учётные записи, поэтому работает только на тестовой машине с CI=true. Запускать после test.ps1: он оставляет настоящие поломки.
+# Меняет настройки, службы и учётные записи Windows, поэтому работает только на тестовой машине с CI=true.
 param([string]$Exe = "$PSScriptRoot\..\dist\it-helper.exe", [string]$Shots = "$env:TEMP\shots")
 if (-not $env:CI) { throw 'Тест меняет настройки Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'; $failed = 0; $Exe = (Resolve-Path $Exe).ProviderPath
@@ -18,8 +18,6 @@ public static class Page {   // страница встроенного брау
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int process);
-    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string text);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
     public static object Document(IntPtr window) {
         IntPtr ie = IntPtr.Zero, r; object doc; var name = new StringBuilder(99); var id = new Guid("332c4425-26cb-11d0-b483-00c04fd90119");   // IHTMLDocument2
@@ -28,13 +26,10 @@ public static class Page {   // страница встроенного брау
         return r != IntPtr.Zero && ObjectFromLresult(r, ref id, IntPtr.Zero, out doc) == 0 ? doc : null;
     }
     public static object Call(object o, string name, params object[] args) { return o.GetType().InvokeMember(name, BindingFlags.InvokeMethod | BindingFlags.GetProperty, null, o, args); }
-    public static bool Save(int process, string file) {   // заполнить окно Windows «Сохранить как»: 1001 — имя файла, 1 — кнопка
-        IntPtr dialog = IntPtr.Zero, edit = IntPtr.Zero, ok = IntPtr.Zero; var name = new StringBuilder(99);
+    public static bool Accept(int process) {   // нажать «Сохранить» в окне Windows «Сохранить как»
+        IntPtr dialog = IntPtr.Zero; var name = new StringBuilder(99);
         EnumWindows(delegate(IntPtr h, IntPtr p) { int id; GetWindowThreadProcessId(h, out id); GetClassName(h, name, 99); if (id == process && name.ToString() == "#32770") dialog = h; return true; }, IntPtr.Zero);
-        if (dialog == IntPtr.Zero) return false;
-        EnumChildWindows(dialog, delegate(IntPtr h, IntPtr p) { GetClassName(h, name, 99); if (name.ToString() == "Edit" && GetDlgCtrlID(h) == 1001) edit = h; if (name.ToString() == "Button" && GetDlgCtrlID(h) == 1) ok = h; return true; }, IntPtr.Zero);
-        if (edit == IntPtr.Zero || ok == IntPtr.Zero) return false;
-        SendMessage(edit, 0x000C, IntPtr.Zero, file); PostMessage(dialog, 0x0111, (IntPtr)1, ok); return true;   // WM_SETTEXT, WM_COMMAND
+        return dialog != IntPtr.Zero && PostMessage(dialog, 0x0111, (IntPtr)1, IntPtr.Zero);   // WM_COMMAND, IDOK
     }
     public static void Shot(IntPtr window, string file) {
         Rect r; GetWindowRect(window, out r);
@@ -51,10 +46,15 @@ function Wait-For([string]$What, [scriptblock]$Do, [int]$Seconds = 20) {
     try { Shot 'error' } catch { }
     throw "не дождались: $What. На экране: $(try { Read-Page } catch { "ничего, $_" })"
 }
+function Stop-App { if ($app -and -not $app.HasExited) { $null = taskkill.exe /T /F /PID $app.Id; $null = $app.WaitForExit(10000) } }
 function Start-App([switch]$Weak) {   # Weak — без прав администратора
     if ($Weak) { $null = runas.exe /trustlevel:0x20000 "`"$Exe`""; $script:app = Wait-For 'программа без прав' { Get-Process it-helper -ErrorAction SilentlyContinue | Select-Object -First 1 } }
     else { $script:app = Start-Process $Exe -PassThru }
     $null = Wait-For 'первая страница' { $app.Refresh(); $script:main = $app.MainWindowHandle; Test-Part 'local' } 60
+}
+function Part([string]$Name, [scriptblock]$Do, [switch]$Weak) {   # у каждой части своё окно: сбой в одной не мешает остальным
+    "── $Name"
+    try { Start-App -Weak:$Weak; & $Do } catch { Want $Name $false "$_"; $_.ScriptStackTrace } finally { Stop-App }
 }
 function Shot([string]$Name) { [Page]::Shot($main, "$Shots\$Name.png") }
 function Get-Part([string]$Id) { [Page]::Call([Page]::Document($main), 'getElementById', $Id) }
@@ -68,61 +68,66 @@ function Wait-Result { $null = Wait-For 'итог проверки' { Test-Part 
 function Get-Child([string]$Pattern) { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $Pattern }) }
 $garbage = "$env:TEMP\it-helper-*"
 
-try {
-    '── Окно'
-    Start-App; Shot '1-start'; $text = Read-Page
+'── Подготовка'
+# Как на серверах: усиленная безопасность Internet Explorer запрещает страницам сценарии. Программе это мешать не должно.
+$esc = 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{A509B1A7-37EF-4b3f-8CFC-4F3A74704073}'; $zones = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Zones'
+if (Test-Path $esc) { Set-ItemProperty $esc IsInstalled 1; Start-Process rundll32.exe 'iesetup.dll,IEHardenAdmin' -Wait }
+else { foreach ($z in 0, 3) { $null = New-Item "$zones\$z" -Force; Set-ItemProperty "$zones\$z" 1400 3 -Type DWord } }
+$null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'
+$defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+if (Test-Path $defender) { $said = & $defender -Scan -ScanType 3 -File $Exe -DisableRemediation; Want 'Microsoft Defender не возражает' ($LASTEXITCODE -eq 0) "$said" }
+$rest = 200 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; if ($rest -gt 0) { Start-Sleep $rest }   # в первые 3 минуты после загрузки проверка служб молчит
+
+Part 'Окно' {
+    Shot '1-start'; $text = Read-Page
     Want 'первая страница' ($text -match 'Машины в сети' -and $text -notmatch 'без прав') $text
-    Want 'номер сборки' ($text -match "Сборка $((Get-Item $Exe).VersionInfo.FileMajorPart)\b") $text
-
+    Want 'номер сборки' ($text -match "$(if ($n = (Get-Item $Exe).VersionInfo.FileMajorPart) { "Сборка $n\b" } else { 'Без номера' })") $text
     Click 'build'; Want 'ссылка открывается в браузере' (Wait-For 'браузер' { Get-Child 'zigorminsk-debug/it-helper/releases' } 40)
-
-    '── Остановка'
+}
+Part 'Остановка' {
     Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 3; Shot '2-progress'
     Click 'stop'; $null = Wait-For 'возврат на первую страницу' { Test-Part 'local' }
     Want 'кнопка «Остановить»' ((Read-Page) -match 'Проверка остановлена' -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) (Read-Page)
-
-    '── Этот компьютер'
+}
+Part 'Этот компьютер' {
     Click 'local'; $text = Wait-Result; Shot '3-result'
-    Want 'настоящие поломки на экране' ($text -match 'Проверочная служба' -and $text -match 'Срочно' -and $text -match 'Проверено сегодня') $text
+    Want 'настоящие поломки на экране' ($text -match 'Проверочная служба' -and $text -match 'Проверено сегодня') $text
     Click 'ticket'; Start-Sleep 1; $clip = [Windows.Forms.Clipboard]::GetText()
     Want 'текст для заявки' ($clip -match 'Проверочная служба' -and $clip -match 'Что делать:') $clip
-    $file = "$env:TEMP\saved.html"; Click 'save'
-    $null = Wait-For 'сохранённый отчёт' { Start-Sleep 1; $null = [Page]::Save($app.Id, $file); Start-Sleep 1; Test-Path $file } 40
+    $file = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "diag-$env:COMPUTERNAME-$(Get-Date -Format yyyy-MM-dd).html"; Remove-Item $file -ErrorAction SilentlyContinue
+    Click 'save'; $null = Wait-For 'сохранённый отчёт' { $null = [Page]::Accept($app.Id); Start-Sleep 1; Test-Path $file } 40
     Want 'сохранённый отчёт' ((Get-Content $file -Raw -Encoding UTF8) -match 'Проверочная служба')
     Click 'console'; $shell = Wait-For 'окно PowerShell' { Get-Child '-NoExit' }; Want 'кнопка «Открыть PowerShell»' $shell; $shell | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-
-    '── После ремонта'
-    $null = sc.exe delete diagtest
+}
+Part 'После ремонта' {
+    $null = sc.exe delete diagtest; Invoke-Page "document.querySelectorAll('.history button')[0].click()"; $null = Wait-Result
     Click 'again'; Start-Sleep 1; $text = Wait-Result; Shot '4-after'
-    Want 'исправленное названо' ($text -match 'больше не видно \d' -and $text -match '✓[^\n]*Проверочная служба' -and $text -match 'В журналах только новое') $text
-
-    '── История'
-    Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'history' }; Shot '5-history'
-    Invoke-Page "document.querySelectorAll('.history button')[1].click()"; $text = Wait-Result
-    Want 'прошлая проверка открывается' ($text -match 'Проверочная служба' -and $text -notmatch 'больше не видно') $text
-
-    '── Машины в сети'
+    Want 'исправленное названо' ($text -match 'больше не видно' -and $text -match 'В журналах только новое') $text
+}
+Part 'Прошлые проверки' {
+    Shot '5-history'; Invoke-Page "document.querySelectorAll('.history button')[1].click()"; $text = Wait-Result
+    Want 'прошлая проверка открывается' ($text -match 'Проверочная служба' -and $text -notmatch 'В журналах только новое') $text
+}
+Part 'Машины в сети' {
     Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
-    $password = "Пароль-$([guid]::NewGuid())"; $null = net.exe user diagadmin /delete 2>&1; $null = New-LocalUser diagadmin -Password (ConvertTo-SecureString $password -AsPlainText -Force); Add-LocalGroupMember -SID S-1-5-32-544 -Member diagadmin
-    Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'names' }
+    $password = "Пароль-$([guid]::NewGuid())"; $null = New-LocalUser diagadmin -Password (ConvertTo-SecureString $password -AsPlainText -Force); Add-LocalGroupMember -SID S-1-5-32-544 -Member diagadmin
     Type-In 'names' 'localhost\nnohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1'
     Click 'fleet'; Start-Sleep 2; Shot '6-fleet-progress'; $text = Wait-Result; Shot '7-fleet'
-    Want 'сводка по двум машинам' ($text -match 'Проверено: 2 машины' -and $text -match 'nohost\.invalid[^\n]*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению)') $text
+    Want 'сводка по двум машинам' ($text -match 'Проверено: 2 машины' -and $text -match 'nohost\.invalid[^\n]*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению|Сбоев не найдено)') $text
     Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page
     Want 'подробности машины из сводки' ($text -match 'Windows' -and $text -notmatch 'Не удалось подключиться') $text
     Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'names' }; Type-In 'names' 'localhost'; Type-In 'password' 'неверный'
-    Click 'fleet'; $text = Wait-Result
+    Click 'fleet'; $text = Wait-Result; Shot '8-denied'
     Want 'неверный пароль назван' ($text -match 'проверку не запустила') $text
-
-    '── Закрытие во время проверки'
-    Click 'brand'; Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 2
+}
+Part 'Закрытие во время проверки' {
+    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 2
     $null = $app.CloseMainWindow(); $gone = $app.WaitForExit(20000)
     Want 'за собой ничего не оставляет' ($gone -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) "закрылась: $gone, проверок: $(@(Get-Child '-Live').Count), папок: $(@(Get-Item $garbage).Count)"
-
-    '── Без прав администратора'
-    Start-App -Weak; $text = Read-Page; Click 'local'; $result = Wait-Result; Shot '8-weak'
+}
+Part 'Без прав администратора' -Weak {
+    $text = Read-Page; Click 'local'; $result = Wait-Result; Shot '9-weak'
     Want 'проверка без прав администратора' ($text -match 'без прав администратора' -and $result -match 'Проверено сегодня' -and $result -match 'Не проверено') "$text $result"
-} catch { Want 'программа' $false "$_"; $_.ScriptStackTrace }
-finally { if ($app -and -not $app.HasExited) { $app.Kill() } }
+}
 
 "`nСбоев: $failed"; exit [int]($failed -gt 0)

@@ -265,7 +265,7 @@ function ticket(view, i) {
   return button('Скопировать для заявки', function () { copy(all.map(function (x) { return x.Ticket; }).join('\r\n\r\n\r\n'), 'Текст скопирован'); }, 'act', 'ticket');
 }
 function save(view) {
-  var id = view.head.id, name = 'diag-' + (view.results.length > 1 ? 'сводка' : view.results[0].Result.Host) + '-' + id.slice(0, 10) + '.html';
+  var id = view.head.id, name = 'diag-' + (view.results.length > 1 ? 'сводка' : view.results[0].Result.Host.replace(/[^\wа-яё.\-]/gi, '_')) + '-' + id.slice(0, 10) + '.html';
   return view.saved ? button('Сохранить отчёт', function () { try { if (api.SaveReport(id, name)) toast('Отчёт сохранён'); } catch (e) { toast('Не сохранился: ' + e.message); } }, 'act', 'save') : null;
 }
 

@@ -5,7 +5,7 @@ jobs:
   probe:
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     env: { GH_TOKEN: '${{ github.token }}', OS: '${{ matrix.os }}' }
     steps:
       - uses: actions/checkout@v7
@@ -15,25 +15,41 @@ jobs:
           [Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'
           $log = "$env:RUNNER_TEMP\log.txt"
           & {
-            Add-Type -AssemblyName System.Windows.Forms
-            "экран: $([Windows.Forms.Screen]::PrimaryScreen.Bounds), сеанс $((Get-Process -Id $PID).SessionId), explorer: $(@(Get-Process explorer -EA 0).Count), интерактивный: $([Environment]::UserInteractive)"
             powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Number 7
-            Get-Item dist\* | ForEach-Object { "$($_.Name) $($_.Length) $($_.VersionInfo.FileVersion) $($_.VersionInfo.FileDescription)" }
-            $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"; if (Test-Path $mp) { "Defender:"; & $mp -Scan -ScanType 3 -File (Resolve-Path dist\it-helper.exe).Path -DisableRemediation; "код $LASTEXITCODE" }
-            $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'
-            $z = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-            $show = { "IEHarden: $((Get-ItemProperty "$z\ZoneMap" -EA 0).IEHarden); зона 3: 1400=$((Get-ItemProperty "$z\Zones\3" -EA 0).1400) level=$((Get-ItemProperty "$z\Zones\3" -EA 0).CurrentLevel); зона 0: 1400=$((Get-ItemProperty "$z\Zones\0" -EA 0).1400)" }
-            & $show
-            $k = 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{A509B1A7-37EF-4b3f-8CFC-4F3A74704073}'
-            if (Test-Path $k) { "ESC: IsInstalled=$((Get-ItemProperty $k).IsInstalled), $((Get-ItemProperty $k).StubPath)"; Set-ItemProperty $k IsInstalled 1; Start-Process rundll32.exe 'iesetup.dll,IEHardenAdmin' -Wait; Start-Sleep 3; & $show }
-            else { 'ESC нет, запрещаю сценарии в зонах сам'; foreach ($i in 0, 3) { $null = New-Item "$z\Zones\$i" -Force; Set-ItemProperty "$z\Zones\$i" 1400 3 -Type DWord }; & $show }
-            '=== программа'
-            powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1
+            powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Shots "$env:RUNNER_TEMP\shots"
           } *>&1 | ForEach-Object { "$_" } | Tee-Object $log
           function Post($Name, $Text) { @{ name = $Name; head_sha = $env:GITHUB_SHA; status = 'completed'; conclusion = 'neutral'; output = @{ title = $Name; summary = 'проба'; text = $Text } } | ConvertTo-Json -Depth 5 | gh api "repos/$env:GITHUB_REPOSITORY/check-runs" --input - --jq .id }
           $t = Get-Content $log -Raw; Post "log-$env:OS" $t.Substring(0, [math]::Min(60000, $t.Length))
-          foreach ($d in 'shots', 'plain') { foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\$d\*.png" -EA 0) {
+          foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\shots\*.png" -EA 0) {
             $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = [math]::Ceiling($b.Length / 65000)
-            for ($i = 0; $i -lt $n; $i++) { Post "img-$env:OS-$d-$($f.BaseName)-$($i + 1)of$n" $b.Substring($i * 65000, [math]::Min(65000, $b.Length - $i * 65000)) }
-          } }
+            for ($i = 0; $i -lt $n; $i++) { Post "img-$env:OS-$($f.BaseName)-$($i + 1)of$n" $b.Substring($i * 65000, [math]::Min(65000, $b.Length - $i * 65000)) }
+          }
           exit 0
+  cert:
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env: { GH_TOKEN: '${{ github.token }}', N: '${{ matrix.n }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo CI=true SHOW=1 bash tests/test.sh > log.txt 2>&1; echo "код $?"; tail -3 log.txt
+          {
+            grep -E 'СБОЙ|nginx|bind' log.txt; echo "--- nginx"; pgrep -a nginx; ss -Hltnp | grep -E ':(80|443) '; sudo tail -5 /var/log/nginx/error.log
+            echo "--- s_client"; for i in 1 2 3; do printf '' | timeout 6 openssl s_client -connect 127.0.0.1:443 -servername www.test.local > s.txt 2>&1; echo "код $?"; head -c 300 s.txt; openssl x509 -noout -enddate -checkhost www.test.local < s.txt; done
+            echo "--- файл"; sudo openssl x509 -noout -enddate -in /tmp/lab/web.pem; ls -la --time-style=full-iso /tmp/lab/*.pem; date
+            grep -rhsE '^\s*(ssl_certificate|SSLCertificateFile|smtpd_tls_cert_file|ssl_cert)\b' /etc/nginx /etc/apache2/sites-enabled
+            echo "--- отчёт"; sudo python3 -c 'import json; r = json.load(open("/tmp/lab/out.json")); print(r["Skipped"], [(f["Key"], f["Title"], f["Seen"]) for f in r["Findings"] if "cert" in f["Key"]], r["Ok"])'
+          } > why.txt 2>&1
+          jq -n --rawfile t why.txt --arg n "log-cert-$N" --arg s "$GITHUB_SHA" '{name: $n, head_sha: $s, status: "completed", conclusion: "neutral", output: {title: $n, summary: "проба", text: $t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
+  tag:
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, checks: write }
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          { echo "--- API"; gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/probe-1 -f sha="$GITHUB_SHA"; echo "код $?"
+            echo "--- git push"; git push origin HEAD:refs/tags/probe-2; echo "код $?"
+            echo "--- убрать"; git push origin :refs/tags/probe-1 :refs/tags/probe-2; git ls-remote --tags origin; } > why.txt 2>&1
+          jq -n --rawfile t why.txt --arg s "$GITHUB_SHA" '{name: "log-tag", head_sha: $s, status: "completed", conclusion: "neutral", output: {title: "tag", summary: "проба", text: $t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
