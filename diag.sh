@@ -451,10 +451,20 @@ check_docker() {
     have docker || return $NA
     local list; list=$(timeout 15 docker ps -a --format '{{.Names}}|{{.Status}}' 2>/dev/null) || return $NA   # служба стоит: об этом скажет проверка служб
     [[ $list ]] || return $NA
-    list=$(printf '%s\n' "$list" | grep -E '\|(Restarting|Dead)|\(unhealthy\)' | first 8)
-    [[ $list ]] || return
-    local -a names; mapfile -t names < <(printf '%s\n' "$list" | cut -d'|' -f1)
-    CAUSE=$(docker inspect -f '{{.State.OOMKilled}}' "${names[@]}" 2>/dev/null | grep -qx true && echo 'oom-limit oom') found "$(printf '%s\n' "$list" | grep -q Restarting && echo crit || echo warn)" container 'Контейнер не работает как надо' "$(printf '%s\n' "$list" | sed 's/|/: /')" 'Restarting: контейнер падает и запускается снова. Unhealthy: запущен, но не проходит проверку.' '' \
+    local name status n bad='' level=warn; local -a names=()
+    while IFS='|' read -r name status; do
+        case $status in
+            Restarting*) level=crit ;;
+            Dead*|*'(unhealthy)'*) ;;
+            'Up Less than'*|'Up '*' second'*|'Up About a minute'*)   # между падениями контейнер на миг выглядит рабочим
+                n=$(num "$(timeout 15 docker inspect -f '{{.RestartCount}}' "$name" 2>/dev/null)"); (( n >= 3 )) || continue
+                level=crit; status="только что запущен, перезапусков: $n" ;;
+            *) continue ;;
+        esac
+        bad+="$name: $status"$'\n'; names+=("$name"); (( ${#names[@]} < 8 )) || break
+    done < <(printf '%s\n' "$list")
+    [[ $bad ]] || return
+    CAUSE=$(docker inspect -f '{{.State.OOMKilled}}' "${names[@]}" 2>/dev/null | grep -qx true && echo 'oom-limit oom') found $level container 'Контейнер не работает как надо' "${bad%$'\n'}" 'Restarting: контейнер падает и запускается снова. Unhealthy: запущен, но не проходит проверку.' '' \
         'Прочитайте журнал: `docker logs --tail 50 ИМЯ`.' 'Проверьте, не память ли: `docker inspect -f "{{.State.OOMKilled}} {{.State.ExitCode}}" ИМЯ`. Ответ true — поднимите предел.' 'Код 1 или 2: ошибка в настройках или нет связи с базой. Код 137: контейнер завершили принудительно.'
 }
 

@@ -5,13 +5,14 @@
 cd "$(dirname "$0")/.." || exit
 DIAG_TEST=1; . ./diag.sh
 prepare; failed=0 checked=0
+fail() { (( failed++ )); echo "СБОЙ    $1"; if [[ ${CI-} ]]; then echo "::error::$1"; fi; }   # на GitHub сбой виден и на странице запуска
 
 # want что_проверяем проверка ожидаемые «уровень:ключ» через пробел. Подменяем команды функциями с образцами.
 want() {
     local got i; F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() F_CAUSE=() SKIPPED=()
     "$2"; got=$(for i in "${!F_KEY[@]}"; do echo "${F_LEVEL[i]}:${F_KEY[i]}"; done | sort | paste -sd' ')
     (( checked++ ))
-    if [[ $got == "$(printf '%s\n' $3 | sort | paste -sd' ')" ]]; then echo "  ок    $1"; else (( failed++ )); echo "СБОЙ    $1: ждали «$3», получили «$got»"; fi
+    if [[ $got == "$(printf '%s\n' $3 | sort | paste -sd' ')" ]]; then echo "  ок    $1"; else fail "$1: ждали «$3», получили «$got»"; fi
     [[ ${SHOW-} ]] && for i in "${!F_KEY[@]}"; do printf '        %s\n' "${F_TITLE[i]}" "${F_SEEN[i]}"; done
     return 0
 }
@@ -143,22 +144,23 @@ openssl() { [[ $1 != x509 || ! $cert_text ]] || printf '%s\n' "$cert_text"; }
 cert_text='';           want 'порт без сертификата: тихо' check_certs ''
 expires '+60 days';     want 'сертификат живёт долго' check_certs ''
 expires '+3 days';      want 'сертификат скоро истечёт' check_certs 'crit:cert'
-expires '-1 hour';      want 'сертификат просрочен' check_certs 'crit:cert'; [[ ${F_TITLE[0]} == *просрочен ]] || { (( failed++ )); echo "СБОЙ    просроченный назван «${F_TITLE[0]}»"; }
+expires '-1 hour';      want 'сертификат просрочен' check_certs 'crit:cert'; [[ ${F_TITLE[0]} == *просрочен ]] || { fail "просроченный назван «${F_TITLE[0]}»"; }
 unset -f ss openssl grep
 docker() { printf 'web|Up 3 days\ndb|Up 3 days (unhealthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: не проходит проверку' check_docker 'warn:container'
 docker() { printf 'web|Restarting (1) 5 seconds ago\n'; }; want 'Docker: падает по кругу' check_docker 'crit:container'
+docker() { if [[ $1 == ps ]]; then printf 'web|Up 2 seconds\nnew|Up 3 seconds\n'; elif [[ $* == *RestartCount*web ]]; then echo 7; else echo 0; fi; }; want 'Docker: падает по кругу, но сейчас запущен' check_docker 'crit:container'
 docker() { printf 'web|Up 3 days (healthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: всё хорошо' check_docker ''
-docker() { return 1; }; OK=(); check 'Docker' check_docker; (( checked++ )); (( ${#OK[@]} == 0 )) || { (( failed++ )); echo 'СБОЙ    неприменимая проверка попала в «В порядке»'; }
+docker() { return 1; }; OK=(); check 'Docker' check_docker; (( checked++ )); (( ${#OK[@]} == 0 )) || { fail 'неприменимая проверка попала в «В порядке»'; }
 unset -f docker
 
 # ── Каждый шаг ремонта должен дойти до JSON без искажений ──
 F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() F_CAUSE=() SKIPPED=() OK=(a) FACTS='Модель|X "Y" \Z' OTHER=''
 found crit fs 'Кавычки " и \ черта' $'строка 1\nстрока\t2' 'почему' '' 'шаг `a \| b`' '' 'шаг 2'; found warn disk 'Диск' 'x' 'y' '' 'z'; ORDER='0 1'
 (( checked++ )); if ! have python3; then echo '  —     JSON: нет python3'
-elif print_json | python3 -c 'import json, sys; f = json.load(sys.stdin)["Findings"]; assert f[0]["Title"] == "Кавычки \" и \\ черта" and len(f[0]["Seen"]) == 2 and f[0]["Fix"] == ["шаг `a \\| b`", "шаг 2"] and f[0]["After"] == "Диск"'; then echo '  ок    JSON'; else (( failed++ )); echo 'СБОЙ    JSON'; fi
+elif print_json | python3 -c 'import json, sys; f = json.load(sys.stdin)["Findings"]; assert f[0]["Title"] == "Кавычки \" и \\ черта" and len(f[0]["Seen"]) == 2 and f[0]["Fix"] == ["шаг `a \\| b`", "шаг 2"] and f[0]["After"] == "Диск"'; then echo '  ок    JSON'; else fail 'JSON'; fi
 
 # Ключ в таблице причин с опечаткой молча не сработает, поэтому сверяем его с кодом.
-for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k " diag.sh || { (( failed++ )); echo "СБОЙ    ключа $k нет ни в одной проверке"; }; done
+for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k " diag.sh || { fail "ключа $k нет ни в одной проверке"; }; done
 
 # ── Настоящие поломки ──
 if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
@@ -187,11 +189,11 @@ if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     echo '/srv/share 127.0.0.1(rw,no_root_squash)' >> /etc/exports; exportfs -ra; mount -t nfs -o vers=4,hard 127.0.0.1:/srv/share /mnt/nfs && ls /mnt/nfs && iptables -I INPUT -p tcp --dport 2049 -j DROP
     sleep 4; bash "$root/diag.sh" --json --seconds 3 > out.json; code=$?
     for k in $expect; do
-        (( checked++ )); if [[ $k == zfs ]] && grep -q 'Пул ZFS повреждён' out.json || grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else (( failed++ )); echo "СБОЙ    поломка $k не найдена"; fi
+        (( checked++ )); if [[ $k == zfs ]] && grep -q 'Пул ZFS повреждён' out.json || grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else fail "поломка $k не найдена"; fi
     done
-    (( checked++ )); (( code == 2 )) || { (( failed++ )); echo "СБОЙ    код выхода $code"; }
-    (( checked++ )); n=$(grep -o '"Key":"cert"' out.json | wc -l); (( n == 1 )) || { (( failed++ )); echo "СБОЙ    находок о сертификатах: $n, а кончается один"; }
-    (( checked++ )); [[ $(python3 -c 'import json; print(*[f["After"] for f in json.load(open("out.json"))["Findings"] if f["Key"] in ("svc-down", "svc-crash", "container", "fs")], sep="")') == '' ]] || { (( failed++ )); echo 'СБОЙ    причиной названа чужая поломка'; }
+    (( checked++ )); (( code == 2 )) || { fail "код выхода $code"; }
+    (( checked++ )); n=$(grep -o '"Key":"cert"' out.json | wc -l); (( n == 1 )) || { fail "находок о сертификатах: $n, а кончается один"; }
+    (( checked++ )); [[ $(python3 -c 'import json; print(*[f["After"] for f in json.load(open("out.json"))["Findings"] if f["Key"] in ("svc-down", "svc-crash", "container", "fs")], sep="")') == '' ]] || { fail 'причиной названа чужая поломка'; }
     cd "$root" || exit
 fi
 

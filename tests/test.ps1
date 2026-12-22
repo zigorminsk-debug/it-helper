@@ -3,7 +3,7 @@
 if (-not $env:CI) { throw 'Тест пишет в журналы Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot; $diag = "$root\diag.ps1"; $failed = 0
-function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })" } }
+function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })"; if ($env:GITHUB_ACTIONS) { "::error::${Name}: $Detail" } } }   # на GitHub сбой виден и на странице запуска
 function Show($Findings) { if ($env:SHOW) { $Findings | ForEach-Object { "        [$($_.Level)] $($_.Title)$(if ($_.After) { " <- $($_.After)" })"; $_.Seen | ForEach-Object { "            $_" } } } }
 
 '── База знаний'
