@@ -722,7 +722,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     }
 
     $raidCli = @(Get-Command storcli64, storcli, perccli64, perccli, ssacli, hpssacli -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) +
-        @(Get-Item "$env:ProgramFiles\Smart Storage Administrator\ssacli\bin\ssacli.exe", "$env:ProgramFiles\hp\hpssacli\bin\hpssacli.exe", "$env:SystemDrive\Program Files*\*\*cli64.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
+        @(Get-Item "$env:ProgramFiles\Smart Storage Administrator\ssacli\bin\ssacli.exe", "$env:ProgramFiles\hp\hpssacli\bin\hpssacli.exe", "$env:SystemDrive\Program Files*\*\storcli64.exe", "$env:SystemDrive\Program Files*\*\perccli64.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
         Group-Object { (Split-Path $_ -Leaf) -replace '(64)?\.\w+$' } | ForEach-Object { $_.Group[0] }   # одна утилита под разными именами
     $poolDisk = { param($d) "диск $(@($d.FriendlyName, $(if ("$($d.SerialNumber)".Trim()) { "серийный номер $("$($d.SerialNumber)".Trim())" })) -ne $null -join ', ')" }   # у дисков пула номеров в системе нет
     Check 'RAID' {

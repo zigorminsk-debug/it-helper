@@ -230,9 +230,11 @@ for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:TEMP\uac.html"); $i++) { Start
 Want 'diag.cmd: перезапуск с правами администратора' ((Test-Path "$env:TEMP\uac.txt") -and (Test-Path "$env:TEMP\uac.html")) "проверка прав: $(Test-Path "$env:TEMP\uac.txt"), отчёт: $(Test-Path "$env:TEMP\uac.html")"
 
 $sys = "$env:SystemRoot\Temp\sys.html"   # так запускают планировщик, SCCM, Intune и RMM
-$null = Register-ScheduledTask diagtest -User SYSTEM -RunLevel Highest -Force -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$diag`" -Seconds 2 -Out `"$sys`"")
+$copy = "$env:SystemRoot\Temp\diag.ps1"; $crlf = $text.Contains("`r`n")   # и с другими окончаниями строк: в ZIP и после git clone они разные
+[IO.File]::WriteAllText($copy, $(if ($crlf) { $text.Replace("`r`n", "`n") } else { $text.Replace("`n", "`r`n") }), (New-Object Text.UTF8Encoding $true))
+$null = Register-ScheduledTask diagtest -User SYSTEM -RunLevel Highest -Force -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$copy`" -Seconds 2 -Out `"$sys`"")
 Start-ScheduledTask diagtest; for ($i = 0; $i -lt 90 -and -not (Test-Path $sys); $i++) { Start-Sleep 2 }
-Want 'запуск от имени SYSTEM' (Test-Path $sys)
+Want "запуск от имени SYSTEM, строки $(if ($crlf) { 'LF' } else { 'CRLF' })" (Test-Path $sys)
 
 if (Get-Service sshd -ErrorAction SilentlyContinue) {   # Linux под рукой нет, на другом конце SSH отвечает bash из Git
     $null = New-Item HKLM:\SOFTWARE\OpenSSH -Force; Set-ItemProperty HKLM:\SOFTWARE\OpenSSH DefaultShell "$env:ProgramFiles\Git\bin\bash.exe"
