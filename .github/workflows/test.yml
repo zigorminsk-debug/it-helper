@@ -1,8 +1,8 @@
-name: test
-on: [push]
+name: Тесты
+on: [push, workflow_dispatch]
 permissions:
   contents: read
-  checks: write
+
 jobs:
   windows:
     strategy:
@@ -10,53 +10,54 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 25
     env:
-      GH_TOKEN: ${{ github.token }}
-      SHOW: 1
+      SHOW: 1   # показывать в журнале все находки
     steps:
       - uses: actions/checkout@v7
-      - name: baseline
-        timeout-minutes: 15
+      - name: Образцы событий, настоящие поломки, все способы запуска
+        shell: pwsh
         run: |
-          cat > b.ps1 <<'PS1'
-          & powershell -NoProfile -ExecutionPolicy Bypass -File tests\test.ps1 2>&1 | ForEach-Object { "$_" }
-          "exit $LASTEXITCODE"
-          & powershell -NoProfile -ExecutionPolicy Bypass -File diag.ps1 -Seconds 5 -Days 1 -Out r.html 2>&1 | Select-Object -Last 3 | ForEach-Object { "$_" }
-          Copy-Item "$env:TEMP\fleet.html", "$env:TEMP\example.html" . -EA 0
-          PS1
-          powershell -NoProfile -ExecutionPolicy Bypass -Command '[Console]::OutputEncoding=[Text.Encoding]::UTF8; & .\b.ps1' > out.txt 2>&1 || true
-      - name: report
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\test.ps1
+          $code = $LASTEXITCODE
+          $null = New-Item reports -ItemType Directory
+          Copy-Item "$env:TEMP\example.html", "$env:TEMP\fleet.html" reports -ErrorAction SilentlyContinue
+          exit $code
+      - uses: actions/upload-artifact@v7
         if: always()
-        run: |
-          post(){ head -c 64000 "$2" | iconv -c -f utf-8 -t utf-8 > cut.txt || true; gh api repos/${{ github.repository }}/check-runs -f name="$1" -f head_sha=${{ github.sha }} -f status=completed -f conclusion=neutral -f 'output[title]=x' -f 'output[summary]=x' -F 'output[text]=@cut.txt' --jq .id; }
-          post "out-${{ matrix.os }}" out.txt
-          if [ -f r.html ]; then gzip -9c r.html | base64 -w0 > r.b64; post "html-${{ matrix.os }}" r.b64; fi
-          if [ -f fleet.html ]; then gzip -9c fleet.html | base64 -w0 > r.b64; post "html-fleet-${{ matrix.os }}" r.b64; fi
-          if [ -f example.html ]; then gzip -9c example.html | base64 -w0 > r.b64; post "html-example-${{ matrix.os }}" r.b64; fi
+        with:
+          name: reports-${{ matrix.os }}
+          path: reports
+
   linux:
     runs-on: ubuntu-24.04
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SHOW: 1
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - name: baseline
-        timeout-minutes: 15
+      - run: shellcheck diag.sh tests/test.sh
+      - name: Образцы журналов и настоящие поломки
+        run: sudo CI=true SHOW=1 bash tests/test.sh
+      - name: Отчёт через SSH, как из Windows
         run: |
-          {
-            shellcheck diag.sh tests/test.sh; echo "shellcheck $?"
-            for i in centos:7 rockylinux:8 rockylinux:9 debian:11 debian:13 ubuntu:26.04 opensuse/leap:15.6; do echo "=== $i"; docker run --rm -v "$PWD:/w:ro" "$i" bash -c 'bash --version | head -1; bash /w/tests/test.sh 2>&1 | grep -vE "^ +ок|^      "; bash /w/diag.sh --seconds 1 2>&1 | tail -n +2 | head -40; echo "--- после загрузки списков пакетов"; timeout 90 sh -c "apt-get update || dnf makecache || zypper -n refresh" >/dev/null 2>&1; bash /w/diag.sh --seconds 1 2>&1 | grep -iA4 "обновлен"'; done
-            sudo CI=true bash tests/test.sh; echo "exit $?"
-            sudo bash diag.sh --seconds 2; echo "exit $?"
-            sudo mkdir -p /root/.ssh; ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519; sudo sh -c "cat $HOME/.ssh/id_ed25519.pub >> /root/.ssh/authorized_keys"; sudo systemctl start ssh; ssh-keyscan localhost >> ~/.ssh/known_hosts 2>/dev/null
-            pwsh -NoProfile -File diag.ps1 -Linux 'root@localhost,nobody@localhost' -Out fleet.html; echo "exit $?"
-          } > out.txt 2>&1 || true
-      - name: report
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          sudo sh -c "mkdir -p /root/.ssh && cat $HOME/.ssh/id_ed25519.pub >> /root/.ssh/authorized_keys"
+          sudo systemctl start ssh; ssh-keyscan localhost >> ~/.ssh/known_hosts
+          pwsh -NoProfile -File diag.ps1 -Linux root@localhost -Out report.html || [ $? = 2 ]
+          grep -q 'Пул ZFS повреждён' report.html
+      - uses: actions/upload-artifact@v7
         if: always()
-        run: |
-          post(){ head -c 64000 "$2" | iconv -c -f utf-8 -t utf-8 > cut.txt || true; gh api repos/${{ github.repository }}/check-runs -f name="$1" -f head_sha=${{ github.sha }} -f status=completed -f conclusion=neutral -f 'output[title]=x' -f 'output[summary]=x' -F 'output[text]=@cut.txt' --jq .id; }
-          post out-linux out.txt
-          if [ -f fleet.html ]; then gzip -9c fleet.html | base64 -w0 > r.b64; post html-linux r.b64; fi
+        with:
+          name: reports-linux
+          path: report.html
+
+  containers:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['centos:7', 'rockylinux:8', 'rockylinux:9', 'debian:11', 'debian:13', 'ubuntu:26.04', 'opensuse/leap:15.6']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -v "$PWD:/w:ro" '${{ matrix.image }}' bash -c 'bash /w/tests/test.sh && { bash /w/diag.sh --seconds 1; [ $? -le 2 ]; }'
