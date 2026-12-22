@@ -581,7 +581,7 @@ check_support() {
 
 check_certs() {
     have openssl || { SKIPPED+=('Сертификаты: нет openssl.'); return; }
-    local file port out end begin left name served seen=' ' where any=''
+    local file at to web=() out end begin left name served seen=' ' where any=''
     cert_dates() { openssl x509 -noout -startdate -enddate -subject -text 2>/dev/null | grep -E '^(notBefore|notAfter|subject)=|DNS:'; }
     report() {   # данные сертификата, где используется
         end=''; [[ $1 == *notAfter=* ]] || return   # порт без сертификата или файл не читается
@@ -592,16 +592,20 @@ check_certs() {
         found "$( (( left < 7 )) && echo crit || echo warn)" cert "$( (( end <= NOW )) && echo 'Сертификат просрочен' || { (( left )) && echo "Сертификат истекает через $left дн." || echo 'Сертификат истекает сегодня'; })" "${name:-без имени}, до $(day "$end")"$'\n'"$2" "$( (( end <= NOW )) && echo 'Сайт, почта или подключение выдают ошибку безопасности.' || echo 'Когда срок выйдет, сайт, почта или подключение начнут выдавать ошибку безопасности.')" '' \
             'Let’s Encrypt: `certbot renew` покажет, почему не продлился сам. Обычно закрыт порт 80 или сменился DNS.' 'Свой центр сертификации: выпустите новый и перезагрузите службу.' 'Проверьте, что продление запускается само: `systemctl list-timers | grep -iE "certbot|acme"`.'
     }
-    # Что отдают службы прямо сейчас.
-    for port in $(ss -Hltn 2>/dev/null | awk '{ sub(/.*:/, "", $4); print $4 }' | sort -un | grep -xE '443|8443|9443|465|636|993|995|3269|5986|6443|8006|8883'); do
-        out=$(printf '' | timeout 6 openssl s_client -connect "127.0.0.1:$port" 2>/dev/null | cert_dates); report "$out" "Отдаёт порт $port"
-    done
+    # Что отдают службы прямо сейчас. Служба может слушать и на одном адресе из нескольких, поэтому спрашиваем каждый.
+    while read -r at; do
+        to=${at/#'*:'/127.0.0.1:}; to=${to/#0.0.0.0:/127.0.0.1:}; to=${to/#'[::]:'/[::1]:}; [[ $at == *:443 ]] && web+=("$to")
+        out=$(printf '' | timeout 6 openssl s_client -connect "$to" 2>/dev/null | cert_dates); report "$out" "Отдаёт $at"
+    done < <(ss -Hltn 2>/dev/null | awk '{ print $4 }' | grep -E ':(443|8443|9443|465|636|993|995|3269|5986|6443|8006|8883)$' | sort -u | first 20)
     # Файлы из настроек. Заодно ловим частый случай: файл обновлён, а служба отдаёт старый.
     while read -r file; do
         [[ -r $file ]] || continue
         out=$(cert_dates < "$file"); report "$out" "Файл $file"
         name=$(printf '%s\n' "$out" | grep -oE 'DNS:[^, ]+' | first 1 | cut -d: -f2); [[ $name && $name != '*'* && $end ]] || continue
-        served=$(printf '' | timeout 6 openssl s_client -connect 127.0.0.1:443 -servername "$name" 2>/dev/null | openssl x509 -noout -enddate -checkhost "$name" 2>/dev/null)
+        for to in "${web[@]}"; do
+            served=$(printf '' | timeout 6 openssl s_client -connect "$to" -servername "$name" 2>/dev/null | openssl x509 -noout -enddate -checkhost "$name" 2>/dev/null)
+            [[ $served == *'does match'* ]] && break
+        done
         [[ $served == *'does match'* ]] || continue
         where=$(date -d "$(printf '%s\n' "$served" | sed -n 's/^notAfter=//p')" +%s)
         (( where < end - 86400 )) && found warn cert-old "Сертификат $name обновлён, но служба отдаёт старый" "Файл $file до $(day "$end"), порт 443 отдаёт до $(day "$where")" 'Веб-сервер читает сертификат только при запуске. Продление прошло, а перезагрузки службы не было.' 'https://boringutils.com/guides/site-still-shows-old-certificate' \

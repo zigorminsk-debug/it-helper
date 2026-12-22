@@ -145,6 +145,8 @@ cert_text='';           want 'порт без сертификата: тихо' 
 expires '+60 days';     want 'сертификат живёт долго' check_certs ''
 expires '+3 days';      want 'сертификат скоро истечёт' check_certs 'crit:cert'
 expires '-1 hour';      want 'сертификат просрочен' check_certs 'crit:cert'; [[ ${F_TITLE[0]} == *просрочен ]] || { fail "просроченный назван «${F_TITLE[0]}»"; }
+ss() { echo 'LISTEN 0 511 10.0.0.5:443 0.0.0.0:*'; }; openssl() { if [[ $1 == s_client ]]; then echo "$3"; elif [[ $(cat) == 10.0.0.5:443 ]]; then printf '%s\n' "$cert_text"; fi; }
+want 'сертификат службы на отдельном адресе' check_certs 'crit:cert'
 unset -f ss openssl grep
 docker() { printf 'web|Up 3 days\ndb|Up 3 days (unhealthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: не проходит проверку' check_docker 'warn:container'
 docker() { printf 'web|Restarting (1) 5 seconds ago\n'; }; want 'Docker: падает по кругу' check_docker 'crit:container'
@@ -178,9 +180,10 @@ if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     unit zabbix-agent 'echo bind to 0.0.0.0:80 failed: Address already in use; exit 1'; unit looper 'sleep 0.2; exit 3' $'Restart=always\nRestartSec=0.3' $'[Unit]\nStartLimitIntervalSec=0'
     systemctl daemon-reload; systemctl start zabbix-agent looper 2>/dev/null
     cert() { ${4-} openssl req -x509 -newkey rsa:2048 -nodes -keyout "$1.key" -out "$1.pem" -days "$2" -subj "/CN=$3" -addext "subjectAltName=DNS:$3" 2>/dev/null; }
-    cert short 90 test.local 'faketime -f -88d'; openssl s_server -accept 8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
+    cert short 90 test.local 'faketime -f -88d'; openssl s_server -accept 127.0.0.5:8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
     python3 -m http.server 8883 >/dev/null 2>&1 &   # порт из списка, но без сертификата
-    cert web 40 www.test.local; printf '%s\n' 'server {' 'listen 443 ssl;' 'server_name www.test.local;' "  ssl_certificate $PWD/web.pem;" "  ssl_certificate_key $PWD/web.key;" '}' > /etc/nginx/conf.d/lab.conf
+    # Адрес указан: на некоторых машинах GitHub 127.0.0.2:443 занимает её служебный посредник.
+    cert web 40 www.test.local; printf '%s\n' 'server {' 'listen 127.0.0.1:443 ssl;' 'server_name www.test.local;' "  ssl_certificate $PWD/web.pem;" "  ssl_certificate_key $PWD/web.key;" '}' > /etc/nginx/conf.d/lab.conf
     systemctl stop nginx apache2 2>/dev/null; nginx; cert web 90 www.test.local
     docker run -d --restart=always --name loop alpine sh -c 'exit 1' >/dev/null 2>&1
     fallocate -l 1200M deleted; sleep 900 3<deleted & sleep 1; rm deleted   # сначала программа должна открыть файл

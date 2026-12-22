@@ -1,0 +1,103 @@
+# После каждой отправки кода: собрать it-helper.exe, испытать на настоящих поломках и опубликовать под следующим номером.
+# Номер достаётся только сборке, прошедшей все задания. Как с этим работать, написано в AGENTS.md.
+name: Сборка
+on: { push: { branches: ['**'] } }
+concurrency: { group: 'build-${{ github.ref }}', cancel-in-progress: true }   # новая отправка отменяет сборку прежней
+permissions: { contents: read }
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    outputs: { number: '${{ steps.number.outputs.number }}' }   # пусто, если программа не изменилась: тогда остальных заданий нет
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # вместе с тегами прошлых сборок
+      - name: Номер и описание изменений
+        id: number
+        shell: bash
+        run: n=$(bash .github/number.sh); echo "number=$n" >> "$GITHUB_OUTPUT"
+      - name: Сборка
+        if: steps.number.outputs.number
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Number ${{ steps.number.outputs.number }}
+      - uses: actions/upload-artifact@v7
+        if: steps.number.outputs.number
+        with: { name: it-helper, path: dist, if-no-files-found: error }
+
+  program:
+    needs: build
+    if: needs.build.outputs.number
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: it-helper, path: dist }
+      - name: Окно программы, все кнопки
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Shots shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'screens-${{ matrix.os }}', path: shots }
+
+  windows:
+    needs: build
+    if: needs.build.outputs.number
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: { SHOW: 1 }   # показывать в журнале все находки
+    steps:
+      - uses: actions/checkout@v7
+      - name: Образцы событий, настоящие поломки, все способы запуска
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\test.ps1
+          $code = $LASTEXITCODE
+          $null = New-Item reports -ItemType Directory
+          Copy-Item "$env:TEMP\example.html", "$env:TEMP\fleet.html" reports -ErrorAction SilentlyContinue
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'reports-${{ matrix.os }}', path: reports }
+
+  linux:
+    needs: build
+    if: needs.build.outputs.number
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck diag.sh tests/test.sh .github/*.sh
+      - name: Образцы журналов и настоящие поломки
+        run: sudo CI=true SHOW=1 bash tests/test.sh
+      - name: Отчёт через SSH, как из Windows
+        run: |
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          sudo sh -c "mkdir -p /root/.ssh && cat $HOME/.ssh/id_ed25519.pub >> /root/.ssh/authorized_keys"
+          sudo systemctl start ssh; ssh-keyscan localhost >> ~/.ssh/known_hosts
+          pwsh -NoProfile -File diag.ps1 -Linux root@localhost -Out report.html || [ $? = 2 ]
+          grep -q 'Пул ZFS повреждён' report.html
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: reports-linux, path: report.html }
+
+  containers:
+    needs: build
+    if: needs.build.outputs.number
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['centos:7', 'rockylinux:8', 'rockylinux:9', 'debian:11', 'debian:13', 'ubuntu:26.04', 'opensuse/leap:15.6']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -v "$PWD:/w:ro" '${{ matrix.image }}' bash -c 'bash /w/tests/test.sh && { bash /w/diag.sh --seconds 1; [ $? -le 2 ]; }'
