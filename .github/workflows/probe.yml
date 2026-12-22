@@ -29,10 +29,16 @@ jobs:
             else { 'ESC нет, запрещаю сценарии в зонах сам'; foreach ($i in 0, 3) { $null = New-Item "$z\Zones\$i" -Force; Set-ItemProperty "$z\Zones\$i" 1400 3 -Type DWord }; & $show }
             '=== программа'
             powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Exe "$PWD\dist\it-helper.exe" -Shots "$env:RUNNER_TEMP\shots"
-            '=== она же без своего менеджера безопасности'
-            $cs = Get-Content app\app.cs -Raw; Set-Content app\app.cs ($cs.Replace('return new TrustedSite(this);', 'return base.CreateWebBrowserSiteBase();')) -Encoding utf8BOM
-            powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out "$PWD\plain"
-            powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Exe "$PWD\plain\it-helper.exe" -Shots "$env:RUNNER_TEMP\plain"
+            '=== масштаб 150%'
+            $cs = Get-Content app\app.cs -Raw; Set-Content app\app.cs ($cs.Replace('scale = g.DpiX / 96;', 'scale = 1.5f;')) -Encoding utf8BOM
+            powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out "$PWD\big"
+            $p = Start-Process big\it-helper.exe -PassThru; Start-Sleep 12
+            powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1 -Id $p.Id -Shot "$env:RUNNER_TEMP\plain\big.png"
+            $p.Kill()
+            '=== без прав администратора'
+            runas.exe /trustlevel:0x20000 "$PWD\dist\it-helper.exe"; Start-Sleep 12
+            $p = Get-Process it-helper -EA 0 | Select-Object -First 1; "процесс: $($p.Id)"
+            if ($p) { powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1 -Id $p.Id -Shot "$env:RUNNER_TEMP\plain\low.png" -Link; $p.Kill() }
           } *>&1 | ForEach-Object { "$_" } | Tee-Object $log
           function Post($Name, $Text) { @{ name = $Name; head_sha = $env:GITHUB_SHA; status = 'completed'; conclusion = 'neutral'; output = @{ title = $Name; summary = 'проба'; text = $Text } } | ConvertTo-Json -Depth 5 | gh api "repos/$env:GITHUB_REPOSITORY/check-runs" --input - --jq .id }
           $t = Get-Content $log -Raw; Post "log-$env:OS" $t.Substring(0, [math]::Min(60000, $t.Length))

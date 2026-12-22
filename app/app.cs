@@ -37,7 +37,7 @@ class MainWindow : Form
         Text = "IT Helper";
         using (var s = Program.Resource("app.ico")) Icon = new Icon(s);
         float scale;
-        using (var g = CreateGraphics()) scale = g.DpiX / 96;
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96;
         var screen = Screen.PrimaryScreen.WorkingArea;
         MinimumSize = new Size(Math.Min(screen.Width, (int)(960 * scale)), Math.Min(screen.Height, (int)(560 * scale)));
         Size = new Size(Math.Min(screen.Width, (int)(1040 * scale)), Math.Min(screen.Height, (int)(820 * scale)));
