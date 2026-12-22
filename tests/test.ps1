@@ -21,6 +21,26 @@ Want 'заголовки правил не повторяются' (-not $twice)
 $lost = @($CausedBy.Keys) + @($CausedBy.Values | ForEach-Object { $_ }) | Select-Object -Unique | Where-Object { $text -notmatch "key = '$_'" }
 Want 'ключи в таблице причин существуют' (-not $lost) ($lost -join ', ')
 
+'── Поломки'
+$null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
+Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserver"
+Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; try { Add-PrinterDriver -Name 'Generic / Text Only' } catch { }   # на ARM его нет, подойдёт любой другой
+foreach ($d in (Get-PrinterDriver).Name) { try { Add-Printer -Name 'Бухгалтерия' -DriverName $d -PortName testport; break } catch { } }
+Set-Content "$env:TEMP\dp.txt" "create vdisk file=`"$env:TEMP\t.vhd`" maximum=3000 type=expandable`r`nselect vdisk file=`"$env:TEMP\t.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick`r`nassign letter=T" -Encoding ASCII
+$null = diskpart /s "$env:TEMP\dp.txt"; $null = fsutil file createnew T:\big.bin 2950000000
+try {   # зеркало Storage Spaces из двух виртуальных дисков, затем один диск пропадает
+    $dp = { param($Lines) Set-Content "$env:TEMP\dp.txt" $Lines -Encoding ASCII; diskpart /s "$env:TEMP\dp.txt" }
+    foreach ($i in 1, 2) { $null = & $dp "create vdisk file=`"$env:TEMP\s$i.vhdx`" maximum=12000 type=expandable", "select vdisk file=`"$env:TEMP\s$i.vhdx`"", 'attach vdisk' }
+    Start-Sleep 5
+    $null = New-StoragePool -FriendlyName lab -StorageSubSystemFriendlyName 'Windows Storage*' -PhysicalDisks (Get-PhysicalDisk -CanPool $true | Where-Object { "$($_.BusType)" -eq 'File Backed Virtual' })
+    $null = New-VirtualDisk -StoragePoolFriendlyName lab -FriendlyName 'Зеркало' -ResiliencySettingName Mirror -NumberOfDataCopies 2 -Size 2GB -ProvisioningType Fixed
+    $null = Dismount-DiskImage -ImagePath "$env:TEMP\s2.vhdx"; Start-Sleep 5
+    Get-VirtualDisk | ForEach-Object { "        массив: $($_.FriendlyName), $($_.HealthStatus), $($_.OperationalStatus -join '+'), $($_.DetachedReason)" }
+} catch { "        Storage Spaces: $($_.Exception.Message)" }
+$rest = 190 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; Start-Sleep ([math]::Max(5, $rest))   # в первые 3 минуты службы не проверяются
+
+$null = & powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Seconds 5 -Out "$env:TEMP\example.html"   # отчёт об одних настоящих поломках
+
 '── Образцы событий в настоящих журналах'
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
@@ -92,24 +112,6 @@ Write-Typed 'Microsoft-Windows-WindowsUpdateClient' 20 @{ 0 = 2148468767; 1 = '�
 Write-Classic 'Application' 'Microsoft-Windows-User Profiles Service' 1511 @()
 Write-Classic 'Veeam Backup' 'Veeam MP' 190 @("Backup job 'Ночная копия' finished with Failed.")
 
-'── Поломки'
-$null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
-Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserver"
-Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; try { Add-PrinterDriver -Name 'Generic / Text Only' } catch { }   # на ARM его нет, подойдёт любой другой
-foreach ($d in (Get-PrinterDriver).Name) { try { Add-Printer -Name 'Бухгалтерия' -DriverName $d -PortName testport; break } catch { } }
-Set-Content "$env:TEMP\dp.txt" "create vdisk file=`"$env:TEMP\t.vhd`" maximum=3000 type=expandable`r`nselect vdisk file=`"$env:TEMP\t.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick`r`nassign letter=T" -Encoding ASCII
-$null = diskpart /s "$env:TEMP\dp.txt"; $null = fsutil file createnew T:\big.bin 2950000000
-try {   # зеркало Storage Spaces из двух виртуальных дисков, затем один диск пропадает
-    $dp = { param($Lines) Set-Content "$env:TEMP\dp.txt" $Lines -Encoding ASCII; diskpart /s "$env:TEMP\dp.txt" }
-    foreach ($i in 1, 2) { $null = & $dp "create vdisk file=`"$env:TEMP\s$i.vhdx`" maximum=12000 type=expandable", "select vdisk file=`"$env:TEMP\s$i.vhdx`"", 'attach vdisk' }
-    Start-Sleep 5
-    $null = New-StoragePool -FriendlyName lab -StorageSubSystemFriendlyName 'Windows Storage*' -PhysicalDisks (Get-PhysicalDisk -CanPool $true | Where-Object { "$($_.BusType)" -eq 'File Backed Virtual' })
-    $null = New-VirtualDisk -StoragePoolFriendlyName lab -FriendlyName 'Зеркало' -ResiliencySettingName Mirror -NumberOfDataCopies 2 -Size 2GB -ProvisioningType Fixed
-    $null = Dismount-DiskImage -ImagePath "$env:TEMP\s2.vhdx"; Start-Sleep 5
-    Get-VirtualDisk | ForEach-Object { "        массив: $($_.FriendlyName), $($_.HealthStatus), $($_.OperationalStatus -join '+'), $($_.DetachedReason)" }
-} catch { "        Storage Spaces: $($_.Exception.Message)" }
-$rest = 190 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; Start-Sleep ([math]::Max(5, $rest))   # в первые 3 минуты службы не проверяются
-
 $expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; backup = 'задание Veeam' }
 if (-not (Get-Printer -Name 'Бухгалтерия' -ErrorAction SilentlyContinue)) { $expect.Remove('printer'); '        принтер: нет подходящего драйвера' }
 $raw = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
@@ -118,6 +120,7 @@ foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key)
 foreach ($k in $expect.Keys) { Want "${k}: $($expect[$k])" ($one.Findings.Key -contains $k) }
 Want 'код выхода 2' ($code -eq 2) "$code"
 if (Get-VirtualDisk | Where-Object { "$($_.HealthStatus)" -ne 'Healthy' }) { Want 'raid: зеркало Storage Spaces без диска' ("$($one.Findings.Title)" -match 'Storage Spaces «Зеркало»') }
+Want 'пропавший диск не принят за исправный' (-not ("$($one.Findings.Seen)" -match 'диск 0[^;]*Lost Communication'))
 Want 'сверху угроза данным' ($one.Findings[0].Key -in $First) $one.Findings[0].Title
 $blamed = @($one.Findings | Where-Object { $_.Key -in 'backup', 'update', 'svc-down' -and $_.After })
 Want 'чужая причина не названа' (-not $blamed) (($blamed | ForEach-Object { "$($_.Title) <- $($_.After)" }) -join '; ')

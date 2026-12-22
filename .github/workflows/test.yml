@@ -25,7 +25,7 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File tests\test.ps1 2>&1 | ForEach-Object { "$_" }
           "exit $LASTEXITCODE"
           & powershell -NoProfile -ExecutionPolicy Bypass -File diag.ps1 -Seconds 5 -Days 1 -Out r.html 2>&1 | Select-Object -Last 3 | ForEach-Object { "$_" }
-          Copy-Item "$env:TEMP\fleet.html" fleet.html -EA 0
+          Copy-Item "$env:TEMP\fleet.html", "$env:TEMP\example.html" . -EA 0
           PS1
           powershell -NoProfile -ExecutionPolicy Bypass -Command '[Console]::OutputEncoding=[Text.Encoding]::UTF8; & .\b.ps1' > out.txt 2>&1 || true
       - name: report
@@ -35,6 +35,7 @@ jobs:
           post "out-${{ matrix.os }}" out.txt
           if [ -f r.html ]; then gzip -9c r.html | base64 -w0 > r.b64; post "html-${{ matrix.os }}" r.b64; fi
           if [ -f fleet.html ]; then gzip -9c fleet.html | base64 -w0 > r.b64; post "html-fleet-${{ matrix.os }}" r.b64; fi
+          if [ -f example.html ]; then gzip -9c example.html | base64 -w0 > r.b64; post "html-example-${{ matrix.os }}" r.b64; fi
   linux:
     runs-on: ubuntu-24.04
     env:
@@ -47,7 +48,7 @@ jobs:
         run: |
           {
             shellcheck diag.sh tests/test.sh; echo "shellcheck $?"
-            for i in centos:7 rockylinux:8 rockylinux:9 debian:11 debian:13 ubuntu:26.04 opensuse/leap:15.6; do echo "=== $i"; docker run --rm -v "$PWD:/w:ro" "$i" bash -c 'bash --version | head -1; bash /w/tests/test.sh 2>&1 | grep -vE "^ +ок|^      "; bash /w/diag.sh --seconds 1 2>&1 | tail -n +2 | head -40; echo "--- после загрузки списков пакетов"; { command -v apt-get && apt-get update; command -v dnf && dnf makecache; command -v zypper && zypper -n refresh; } >/dev/null 2>&1; command -v zypper >/dev/null && zypper -n --no-refresh patch-check 2>&1 | tail -3; bash /w/diag.sh --seconds 1 2>&1 | grep -iA4 "обновлен"'; done
+            for i in centos:7 rockylinux:8 rockylinux:9 debian:11 debian:13 ubuntu:26.04 opensuse/leap:15.6; do echo "=== $i"; docker run --rm -v "$PWD:/w:ro" "$i" bash -c 'bash --version | head -1; bash /w/tests/test.sh 2>&1 | grep -vE "^ +ок|^      "; bash /w/diag.sh --seconds 1 2>&1 | tail -n +2 | head -40; echo "--- после загрузки списков пакетов"; timeout 90 sh -c "apt-get update || dnf makecache || zypper -n refresh" >/dev/null 2>&1; bash /w/diag.sh --seconds 1 2>&1 | grep -iA4 "обновлен"'; done
             sudo CI=true bash tests/test.sh; echo "exit $?"
             sudo bash diag.sh --seconds 2; echo "exit $?"
             sudo mkdir -p /root/.ssh; ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519; sudo sh -c "cat $HOME/.ssh/id_ed25519.pub >> /root/.ssh/authorized_keys"; sudo systemctl start ssh; ssh-keyscan localhost >> ~/.ssh/known_hosts 2>/dev/null

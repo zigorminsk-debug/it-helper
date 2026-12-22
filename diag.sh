@@ -668,9 +668,9 @@ prepare() {
     DAYS=14 SECONDS_LOAD=10 JSON='' RAID_CARD='' LOAD='' CPU=0 OTHER='' KLOG=''
     NOW=$(date +%s); TODAY=$(date +%d.%m); HOST=$(uname -n); UPTIME=$(cut -d. -f1 /proc/uptime)
     OS="$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}"), ядро $(uname -r)"
-    VIRT=$(systemd-detect-virt --vm 2>/dev/null); CONTAINER=$(systemd-detect-virt --container 2>/dev/null)
+    VIRT=$(systemd-detect-virt --vm 2>/dev/null)
     [[ $VIRT ]] || { grep -q '^flags.*hypervisor' /proc/cpuinfo && VIRT=vm || VIRT=none; }
-    [[ $CONTAINER ]] || { [[ -f /.dockerenv || -f /run/.containerenv ]] && CONTAINER=yes || CONTAINER=none; }
+    if [[ -f /.dockerenv || -f /run/.containerenv ]]; then CONTAINER=yes; else CONTAINER=$(systemd-detect-virt --container 2>/dev/null); CONTAINER=${CONTAINER:-none}; fi   # старые версии не узнают Docker
     RAID_TOOLS=$(raid_tools)
     ADDRESSES=$(ip -o -4 addr show scope global 2>/dev/null | awk '$2 !~ /^(docker|br-|veth|virbr|cni|flannel)/ { sub(/\/.*/, "", $4); printf "%s%s", s, $4; s = ", " }')
 }

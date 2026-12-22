@@ -724,18 +724,24 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     $raidCli = @(Get-Command storcli64, perccli64, ssacli, hpssacli -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) +
         @(Get-Item "$env:ProgramFiles\Smart Storage Administrator\ssacli\bin\ssacli.exe", "$env:ProgramFiles\hp\hpssacli\bin\hpssacli.exe", "$env:SystemDrive\Program Files*\*\*cli64.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
         Group-Object { Split-Path $_ -Leaf } | ForEach-Object { $_.Group[0] }
+    $poolDisk = { param($d) "диск $(@($d.FriendlyName, $(if ("$($d.SerialNumber)".Trim()) { "серийный номер $("$($d.SerialNumber)".Trim())" })) -ne $null -join ', ')" }   # у дисков пула номеров в системе нет
     Check 'RAID' {
-        $spaces = @(Get-VirtualDisk -ErrorAction SilentlyContinue)
+        $spaces = @(Get-VirtualDisk -ErrorAction SilentlyContinue); $sick = 0
         foreach ($d in $spaces | Where-Object { "$($_.HealthStatus)" -in 'Warning', 'Unhealthy' -or "$($_.DetachedReason)" -notin 'None', 'By Policy', '' }) {
-            $busy = "$($d.OperationalStatus)" -match 'In ?Service'; $alive = "$($d.HealthStatus)" -eq 'Warning'
+            $sick++; $busy = "$($d.OperationalStatus)" -match 'In ?Service'; $alive = "$($d.HealthStatus)" -eq 'Warning'
             Found @{ key = 'raid'; level = $(if ($busy) { 'warn' } else { 'crit' }); title = "Массив Storage Spaces «$($d.FriendlyName)» $(if ($busy) { 'восстанавливается' } elseif ($alive) { 'работает без запаса прочности' } else { 'недоступен' })"
                 seen = @("Состояние: $($d.HealthStatus), $($d.OperationalStatus -join ', ')$(if ("$($d.DetachedReason)" -notin 'None', '') { ", $($d.DetachedReason)" })") +
-                    @(Get-PhysicalDisk | Where-Object { "$($_.HealthStatus)" -in 'Warning', 'Unhealthy' } | ForEach-Object { "Диск $($_.FriendlyName)$(if ($_.SerialNumber) { ", серийный номер $("$($_.SerialNumber)".Trim())" }): $($_.OperationalStatus -join ', ')" })
+                    @(Get-PhysicalDisk | Where-Object { "$($_.HealthStatus)" -in 'Warning', 'Unhealthy' } | ForEach-Object { "$(& $poolDisk $_): $($_.OperationalStatus -join ', ')" })
                 url = 'https://learn.microsoft.com/en-us/windows-server/storage/storage-spaces/storage-spaces-states'
                 why = $(if ($alive) { 'Диск пропал или отказал. Следующий отказ уничтожит данные.' } else { 'Пропало больше дисков, чем массив может пережить. Если вернуть их нельзя, данные придётся восстанавливать из копии.' })
                 fix = $(if ($busy) { 'Дождитесь конца, ничего не вынимайте и не перезагружайте. Ход работ: `Get-StorageJob`.' } else {
                     'Проверьте, что копия данных свежая.', 'Верните пропавшие диски: проверьте кабель, питание и полку. В кластере S2D включите все узлы.', 'Отказавший диск замените и добавьте новый в пул: `Add-PhysicalDisk`.',
                     "Затем ``Repair-VirtualDisk -FriendlyName '$($d.FriendlyName)'``, ход работ покажет ``Get-StorageJob``. S2D восстанавливается сам." }) }
+        }
+        $lost = @(if (-not $sick) { Get-PhysicalDisk | Where-Object { "$($_.OperationalStatus)" -match 'Lost Communication' } })
+        if ($lost) {
+            Found @{ key = 'raid'; level = 'warn'; title = 'Из пула Storage Spaces пропал диск'; seen = $lost | ForEach-Object { & $poolDisk $_ }; url = 'https://learn.microsoft.com/en-us/windows-server/storage/storage-spaces/storage-spaces-states'
+                why = 'Данные пока целы, но запасного диска больше нет.'; fix = 'Проверьте кабель, питание и полку. В кластере S2D включите все узлы.', 'Диск не вернулся: замените его.' }
         }
         $p = @(foreach ($exe in $raidCli) {   # nolog: не писать журнал в текущую папку
             Read-Raid $(if ($exe -match 'ssacli') { cmd /c "`"$exe`" ctrl all show config 2>nul & `"$exe`" ctrl all show status 2>nul" } else { cmd /c "`"$exe`" /call show nolog 2>nul & `"$exe`" /call/eall/sall show all nolog 2>nul" })
@@ -763,8 +769,10 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
 
     Check 'Здоровье дисков (SMART)' {
         $bad = @{}; $worn = @{}
-        foreach ($p in Get-PhysicalDisk | Where-Object { -not $removable[[int]$_.DeviceId] }) {
-            $name = if ($diskName[[int]$p.DeviceId]) { $diskName[[int]$p.DeviceId] } else { "диск $($p.DeviceId) ($($p.FriendlyName))" }
+        foreach ($p in Get-PhysicalDisk) {
+            $id = if ("$($p.DeviceId)" -match '^\d+$') { [int]$p.DeviceId } else { -1 }   # у пропавшего диска номера нет
+            if ($removable[$id] -or "$($p.OperationalStatus)" -match 'Lost Communication') { continue }   # о пропавших сказала проверка RAID
+            $name = if ($diskName[$id]) { $diskName[$id] } else { & $poolDisk $p }
             if ("$($p.HealthStatus)" -notin 'Healthy', 'Unknown', '') { $bad[$name] += @("Windows считает диск неисправным: $($p.HealthStatus), $($p.OperationalStatus -join ', ')") }
             $c = $p | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
             if ($c.ReadErrorsUncorrected -gt 0) { $bad[$name] += @("неисправимых ошибок чтения: $($c.ReadErrorsUncorrected)") }
