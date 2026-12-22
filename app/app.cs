@@ -101,19 +101,19 @@ public class Bridge
     // На проверку в истории три файла: .log — строки diag.ps1, .html — отчёт, .json — краткий итог, его пишет страница.
     public string Run(string windows, string linux, string user, string password, string days)
     {
-        var id = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
+        var id = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);   // пустые строки приходят со страницы как null
         var scripts = Unpack();
         var start = new ProcessStartInfo(PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + Path.Combine(scripts, "diag.ps1") + "\" -Live -Days " + days
-            + " -Out \"" + FileOf(id, ".html") + "\"" + (windows == "" ? "" : " -ComputerName \"" + windows + "\"") + (linux == "" ? "" : " -Linux \"" + linux + "\""))
+            + " -Out \"" + FileOf(id, ".html") + "\"" + (string.IsNullOrEmpty(windows) ? "" : " -ComputerName \"" + windows + "\"") + (string.IsNullOrEmpty(linux) ? "" : " -Linux \"" + linux + "\""))
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory,
             RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,
             RedirectStandardError = true, StandardErrorEncoding = Encoding.GetEncoding(GetOEMCP())
         };
-        if (user != "")
+        if (!string.IsNullOrEmpty(user))
         {   // В том же виде, что у ConvertFrom-SecureString: прочесть может только этот пользователь.
             start.EnvironmentVariables["DIAG_USER"] = user;
-            start.EnvironmentVariables["DIAG_PASSWORD"] = BitConverter.ToString(ProtectedData.Protect(Encoding.Unicode.GetBytes(password), null, DataProtectionScope.CurrentUser)).Replace("-", "");
+            start.EnvironmentVariables["DIAG_PASSWORD"] = BitConverter.ToString(ProtectedData.Protect(Encoding.Unicode.GetBytes(password ?? ""), null, DataProtectionScope.CurrentUser)).Replace("-", "");
         }
         var p = engine = Process.Start(start);
         var errors = new StringBuilder();
@@ -176,9 +176,9 @@ public class Bridge
 
     public void OpenConsole(string target, string user)
     {
-        if (target.Contains("@")) Process.Start(Tool("cmd.exe"), "/k ssh " + target);
-        else if (target == "") Process.Start(PowerShell, "-NoExit");
-        else Process.Start(PowerShell, "-NoExit -Command \"Enter-PSSession -ComputerName '" + target + "'" + (user == "" ? "" : " -Credential '" + user.Replace("'", "''").Replace("\"", "") + "'") + "\"");
+        if (string.IsNullOrEmpty(target)) Process.Start(PowerShell, "-NoExit");
+        else if (target.Contains("@")) Process.Start(Tool("cmd.exe"), "/k ssh " + target);
+        else Process.Start(PowerShell, "-NoExit -Command \"Enter-PSSession -ComputerName '" + target + "'" + (string.IsNullOrEmpty(user) ? "" : " -Credential '" + user.Replace("'", "''").Replace("\"", "") + "'") + "\"");
     }
 
     public void Elevate()

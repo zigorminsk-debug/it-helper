@@ -38,7 +38,7 @@ jobs:
             '=== без прав администратора'
             runas.exe /trustlevel:0x20000 "$PWD\dist\it-helper.exe"; Start-Sleep 12
             $p = Get-Process it-helper -EA 0 | Select-Object -First 1; "процесс: $($p.Id)"
-            if ($p) { powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1 -Id $p.Id -Shot "$env:RUNNER_TEMP\plain\low.png" -Link; $p.Kill() }
+            if ($p) { powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1 -Id $p.Id -Shot "$env:RUNNER_TEMP\plain\low.png"; $p.Kill() }
           } *>&1 | ForEach-Object { "$_" } | Tee-Object $log
           function Post($Name, $Text) { @{ name = $Name; head_sha = $env:GITHUB_SHA; status = 'completed'; conclusion = 'neutral'; output = @{ title = $Name; summary = 'проба'; text = $Text } } | ConvertTo-Json -Depth 5 | gh api "repos/$env:GITHUB_REPOSITORY/check-runs" --input - --jq .id }
           $t = Get-Content $log -Raw; Post "log-$env:OS" $t.Substring(0, [math]::Min(60000, $t.Length))
