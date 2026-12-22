@@ -10,12 +10,14 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: facts
-        shell: powershell
         run: |
-          $o = New-Object System.Collections.Generic.List[string]
-          function W($s){ $o.Add([string]$s); Write-Host $s }
+          cat > facts.ps1 <<'PS1'
+          function W($s){ Write-Host $s }
           W "PS $($PSVersionTable.PSVersion) culture $((Get-Culture).Name)"
           $os = Get-CimInstance Win32_OperatingSystem
           $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
@@ -67,5 +69,12 @@ jobs:
           Get-CimInstance Win32_QuickFixEngineering | Select-Object -Last 4 | ForEach-Object { W "qfe $($_.HotFixID) [$($_.InstalledOn)] $($_.Description)" }
           try { $m=Get-MpComputerStatus -ErrorAction Stop; W "defender mode=$($m.AMRunningMode) rtp=$($m.RealTimeProtectionEnabled) sigage=$($m.AntivirusSignatureAge) svc=$($m.AMServiceEnabled)" } catch { W "defender $($_.FullyQualifiedErrorId)" }
           W "stripchart:"; w32tm /stripchart /computer:time.windows.com /samples:1 /dataonly | ForEach-Object { W "  $_" }
-          $body = @{ name="facts-${{ matrix.os }}"; head_sha='${{ github.sha }}'; status='completed'; conclusion='neutral'; output=@{ title='facts'; summary='see text'; text=(($o -join "`n").Substring(0,[Math]::Min(64000,($o -join "`n").Length))) } } | ConvertTo-Json -Depth 5
-          Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/${{ github.repository }}/check-runs" -Headers @{ Authorization='Bearer ${{ github.token }}'; Accept='application/vnd.github+json' } -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json; charset=utf-8' | Out-Null
+          PS1
+          powershell -NoProfile -ExecutionPolicy Bypass -File facts.ps1 > out.txt 2>&1 || echo "EXIT $?" >> out.txt
+          tail -5 out.txt
+      - name: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head -c 64000 out.txt | iconv -c -t utf-8 > cut.txt
+          gh api repos/${{ github.repository }}/check-runs -f name="facts-${{ matrix.os }}" -f head_sha=${{ github.sha }} -f status=completed -f conclusion=neutral -f 'output[title]=facts' -f 'output[summary]=см. текст' -F 'output[text]=@cut.txt' --jq .id
