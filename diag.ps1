@@ -25,6 +25,7 @@
 .EXAMPLE
   .\diag.ps1 -ComputerName (Get-Content hosts.txt) -Linux root@web1,admin@db1
 #>
+#requires -Version 5.1
 param(
     [string[]]$ComputerName,
     [string[]]$Linux,
@@ -356,15 +357,17 @@ $Rules = @(
        why = '9002: закончился журнал транзакций. 1105: закончилось место в файле данных.'
        fix = 'Проверьте место на диске и предел роста файлов базы.',
              '9002: узнайте, что держит журнал: `SELECT name, log_reuse_wait_desc FROM sys.databases`.',
-             'LOG_BACKUP: сделайте копию журнала и поставьте её в расписание. ACTIVE_TRANSACTION: найдите её через `DBCC OPENTRAN`.',
-             'Не удаляйте файл .ldf: база может не открыться.' }
+             'LOG_BACKUP: сделайте копию журнала (если её не было никогда, две подряд) и поставьте в расписание. ACTIVE_TRANSACTION: найдите её через `DBCC OPENTRAN`.',
+             'Не удаляйте файл .ldf: база может не открыться.'
+       url = 'https://learn.microsoft.com/en-us/sql/relational-databases/logs/troubleshoot-a-full-transaction-log-sql-server-error-9002' }
 
     @{ key = 'sql-backup'; level = 'crit'; log = 'Application'; ev = @{ '*' = 3041 }; match = '^MSSQL'; id = $true
        title = 'Резервное копирование SQL Server завершалось ошибкой'
        why = 'Копия базы не создана. Обычно нет места, недоступна папка или не хватает прав.'
-       fix = 'Точная причина записана рядом в журнале SQL Server.',
+       fix = 'В журнале Windows причины нет. Она записана перед ошибкой 3041 в журнале SQL Server: `EXEC sp_readerrorlog`.',
              'Проверьте место и права учётной записи службы SQL на папку копий.',
-             'Сделайте копию вручную и проверьте её: `RESTORE VERIFYONLY FROM DISK = ''файл''`.' }
+             'Сделайте копию вручную и проверьте её: `RESTORE VERIFYONLY FROM DISK = ''файл''`.'
+       url = 'https://support.microsoft.com/en-us/kb/2646329' }
 )
 
 # Слева возможное следствие, справа его причины. Найдено и то и другое — отчёт советует начать с причины.
@@ -545,7 +548,7 @@ function Measure-Load([int]$Seconds, [int]$Cores) {
     $apps = foreach ($g in $b.prc | Where-Object { $_.IDProcess -ne $PID } | Group-Object { $_.Name -replace '#\d+$' }) {
         $cpu = 0; $io = 0; $top = 0; $most = -1
         foreach ($p in $g.Group) {
-            $o = $old["$($p.IDProcess)|$($g.Name)"]; if (-not $o) { continue }
+            $o = $old["$($p.IDProcess)|$($g.Name)"]   # нет в первом замере: процесс новый, и всё его время наше
             $d = [double]$p.PercentProcessorTime - $o.PercentProcessorTime; $cpu += $d; $io += [double]$p.IODataBytesPersec - $o.IODataBytesPersec
             if ($d -gt $most) { $most = $d; $top = $p.IDProcess }
         }
@@ -586,6 +589,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     }
     function When($d) { if ($d.Date -eq $now.Date) { 'сегодня в {0:HH:mm}' -f $d } else { '{0:dd.MM} в {0:HH:mm}' -f $d } }
     function Day($d) { '{0:dd.MM.yyyy}' -f [datetime]$d }
+    function Often($n, $d) { if ($n -gt 1) { "$(Times $n), последний $(When $d)" } else { When $d } }
     function Times($n) { if ($n % 10 -in 2, 3, 4 -and $n % 100 -notin 12, 13, 14) { "$n раза" } else { "$n раз" } }
 
     $os = Get-CimInstance Win32_OperatingSystem
@@ -715,7 +719,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
                 [pscustomobject]@{ Hex = '0x{0:X}' -f [int]$_.Name; Info = $StopCodes[[int]$_.Name]; Count = $_.Count; Last = $_.Group[0].TimeCreated } })
             $dump = Get-ChildItem "$env:SystemRoot\Minidump\*.dmp", "$env:SystemRoot\MEMORY.DMP" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
             Found @{ key = 'bsod'; level = $(if ($stops.Count -ge 3) { 'crit' } else { 'warn' }); title = 'Синий экран'; url = $MSCrash
-                seen = $codes | ForEach-Object { "$($_.Hex) $(if ($_.Info) { $_.Info[0] }): $(Times $_.Count), последний $(When $_.Last)" }
+                seen = $codes | ForEach-Object { "$($_.Hex) $(if ($_.Info) { $_.Info[0] }): $(Often $_.Count $_.Last)" }
                 why = 'Windows аварийно остановилась. Один и тот же код указывает на драйвер, разные коды — на память, питание или перегрев.'
                 fix = @($codes | Where-Object Info | ForEach-Object { "$($_.Hex): чаще всего $($_.Info[1])." }) +
                     $(if ($codes.Count -gt 2) { 'Коды разные, поэтому сначала проверьте память (`mdsched` или MemTest86), питание и температуру.' }) +
@@ -820,7 +824,8 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     $seesDomain = $domain -and @($net.dns | Where-Object { $_ -notin $net.dead -and $_ -notin $net.foreign }).Count
 
     Check 'Файл hosts' {
-        $lines = @(Get-Content "$env:SystemRoot\System32\drivers\etc\hosts" | Where-Object { $_ -match '^\s*[0-9a-f:.]+\s+\S' -and $_ -notmatch '\s(localhost|\S+\.docker\.internal)\b' })
+        $own = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | ForEach-Object { $_.IPAddress })
+        $lines = @(Get-Content "$env:SystemRoot\System32\drivers\etc\hosts" | Where-Object { $_ -match '^\s*[0-9a-f:.]+\s+\S' -and $_ -notmatch '\s(localhost|\S+\.docker\.internal)\b' -and ($_.Trim() -split '\s+')[0] -notin $own })
         if ($lines) {
             Found @{ key = 'hosts'; level = 'info'; title = 'В файле hosts есть ручные записи'; seen = $lines | Select-Object -First 5 | ForEach-Object { $_.Trim() -replace '\s+', ' ' }
                 why = 'Эти имена не ищутся в DNS. После переезда сервера запись устареет, и он будет «недоступен» только с этого компьютера.'
@@ -936,7 +941,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         }
         foreach ($c in $fail.Keys) {
             Found @{ key = 'update'; level = 'warn'; title = "Обновления не ставятся, ошибка $c"; url = "$MS/windows-server/installing-updates-features-roles/fix-windows-update-errors"
-                seen = @($fail[$c].what | Select-Object -Unique -First 3) + "$(Times $fail[$c].n), последний $(When $fail[$c].last)"
+                seen = @($fail[$c].what | Select-Object -Unique -First 3) + "$(Often $fail[$c].n $fail[$c].last)"
                 why = 'Пока обновление не установлено, компьютер открыт для уже известных уязвимостей.'
                 fix = $(if ($UpdateFix[$c]) { $UpdateFix[$c] } else { "Перезагрузите и повторите. Не помогло. $DismFix" }), 'Подробности: `Get-WindowsUpdateLog` и `C:\Windows\Logs\CBS\CBS.log`.' }
         }
@@ -1061,16 +1066,16 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         foreach ($c in Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Issuer -notmatch 'MS-Organization' }) {
             $left = [math]::Floor(($c.NotAfter - $now).TotalDays); $where = $used[$c.Thumbprint]
             if ($left -ge 20 -or $left -gt ($c.NotAfter - $c.NotBefore).TotalDays / 4 -or ($left -lt 0 -and -not $where)) { continue }   # короткоживущие продлеваются сами
-            Found @{ key = 'cert'; level = $(if ($left -lt 7 -and $where) { 'crit' } else { 'warn' }); title = $(if ($left -lt 0) { 'Сертификат просрочен' } else { "Сертификат истекает через $left дн." })
+            Found @{ key = 'cert'; level = $(if ($left -lt 7 -and $where) { 'crit' } else { 'warn' }); title = $(if ($left -lt 0) { 'Сертификат просрочен' } elseif ($left) { "Сертификат истекает через $left дн." } else { 'Сертификат истекает сегодня' })
                 seen = "$(if ($c.Subject) { $c.Subject } else { $c.Thumbprint }), до $(Day $c.NotAfter)", $(if ($where) { "Используется: $where" })
-                why = 'Когда срок выйдет, сайт, почта или подключение начнут выдавать ошибку безопасности.'
+                why = $(if ($left -lt 0) { 'Сайт, почта или подключение выдают ошибку безопасности.' } else { 'Когда срок выйдет, сайт, почта или подключение начнут выдавать ошибку безопасности.' })
                 fix = 'Выпустите новый сертификат и привяжите его в той же программе.', 'Публичные сертификаты живут не дольше 200 дней, с марта 2027 — 100. Настройте автоматический выпуск (ACME).' }
         }
     }
 
     # ── Рабочее место ──
     Check 'Устройства и драйверы' {
-        $d = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode<>0' | Where-Object { $_.ConfigManagerErrorCode -notin 22, 24, 45 })
+        $d = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode<>0' | Where-Object { $_.ConfigManagerErrorCode -notin 22, 24, 45 -and $_.PNPDeviceID -notmatch '^(VMBUS|ROOT\\VMBUS)' })
         if ($d) {
             $broken = @($d | Where-Object { $_.ConfigManagerErrorCode -ne 28 })
             Found @{ key = 'device'; level = $(if ($broken) { 'warn' } else { 'info' }); title = $(if ($broken) { 'Устройство не работает' } else { 'Не установлен драйвер' })
@@ -1106,7 +1111,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         $tmp = @(Get-Events 'Application' "*[System[Provider[@Name='Microsoft-Windows-User Profiles Service'] and EventID=1511 and $since]]")
         if ($bak -or $tmp) {
             Found @{ key = 'profile'; level = 'warn'; title = 'Пользователь входит с временным профилем'; url = 'https://winitpro.ru/index.php/2020/04/08/sluzhbe-profilej-polzovatelej-ne-udalos-vojti-v-sistemu/'
-                seen = @($bak | ForEach-Object { "$($_.GetValue('ProfileImagePath')), ветка $($_.PSChildName)" }) + $(if ($tmp) { "Вход с временным профилем: $(Times $tmp.Count), последний $(When $tmp[0].TimeCreated)" })
+                seen = @($bak | ForEach-Object { "$($_.GetValue('ProfileImagePath')), ветка $($_.PSChildName)" }) + $(if ($tmp) { "Вход с временным профилем: $(Often $tmp.Count $tmp[0].TimeCreated)" })
                 why = 'Windows не смогла загрузить профиль. Рабочий стол пустой, и всё сохранённое в этом сеансе пропадёт.'
                 fix = 'Попросите ничего не сохранять на рабочий стол и выйти из системы.', 'Войдите администратором, откройте `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList` и сделайте экспорт ветки.',
                     'Две ветки с одним SID: ту, что без .bak, переименуйте в .old, у другой уберите .bak. Значения State и RefCount поставьте 0, проверьте ProfileImagePath.', 'Перезагрузите. Не помогло: проверьте NTUSER.DAT, диск и антивирус.' }
@@ -1233,9 +1238,13 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
                         if ($diskName[$n] -and -not $removable[$n]) { $external = $false }
                     } else { $external = $false }
                     if ($r.id -or -not $label) { $label = (@($label, (Get-EventText $h.Last)) | Where-Object { $_ }) -join ': '; $from = '' }
-                    "${label}$(if ($label -notmatch '[.…]$') { ':' }) $(Times $h.Count), последний $(When $h.Last.TimeCreated)$from"
+                    "${label}$(if ($label -notmatch '[.…]$') { ':' }) $(Often $h.Count $h.Last.TimeCreated)$from"
                 })
                 if (-not $seen) { continue }
+                if ($r.key -eq 'svc-crash') {   # подставляем имя службы в команду
+                    $one = $services | Where-Object DisplayName -in $hits[$r.title].Keys | Select-Object -First 1
+                    if ($one) { $r = $r.Clone(); $r.fix = $r.fix -replace 'ИМЯ', $one.Name }
+                }
                 if ($external) {
                     Found @{ key = 'disk-usb'; level = 'info'; title = 'Ошибки на съёмном диске'; seen = $seen; why = 'Диск внешний или уже отключён. Чаще всего флешку вынули без извлечения, но она может и отказывать.'
                         fix = 'Проверьте флешку или внешний диск на другом ПК, важные данные скопируйте.', 'Это был внутренний диск: он пропадает из системы, проверьте кабель и питание.' }
@@ -1270,10 +1279,10 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         Facts = @($facts.Keys | Where-Object { "$($facts[$_])".Trim() } | ForEach-Object { [pscustomobject]@{ Name = $_; Value = "$($facts[$_])".Trim() } })
         Findings = $list
         Load = $(if ($l) { [pscustomobject]@{ Cpu = [math]::Round($l.Cpu); Seconds = $Seconds
-            Disks = @($l.Disks | ForEach-Object { "$($_.Name): ответ $([math]::Round($_.Ms, 1)) мс, занят на $([math]::Round($_.Busy))%" })
+            Disks = @($l.Disks | ForEach-Object { "$(if ($diskName[$_.Number]) { $diskName[$_.Number] } else { $_.Name }): ответ $([math]::Round($_.Ms, 1)) мс, занят на $([math]::Round($_.Busy))%" })
             Apps = @(@($l.Apps | Sort-Object Cpu -Descending | Select-Object -First 5) + @($l.Apps | Sort-Object Ram -Descending | Select-Object -First 5) | Sort-Object Name -Unique | Sort-Object Cpu, Ram -Descending |
                 ForEach-Object { [pscustomobject]@{ Name = $_.Name; Count = $_.Count; Cpu = $_.Cpu; Ram = Format-Size $_.Ram; Io = "$(Format-Size $_.Io)/с" } }) } })
-        Other = @($state.other); Ok = @($ok); Skipped = @($skipped)
+        Other = @($state.other | Where-Object { $_ }); Ok = @($ok); Skipped = @($skipped)
     }
 }
 
@@ -1318,11 +1327,14 @@ function Format-Machine($r, [string]$Id) {
     '<h2>Подробности</h2>'
     if ($r.Other) {
         "<details><summary>Другие частые ошибки в журналах</summary><p class='sub'>Базе они не знакомы. Посмотрите сами или найдите в сети.</p><div class='wide'><table><tr><th>Источник</th><th class='n'>Раз</th><th>Последний</th><th>Текст</th></tr>"
-        foreach ($o in $r.Other) { "<tr><td><a href='https://www.google.com/search?q=$([uri]::EscapeDataString("$($o.Source) event id $($o.Id)"))'>$(Esc $o.Source) $($o.Id)</a></td><td class='n'>$($o.Count)</td><td>$(Esc $o.Last)</td><td>$(Esc $o.Text)</td></tr>" }
+        foreach ($o in $r.Other) {
+            $q = if ($o.Id) { "$($o.Source) event id $($o.Id)" } else { "$($o.Source) $($o.Text)" }
+            "<tr><td><a href='https://www.google.com/search?q=$([uri]::EscapeDataString($q))'>$(Esc $o.Source) $($o.Id)</a></td><td class='n'>$($o.Count)</td><td>$(Esc $o.Last)</td><td>$(Esc $o.Text)</td></tr>"
+        }
         '</table></div></details>'
     }
     if ($r.Load) {
-        "<details><summary>Нагрузка: процессор $($r.Load.Cpu)% за $($r.Load.Seconds) с</summary>$(-join ($r.Load.Disks | ForEach-Object { "<p>Диск $(Esc $_)</p>" }))<div class='wide'><table><tr><th>Программа</th><th class='n'>Процессор, %</th><th class='n'>Память</th><th class='n'>Ввод-вывод</th></tr>"
+        "<details><summary>Нагрузка: процессор $($r.Load.Cpu)% за $($r.Load.Seconds) с</summary>$(-join ($r.Load.Disks | ForEach-Object { "<p>$(Esc $_)</p>" }))<div class='wide'><table><tr><th>Программа</th><th class='n'>Процессор, %</th><th class='n'>Память</th><th class='n'>Ввод-вывод</th></tr>"
         foreach ($a in $r.Load.Apps) { "<tr><td>$(Esc $a.Name)$(if ($a.Count -gt 1) { " ×$($a.Count)" })</td><td class='n'>$($a.Cpu)</td><td class='n'>$(Esc $a.Ram)</td><td class='n'>$(Esc $a.Io)</td></tr>" }
         '</table></div></details>'
     }
@@ -1416,13 +1428,16 @@ function Invoke-Fleet {
 
 if ($env:DIAG_TEST) { return }   # тесты подключают скрипт ради функций и базы
 
+# Через powershell -File список приходит одной строкой: «SRV1,SRV2».
+$ComputerName = @($ComputerName -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique); $Linux = @($Linux -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique)
+
 if ($Json) {
     $results = @(Invoke-Diagnosis $Days $Seconds)
     if ($PSCommandPath) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { } }
     $results[0] | ConvertTo-Json -Depth 6 -Compress
 } else {
     if ($ComputerName -or $Linux) {
-        Write-Host "Проверяю машин: $(@($ComputerName | Where-Object { $_ }).Count + @($Linux | Where-Object { $_ }).Count). Обычно до двух минут."
+        Write-Host "Проверяю машин: $($ComputerName.Count + $Linux.Count). Обычно до двух минут."
         $results = @(Invoke-Fleet)
     } else {
         Write-Host 'Проверяю этот компьютер. Обычно до минуты.'

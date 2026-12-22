@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Проверяет правила diag.sh на образцах журналов и вывода программ: bash tests/test.sh
+# На сервере GitHub (CI=true) ещё и ломает систему по-настоящему, поэтому там нужен root.
+# shellcheck disable=SC2016,SC2032,SC2034,SC2086,SC2317,SC2329
+cd "$(dirname "$0")/.." || exit
+DIAG_TEST=1; . ./diag.sh
+prepare; failed=0 checked=0
+
+# want что_проверяем проверка ожидаемые «уровень:ключ» через пробел. Подменяем команды функциями с образцами.
+want() {
+    local got i; F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() SKIPPED=()
+    "$2"; got=$(for i in "${!F_KEY[@]}"; do echo "${F_LEVEL[i]}:${F_KEY[i]}"; done | sort | paste -sd' ')
+    (( checked++ ))
+    if [[ $got == "$(printf '%s\n' $3 | sort | paste -sd' ')" ]]; then echo "  ок    $1"; else (( failed++ )); echo "СБОЙ    $1: ждали «$3», получили «$got»"; fi
+    [[ ${SHOW-} ]] && for i in "${!F_KEY[@]}"; do printf '        %s\n' "${F_TITLE[i]}" "${F_SEEN[i]}"; done
+    return 0
+}
+timeout() { shift; "$@"; }
+
+# ── Журнал ядра ──
+klog() { SAMPLE=$1; }
+read_klog() { printf '%s\n' "$SAMPLE" | sed "s/^/$(( NOW - 3600 )).5 srv kernel: /"; }
+klog 'usb 1-1: new high-speed USB device number 2 using xhci_hcd
+EXT4-fs (sda1): mounted filesystem with ordered data mode. Quota mode: none.
+EXT4-fs (sda1): re-mounted. Opts: errors=remount-ro
+docker0: port 1(veth1a2b3c) entered disabled state
+sr 0:0:0:0: [sr0] tag#0 Sense Key : Not Ready [current]
+I/O error, dev sr0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2'
+want 'обычный журнал: тихо' check_kernel ''
+klog 'mysqld invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+Out of memory: Killed process 2345 (mysqld) total-vm:12345678kB, anon-rss:8123456kB, file-rss:0kB, shmem-rss:0kB, UID:27 pgtables:16000kB oom_score_adj:0'
+want 'нехватка памяти' check_kernel 'crit:oom'
+klog 'Memory cgroup out of memory: Killed process 777 (java) total-vm:4048576kB, anon-rss:1048576kB, file-rss:0kB, shmem-rss:0kB, UID:1000 pgtables:3000kB oom_score_adj:0'
+want 'предел памяти контейнера' check_kernel 'warn:oom-limit'
+klog 'blk_update_request: critical medium error, dev sda, sector 1234567890 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0
+I/O error, dev nvme0n1, sector 2048 op 0x1:(WRITE) flags 0x800 phys_seg 1 prio class 2'
+want 'ошибки чтения диска' check_kernel 'crit:disk'
+klog 'ata1.00: exception Emask 0x10 SAct 0x0 SErr 0x4050002 action 0x6 frozen
+ata1: hard resetting link
+nvme nvme0: I/O 123 QID 4 timeout, aborting'
+want 'диск пропадает' check_kernel 'warn:disk-timeout'
+klog 'EXT4-fs error (device sda1): ext4_find_entry:1456: inode #2: comm ls: reading directory lblock 0
+EXT4-fs (sda1): Remounting filesystem read-only'
+want 'повреждён ext4' check_kernel 'crit:fs'
+klog 'XFS (dm-0): Metadata corruption detected at xfs_agi_read_verify+0x5e/0x110 [xfs], xfs_agi block 0x2'
+want 'повреждён XFS' check_kernel 'crit:fs'
+klog 'INFO: task jbd2/sda1-8:345 blocked for more than 120 seconds.'
+want 'процесс ждёт диск' check_kernel 'warn:hung'
+klog 'watchdog: BUG: soft lockup - CPU#2 stuck for 22s! [kworker/2:1:1234]'
+want 'процессор зависал' check_kernel 'warn:lockup'
+klog 'EDAC MC0: 1 CE memory read error on CPU_SrcID#0_Ha#0_Chan#1_DIMM#0 (channel:1 slot:0 page:0x1234 offset:0x0 grain:32 syndrome:0x0)'
+want 'ошибка памяти исправлена' check_kernel 'warn:hw-corrected'
+klog 'EDAC MC0: 1 UE memory read error on CPU_SrcID#0_Ha#0_Chan#1_DIMM#0 (channel:1 slot:0 page:0x1234 offset:0x0 grain:32)'
+want 'ошибка памяти не исправлена' check_kernel 'crit:hw-fatal'
+klog "$(for i in 1 2 3 4 5; do echo "CPU$i: Core temperature above threshold, cpu clock throttled (total events = $i)"; done)"
+want 'перегрев' check_kernel 'warn:cpu-throttle'
+klog 'nf_conntrack: nf_conntrack: table full, dropping packet'
+want 'таблица соединений' check_kernel 'crit:conntrack'
+klog "$(for i in 1 2 3; do echo 'nfs: server 10.0.0.5 not responding, still trying'; echo 'igb 0000:01:00.0 eno1: igb: eno1 NIC Link is Down'; echo "php-fpm[$i]: segfault at 0 ip 000055d0 sp 00007ffd error 4 in php-fpm[55d000+1000]"; done)"
+want 'NFS, кабель, падение программы' check_kernel 'warn:nfs warn:link warn:app-crash'
+
+# ── Диски ──
+VIRT=none
+smartctl() { [[ $1 == --scan ]] && { echo '/dev/sda -d sat # /dev/sda [SAT], ATA device'; return; }; printf '%s\n' "$SMART"; return "$SMART_RC"; }
+ata='=== START OF INFORMATION SECTION ===
+Device Model:     ST4000NM0035-1V4107
+Serial Number:    ZC1234AB
+SMART support is: Enabled
+SMART overall-health self-assessment test result: PASSED
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE'
+row() { printf '%3d %-23s 0x0033   100   100   010    Pre-fail  Always       -       %s\n' "$1" "$2" "$3"; }
+if (( EUID == 0 )); then
+    SMART_RC=0 SMART="$ata"$'\n'"$(row 5 Reallocated_Sector_Ct 0; row 197 Current_Pending_Sector 0; row 194 Temperature_Celsius '35 (Min/Max 20/45)')"; want 'SMART: здоровый диск' check_smart ''
+    SMART_RC=0 SMART="$ata"$'\n'"$(row 5 Reallocated_Sector_Ct 24; row 197 Current_Pending_Sector 8)"; want 'SMART: нечитаемые секторы' check_smart 'crit:disk'
+    SMART_RC=0 SMART="$ata"$'\n'"$(row 5 Reallocated_Sector_Ct 24)"; want 'SMART: износ' check_smart 'warn:disk-worn'
+    SMART_RC=8 SMART="$ata"; want 'SMART: предсказан отказ' check_smart 'crit:disk'
+    nvme='Model Number:                       Samsung SSD 980 PRO 1TB
+Serial Number:                      S5GXNF0R123456
+SMART overall-health self-assessment test result: PASSED
+Available Spare:                    100%
+Media and Data Integrity Errors:    0'
+    SMART_RC=0 SMART="$nvme"$'\nCritical Warning:                   0x00\nPercentage Used:                    3%'; want 'NVMe: здоровый' check_smart ''
+    SMART_RC=0 SMART="$nvme"$'\nCritical Warning:                   0x00\nPercentage Used:                    97%'; want 'NVMe: ресурс кончается' check_smart 'warn:disk-worn'
+    SMART_RC=8 SMART="${nvme/Errors:    0/Errors:    1,204}"$'\nCritical Warning:                   0x04\nPercentage Used:                    3%'; want 'NVMe: ошибки данных' check_smart 'crit:disk'
+    SMART_RC=0 SMART=$'Product:              ST600MM0008\nSerial number:        W0M12345\nSMART support is:     Available - device has SMART capability.\nSMART Health Status: OK\nElements in grown defect list: 12'; want 'SAS: дефекты поверхности' check_smart 'warn:disk-worn'
+fi
+unset -f smartctl
+
+zpool() { :; }; lvs() { :; }
+read_mdstat() { printf '%s\n' 'Personalities : [raid1] [raid6] [raid5] [raid4]' "$MD" 'unused devices: <none>'; }
+MD='md0 : active raid1 sdb1[1] sda1[0]
+      976630464 blocks super 1.2 [2/2] [UU]
+      bitmap: 1/8 pages [4KB], 65536KB chunk'
+want 'RAID: исправен' check_raid ''
+MD='md0 : active raid1 sdb1[1](F) sda1[0]
+      976630464 blocks super 1.2 [2/1] [U_]
+
+md1 : active raid5 sdc1[0] sdd1[1] sde1[2]
+      1953260544 blocks super 1.2 level 5, 512k chunk, algorithm 2 [3/3] [UUU]'
+want 'RAID: выпал диск' check_raid 'crit:raid'
+MD='md0 : active raid1 sdb1[2] sda1[0]
+      976630464 blocks super 1.2 [2/1] [U_]
+      [==>..................]  recovery = 12.6% (123456/976630464) finish=80.1min speed=177000K/sec'
+want 'RAID: перестройка' check_raid 'warn:raid'
+MD=''; zpool() { printf 'tank\tDEGRADED\nbackup\tONLINE\n'; }
+want 'ZFS: пул повреждён' check_raid 'crit:raid'
+zpool() { :; }; (( EUID == 0 )) && { lvs() { echo '  pve/data 96.40 12.10'; }; want 'LVM: тонкий пул полон' check_raid 'crit:thin'; }
+unset -f zpool lvs
+
+find() { :; }; du() { echo "1	x"; }
+df() { printf 'Filesystem Type 1-blocks Used Available Capacity Mounted on\n%s\n' "$DF"; }
+DF='/dev/sda2 ext4 107374182400 42949672960 64424509440 40% /'; want 'место есть' check_space ''
+DF='/dev/sda2 ext4 107374182400 104152956928 3221225472 97% /'; want 'место кончается' check_space 'crit:space'
+DF='/dev/sdb1 xfs 10995116277760 9345848836096 1649267441664 85% /data'; want 'большой диск, занятый на 85%' check_space ''
+DF='/dev/sda1 vfat 535805952 522190848 13615104 98% /boot/efi'; want 'раздел EFI не считаем' check_space ''
+df() { printf 'Filesystem Inodes IUsed IFree IUse%% Mounted on\n/dev/sda2 6553600 6553580 20 100%% /\n/dev/sdb1 0 0 0 - /btrfs\n'; }; want 'кончились inode' check_inodes 'crit:inodes'
+unset -f df find du
+
+# ── Контейнеры ──
+docker() { printf 'web|Up 3 days\ndb|Up 3 days (unhealthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: не проходит проверку' check_docker 'warn:container'
+docker() { printf 'web|Restarting (1) 5 seconds ago\n'; }; want 'Docker: падает по кругу' check_docker 'crit:container'
+docker() { printf 'web|Up 3 days (healthy)\nold|Exited (0) 2 weeks ago\n'; }; want 'Docker: всё хорошо' check_docker ''
+unset -f docker
+
+# ── Каждый шаг ремонта должен дойти до JSON без искажений ──
+F_LEVEL=() F_KEY=() F_TITLE=() F_SEEN=() F_WHY=() F_URL=() F_FIX=() SKIPPED=() OK=(a) FACTS='Модель|X "Y" \Z' OTHER=''
+found crit fs 'Кавычки " и \ черта' $'строка 1\nстрока\t2' 'почему' '' 'шаг `a \| b`' '' 'шаг 2'; found warn disk 'Диск' 'x' 'y' '' 'z'; ORDER='0 1'
+(( checked++ )); if ! have python3; then echo '  —     JSON: нет python3'
+elif print_json | python3 -c 'import json, sys; f = json.load(sys.stdin)["Findings"]; assert f[0]["Title"] == "Кавычки \" и \\ черта" and len(f[0]["Seen"]) == 2 and f[0]["Fix"] == ["шаг `a \\| b`", "шаг 2"] and f[0]["After"] == "Диск"'; then echo '  ок    JSON'; else (( failed++ )); echo 'СБОЙ    JSON'; fi
+
+# Ключ в таблице причин с опечаткой молча не сработает, поэтому сверяем его с кодом.
+for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )); grep -qE "found .* $k ['\"]|rule $k " diag.sh || { (( failed++ )); echo "СБОЙ    ключа $k нет ни в одной проверке"; }; done
+
+# ── Настоящие поломки ──
+if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
+    unset -f timeout read_mdstat read_klog; root=$PWD; mkdir -p /tmp/lab /mnt/{full,inodes,ro}; cd /tmp/lab || exit
+    truncate -s 200M raid1 raid2; a=$(losetup -f --show raid1); b=$(losetup -f --show raid2)
+    mdadm --create /dev/md127 --run --level=1 --raid-devices=2 --metadata=1.2 "$a" "$b"; mdadm --wait /dev/md127; mdadm --manage /dev/md127 --fail "$b"
+    truncate -s 400M full inodes ro; mkfs.ext4 -q full; mkfs.ext4 -q -N 64 inodes; mkfs.ext4 -q ro
+    mount full /mnt/full; mount inodes /mnt/inodes; mount -o ro ro /mnt/ro; fallocate -l 365M /mnt/full/big; touch /mnt/inodes/{1..200} 2>/dev/null
+    unit() { printf '[Service]\nExecStart=/bin/sh -c "%s"\n%s\n' "$2" "${3-}" > "/run/systemd/system/$1.service"; }
+    unit nginx 'echo bind to 0.0.0.0:80 failed: Address already in use; exit 1'; unit looper 'sleep 0.2; exit 3' $'Restart=always\nRestartSec=0.3\nStartLimitIntervalSec=0'
+    systemctl daemon-reload; systemctl start nginx looper 2>/dev/null
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 1 -subj /CN=test.local 2>/dev/null; openssl s_server -accept 8443 -cert cert.pem -key key.pem -quiet >/dev/null 2>&1 &
+    fallocate -l 1200M deleted; sleep 300 3<deleted & rm deleted
+    echo 'UUID=00000000-0000-0000-0000-000000000000 /data ext4 defaults 0 2' >> /etc/fstab
+    echo '<3>Out of memory: Killed process 4242 (mysqld) total-vm:1kB' > /dev/kmsg
+    sleep 4; bash "$root/diag.sh" --json --seconds 3 > out.json; code=$?
+    for k in raid space inodes fs svc-down svc-crash cert deleted-open fstab oom; do
+        (( checked++ )); if grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else (( failed++ )); echo "СБОЙ    поломка $k не найдена"; fi
+    done
+    (( checked++ )); (( code == 2 )) || { (( failed++ )); echo "СБОЙ    код выхода $code"; }
+fi
+
+echo; echo "Проверок: $checked, сбоев: $failed"; (( failed == 0 ))
