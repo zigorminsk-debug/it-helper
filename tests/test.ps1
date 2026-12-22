@@ -24,10 +24,13 @@ Want 'ключи в таблице причин существуют' (-not $los
 # Переменные проверки видны и функциям, которые она вызывает, а регистр PowerShell не различает: $live в проверке подменила бы им ключ -Live.
 $ast = [Management.Automation.Language.Parser]::ParseFile($diag, [ref]$null, [ref]$null)
 function Find($In, [string[]]$Types) { $In.FindAll({ $args[0].GetType().Name -replace 'Ast$' -in $Types }, $true) }
-function Get-Own($In) { Find $In 'AssignmentStatement', 'ForEachStatement', 'Parameter' | ForEach-Object { if ($_.Left) { Find $_.Left 'VariableExpression' } elseif ($_.Variable) { $_.Variable } else { $_.Name } } | ForEach-Object { "$($_.VariablePath)" } }
+function Get-Own($In) { Find $In 'AssignmentStatement', 'ForEachStatement', 'Parameter' | ForEach-Object { if ($_.Left) { if ($_.Left.GetType().Name -notmatch '^(Index|Member)') { Find $_.Left 'VariableExpression' } } elseif ($_.Variable) { $_.Variable } else { $_.Name } } | ForEach-Object { "$($_.VariablePath)" } }
 $shared = Find $ast 'FunctionDefinition' | Where-Object Name -in 'Found', 'Check', 'When', 'Day', 'Often', 'Times' | ForEach-Object { $own = Get-Own $_; Find $_ 'VariableExpression' | ForEach-Object { "$($_.VariablePath)" } | Where-Object { $_ -ne '_' -and $_ -notin $own } } | Select-Object -Unique
 $clash = Find $ast 'Command' | Where-Object { $_.GetCommandName() -eq 'Check' } | ForEach-Object { $c = $_; Get-Own $c | Where-Object { $_ -in $shared } | ForEach-Object { "$($c.CommandElements[1]): `$$_" } }
 Want 'проверки не подменяют общие переменные' ($shared -contains 'Live' -and -not $clash) "$($clash -join ', '); общие: $($shared -join ', ')"
+$base = @($ast.EndBlock.Statements | Where-Object Left | ForEach-Object { "$($_.Left.VariablePath)" })   # так же $first внутри функции подменила бы список $First
+$taken = Find $ast 'FunctionDefinition' | ForEach-Object { $f = $_; Get-Own $f | Where-Object { $_ -in $base } | ForEach-Object { "$($f.Name): `$$_" } }
+Want 'имена из базы знаний внутри функций не заняты' ($base -contains 'First' -and -not $taken) "$($taken -join ', ')"
 
 '── Поломки'
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
@@ -264,5 +267,21 @@ if (Get-Service sshd -ErrorAction SilentlyContinue) {   # Linux под руко�
     Want 'проверка по SSH' ($ssh.Count -eq 2 -and @($ssh | Where-Object { $_.Load }).Count -eq 1) (($ssh | ForEach-Object { "$($_.Host): $($_.OS), $($_.Findings[0].Seen -join '; ')" }) -join ' / ')
     Want 'отказ SSH назван в сводке' (@($ssh | Where-Object Host -eq 'nobody@localhost').Findings.Seen -match 'denied|refused')
 }
+
+'── Сломано то, на чём держится сама проверка'
+foreach ($i in 1..30) { $rest = (New-Object IO.DriveInfo T).AvailableFreeSpace; if ($rest -lt 24KB) { break }; $null = fsutil file createnew "T:\$i.bin" ([math]::Floor($rest / 8192) * 4096) }   # каждый раз половина остатка
+$said = "$(& powershell $run -Out T:\full.html)"; $code = $LASTEXITCODE
+Want 'диск полон: проверка проходит, обрывка отчёта нет' ($code -eq 2 -and $said -match 'Отчёт не сохранился: \S' -and -not (Test-Path T:\full.html)) "код $code, свободно $rest. $($said.Substring([math]::Max(0, $said.Length - 200)))"
+
+$lock = '__PSLockdownPolicy'; [Environment]::SetEnvironmentVariable($lock, '4', 'Machine')   # ограниченный режим PowerShell без настоящей политики
+$said = "$(& powershell $run)"; $code = $LASTEXITCODE; [Environment]::SetEnvironmentVariable($lock, $null, 'Machine')
+Want 'ограниченный режим PowerShell назван' ($code -eq 3 -and $said -match 'ограниченном режиме') "код ${code}: $said"
+
+$id = (Get-CimInstance Win32_Service -Filter "Name='Winmgmt'").ProcessId; [Diagnostics.Process]::EnterDebugMode()
+Set-Service Winmgmt -StartupType Disabled; try { Stop-Service Winmgmt -Force } catch { "        $_"; Stop-Process -Id $id -Force }
+$off = "$(& powershell $run -Json)"; $code = $LASTEXITCODE
+Set-Service Winmgmt -StartupType Automatic; Start-Service Winmgmt   # ремонт по совету из отчёта
+$off = @(($off | ConvertFrom-Json).Findings); $back = @(("$(& powershell $run -Json)" | ConvertFrom-Json).Findings); "        WMI отключена: $($off[0].Seen)"
+Want 'WMI отключена: названа, и совет помогает' ($code -eq 2 -and $off.Count -eq 1 -and $off[0].Title -eq 'Служба WMI не работает' -and $off[0].Seen -and $back.Count -gt 3 -and $back.Title -notcontains $off[0].Title) "код $code, $($off.Title -join '; '), потом находок $($back.Count)"
 
 "`nСбоев: $failed"; exit [int]($failed -gt 0)

@@ -160,7 +160,9 @@ function two(n) { return (n < 10 ? '0' : '') + n; }
 function stamp(id) { var m = /^(\d+)-(\d+)-(\d+)_(\d\d)(\d\d)(\d\d)/.exec(id); return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); }   // имя проверки — это время её начала
 function when(id) { var d = stamp(id), today = new Date().toDateString() === d.toDateString(); return (today ? 'сегодня' : two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear()) + ' в ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
 function machines(n) { return n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'машина' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'машины' : 'машин'); }
-function history() { return JSON.parse(api.List()).sort(function (a, b) { return a.id < b.id ? 1 : -1; }); }
+function history() {   // на проверку строка; испорченную сбоем питания пропускаем, чтобы не мешала остальным
+  return (api.List() || '').split('\n').map(function (t) { try { return JSON.parse(t); } catch (e) { return null; } }).filter(function (h) { return h && h.hosts; }).sort(function (a, b) { return a.id < b.id ? 1 : -1; });
+}
 function before(head, key) {   // с чем сравнивать: после ремонта — с той проверкой, по которой чинили, иначе — с прошлой за такой же срок
   return history().filter(function (h) { return h.hosts[key] && (head.after ? h.id === head.after : h.id < head.id && !h.after && h.days === head.days); })[0];
 }
@@ -233,7 +235,7 @@ function engineLine(text) {   // вызывает программа: очере
     id = '|' + m.Found;
     if (!run.found[id]) { run.found[id] = true; run.list.appendChild(el('li', { className: m.Level }, m.Found)); }
   }
-  if (m.Error) run.error = m.Error;
+  if (m.Error) run.error = m.Error === 'CLM' ? 'PowerShell на этом компьютере ограничен политикой (AppLocker или App Control). Запустите программу от имени администратора. Не помогло: разрешите в политике файл diag.ps1 по хешу, он лежит в it-helper-scripts.zip.' : m.Error;
   if (m.Result) {
     run.results.push(m);
     row = run.rows[keyOf(m.Result)];
@@ -245,7 +247,7 @@ function engineEnd(error) {   // вызывает программа: diag.ps1 �
   var r = run, one, view, head;
   if (!r) return;
   run = null; clearInterval(r.timer);
-  if (!r.results.length) { home(r.stopped ? 'Проверка остановлена.' : 'Проверка не удалась. ' + (r.error || error || 'Причина неизвестна.')); return; }
+  if (!r.results.length) { home(r.stopped ? 'Проверка остановлена.' : 'Проверка не удалась. ' + (r.error || (error || '').replace(/\s+\+ CategoryInfo[\s\S]*/, '') || 'Причина неизвестна.')); return; }
   one = r.results[0].Result;
   head = { id: r.id, title: r.results.length > 1 ? machines(r.results.length) + ': ' + r.results.map(function (x) { return x.Result.Target || x.Result.Host; }).join(', ') : one.Target || one.Host, after: r.after, days: r.days, names: r.names, n: { crit: 0, warn: 0, info: 0 }, hosts: {} };
   r.results.forEach(function (x) {
@@ -254,7 +256,8 @@ function engineEnd(error) {   // вызывает программа: diag.ps1 �
     if (!unreachable(x.Result)) head.hosts[keyOf(x.Result)] = list(x.Result.Findings).map(function (f) { return [same(f), f.Title]; });
   });
   view = { head: head, results: r.results };
-  if (r.stopped) toast('Проверка остановлена'); else { api.Keep(r.id, JSON.stringify(head)); view.saved = true; }
+  if (r.stopped) toast('Проверка остановлена');
+  else try { api.Keep(r.id, JSON.stringify(head)); view.saved = true; } catch (e) { view.lost = e.message; }
   result(view);
 }
 function open(id) {
@@ -275,6 +278,8 @@ function save(view) {
   return view.saved ? button('Сохранить отчёт', function () { try { if (api.SaveReport(id, name)) toast('Отчёт сохранён'); } catch (e) { toast('Не сохранился: ' + e.message); } }, 'act', 'save') : null;
 }
 
+function lost(view) { return view.lost ? el('div', { className: 'warnbar' }, 'Проверка не записана в историю. ' + view.lost) : null; }
+
 function summary(view) {   // несколько машин
   var rows = view.results.map(function (x, i) { return { i: i, r: x.Result, n: count(x.Result.Findings) }; });
   var where = {}, repeated;
@@ -289,6 +294,7 @@ function summary(view) {   // несколько машин
   });
   repeated = Object.keys(where).map(function (k) { return where[k]; }).filter(function (w) { return w.on.length > 1; }).sort(function (a, b) { return b.on.length - a.on.length; });
   show([button('Проверить снова', function () { start(view.head.names, null); }, 'act main', 'again'), ticket(view), save(view)], [
+    lost(view),
     el('h1', null, 'Проверено: ' + machines(rows.length)),
     el('p', { className: 'sub' }, when(view.head.id)),
     repeated.length ? [el('h2', null, 'Повторяется на нескольких машинах'), el('p', { className: 'sub' }, 'Ищите общую причину: обновление, политика, DNS, коммутатор, хранилище.'),
@@ -311,6 +317,7 @@ function machine(view, i) {
     button(offline ? 'Проверить снова' : 'Проверить после ремонта', function () { start(names, offline ? null : id); }, 'act main', 'again'), ticket(view, i), save(view),
     button(linux ? 'Открыть SSH' : 'Открыть PowerShell', function () { api.OpenConsole(r.Target || '', form.user); }, 'act', 'console')
   ], [
+    lost(view),
     view.results.length > 1 ? el('p', null, button('← Все машины', function () { summary(view); }, 'link', 'back')) : null,
     el('h1', null, r.Host),
     el('p', { className: 'sub' }, r.OS, el('br'), 'Проверено ' + when(id) + (r.Took ? ' за ' + r.Took + ' с.' : '.'), view.head.after ? ' В журналах только новое, после проверки ' + when(view.head.after) + '.' : ''),

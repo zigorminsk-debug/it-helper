@@ -3,7 +3,7 @@
   Находит сбои на ПК и серверах Windows, называет вероятную причину и порядок ремонта.
 .DESCRIPTION
   Только читает, ничего не меняет. Нужны права администратора и Windows PowerShell 5.1 или новее.
-  Код выхода: 0 — в порядке, 1 — есть важное, 2 — есть срочное.
+  Код выхода: 0 — в порядке, 1 — есть важное, 2 — есть срочное, 3 — проверить не удалось.
 .PARAMETER ComputerName
   Проверить эти компьютеры по сети через WinRM и собрать один отчёт.
 .PARAMETER Linux
@@ -629,6 +629,12 @@ function Send($Line) {
     $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush()
 }
 
+# Проверить машину не вышло: вместо результатов одна находка. По ключу offline программа знает, что сравнивать с такой проверкой нечего.
+function New-Blank([string]$Name, [string]$OS, [string]$Title, [string[]]$Seen, [string]$Why, [string[]]$Fix, [string]$Url) {
+    [pscustomobject]@{ Host = $Name; OS = $OS; When = '{0:dd.MM.yyyy HH:mm}' -f (Get-Date); Took = 0; Facts = @(); Load = $null; Other = @(); Ok = @(); Skipped = @()
+        Findings = @([pscustomobject]@{ N = 0; Key = 'offline'; Level = 'crit'; Title = $Title; Seen = @($Seen | Where-Object { $_ }); Why = $Why; Fix = $Fix; Url = $Url; After = '' }) }
+}
+
 # ═══ ПРОВЕРКА ОДНОГО КОМПЬЮТЕРА ═══
 
 function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
@@ -656,14 +662,25 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
     function Often($n, $d) { if ($n -gt 1) { "$(Times $n), последний $(When $d)" } else { When $d } }
     function Times($n) { if ($n % 10 -in 2, 3, 4 -and $n % 100 -notin 12, 13, 14) { "$n раза" } else { "$n раз" } }
 
-    $os = Get-CimInstance Win32_OperatingSystem
-    $cs = Get-CimInstance Win32_ComputerSystem
     $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    try {   # без WMI не узнать почти ничего. Зависшая служба не отвечает вовсе, поэтому первый вопрос задаём из отдельного потока
+        $ask = [powershell]::Create().AddScript('Get-CimInstance Win32_OperatingSystem')
+        if (-not $ask.BeginInvoke().AsyncWaitHandle.WaitOne(60000)) { throw 'Служба не ответила за минуту' }
+        $os = Get-CimInstance Win32_OperatingSystem
+        $cs = Get-CimInstance Win32_ComputerSystem
+        $services = @(Get-CimInstance Win32_Service)
+    } catch {
+        return New-Blank $env:COMPUTERNAME "Windows, сборка $($cv.CurrentBuildNumber).$($cv.UBR)" 'Служба WMI не работает' "$($_.Exception.Message)".Trim() `
+            'Через WMI Windows рассказывает о себе. Без неё слепнут мониторинг и программы копирования, не работают фильтры групповых политик и почти все проверки этого отчёта.' `
+            'Перезапустите службу: `Restart-Service Winmgmt -Force`. Не останавливается: перезагрузите компьютер.',
+            'Служба отключена: `Set-Service Winmgmt -StartupType Automatic; Start-Service Winmgmt`.',
+            'Не помогло: проверьте хранилище, `winmgmt /verifyrepository`. Повреждено (inconsistent): `winmgmt /salvagerepository`, затем перезагрузите компьютер.',
+            'Папку Repository не удаляйте: вместе с ней пропадут данные установленных программ и ролей.' 'https://learn.microsoft.com/en-us/windows/win32/wmisdk/winmgmt'
+    }
     $isPC = $os.ProductType -eq 1; $isDC = $os.ProductType -eq 2
     $isVM = "$($cs.Manufacturer) $($cs.Model)" -match 'Virtual|VMware|KVM|QEMU|Xen|HVM|Standard PC|Parallels|Nutanix|Bochs|OpenStack|Amazon EC2|Google Compute'
     $domain = if ($cs.PartOfDomain) { $cs.Domain }
     $up = $now - $os.LastBootUpTime
-    $services = @(Get-CimInstance Win32_Service)
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $admin) { $skipped.Add('Скрипт запущен без прав администратора: SMART, часть журналов и служб недоступны. Запустите от имени администратора.') }
 
@@ -685,12 +702,12 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $byIo = @($l.Apps | Sort-Object Io -Descending | Select-Object -First 3)
 
         if ($l.Cpu -ge 90) {
-            $first = $byCpu[0]
+            $top = $byCpu[0]
             Found @{ key = 'cpu'; level = 'warn'; title = 'Процессор загружен почти полностью'; url = $MSPerf
                 seen = "За $Seconds с загрузка в среднем $([math]::Round($l.Cpu))%", "Больше всех: $(($byCpu | ForEach-Object { "$($_.Name) $(Format-Number $_.Cpu)%" }) -join ', ')",
-                    $(if ($first.Name -eq 'svchost') { "Службы внутри svchost: $((($services | Where-Object ProcessId -eq $first.Id).Name) -join ', ')" })
+                    $(if ($top.Name -eq 'svchost') { "Службы внутри svchost: $((($services | Where-Object ProcessId -eq $top.Id).Name) -join ', ')" })
                 why = 'Остальным программам не хватает времени процессора, всё работает рывками.'
-                fix = $(if ($ProcessHints[$first.Name]) { "$($first.Name): $($ProcessHints[$first.Name])." }),
+                fix = $(if ($ProcessHints[$top.Name]) { "$($top.Name): $($ProcessHints[$top.Name])." }),
                     'Проверьте, держится ли нагрузка минутами: `resmon`, вкладка «ЦП».', 'Перезапустите или обновите эту программу. Незнакомый процесс проверьте антивирусом.' }
         }
         if ($free -lt [math]::Min($total * 0.1, 4GB) -or $commit -ge 85) {
@@ -1547,13 +1564,13 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
 # ═══ НЕСКОЛЬКО МАШИН ═══
 
 function New-Offline([string]$Name, [string[]]$Seen, [string[]]$Fix) {
-    [pscustomobject]@{ Host = $Name; Target = $Name; OS = 'Нет связи'; When = '{0:dd.MM.yyyy HH:mm}' -f (Get-Date); Took = 0; Facts = @(); Load = $null; Other = @(); Ok = @(); Skipped = @()
-        Findings = @([pscustomobject]@{ N = 0; Key = 'offline'; Level = 'crit'; Title = 'Не удалось подключиться'; Seen = @($Seen | Where-Object { $_ }); Why = 'Проверка на этой машине не запускалась.'; Fix = $Fix; Url = ''; After = '' }) }
+    New-Blank $Name 'Нет связи' 'Не удалось подключиться' $Seen 'Проверка на этой машине не запускалась.' $Fix | Add-Member Target $Name -PassThru
 }
 
 function Invoke-Fleet {   # Target в результате — имя, по которому машину просили проверить: своё она может назвать иначе
+    $self = if ($PSCommandPath) { $PSCommandPath } else { $env:DIAG_FILE }   # программа запускает скрипт и как текст, если политика запрещает файлы
     $ssh = @(foreach ($s in $Linux) {
-        $sh = Join-Path $PSScriptRoot 'diag.sh'; if (-not (Test-Path -LiteralPath $sh)) { throw 'Рядом с diag.ps1 нужен diag.sh' }
+        $sh = Join-Path (Split-Path $self) 'diag.sh'; if (-not (Test-Path -LiteralPath $sh)) { throw 'Рядом с diag.ps1 нужен diag.sh' }
         $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
         $how = "--json --days $Days --seconds $Seconds"
         $run = '"if [ $(id -u) != 0 ] && sudo -n true 2>/dev/null; then sudo -n bash -s -- HOW; else bash -s -- HOW; fi"'.Replace('HOW', $how)
@@ -1572,7 +1589,7 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
         }
         $online = @($ComputerName | Where-Object { $_ -notin $dead })
         if ($online) {
-            $code = [scriptblock]::Create("param(`$d, `$s) & {`n$(Get-Content -LiteralPath $PSCommandPath -Raw -Encoding UTF8)`n} -Json -Days `$d -Seconds `$s")
+            $code = [scriptblock]::Create("param(`$d, `$s) & {`n$(Get-Content -LiteralPath $self -Raw -Encoding UTF8)`n} -Json -Days `$d -Seconds `$s")
             $a = @{ ComputerName = $online; ScriptBlock = $code; ArgumentList = $Days, $Seconds; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'bad' }
             if ($Credential) { $a.Credential = $Credential }
             $done = @{}
@@ -1596,6 +1613,11 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
 # ═══ ЗАПУСК ═══
 
 if ($env:DIAG_TEST) { return }   # тесты подключают скрипт ради функций и базы
+
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {   # политика компании или некуда записать временный файл
+    if ($Live) { '{"Error":"CLM"}' } else { Write-Host 'PowerShell работает в ограниченном режиме, проверка в нём невозможна. Причина — политика AppLocker или App Control либо временная папка, в которую нельзя писать. Запустите от имени администратора. Не помогло: проверьте место на диске и разрешите diag.ps1 в политике.' }
+    exit 3
+}
 
 # Через powershell -File список приходит одной строкой: «SRV1,SRV2».
 $ComputerName = @($ComputerName -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique); $Linux = @($Linux -split '[,;\s]+' | Where-Object { $_ } | Select-Object -Unique)
@@ -1633,8 +1655,12 @@ if ($Json) {   # одна машина — объект, несколько — 
         try { [IO.File]::OpenWrite($Out).Close() } catch { $Out = Join-Path ([IO.Path]::GetTempPath()) $name }   # папка только для чтения
     }
     $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
-    [IO.File]::WriteAllText($Out, (ConvertTo-Report $results), (New-Object Text.UTF8Encoding $true))
-    if (-not $Live) {
+    $began = Get-Date
+    $saved = try { [IO.File]::WriteAllText($Out, (ConvertTo-Report $results), (New-Object Text.UTF8Encoding $true)); $true } catch {   # диск бывает полон
+        if (-not $Live) { Write-Host "`nОтчёт не сохранился: $($_.Exception.InnerException.Message)" -ForegroundColor Red }
+        Get-Item -LiteralPath $Out -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $began | Remove-Item -ErrorAction SilentlyContinue   # обрывок. Прежний отчёт, который не удалось открыть, остаётся
+    }
+    if ($saved -and -not $Live) {
         Write-Host "`nОтчёт: $Out"
         if ([Environment]::UserInteractive -and -not $env:CI) { try { Invoke-Item -LiteralPath $Out } catch { } }
     }

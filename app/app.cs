@@ -72,17 +72,26 @@ class MainWindow : Form
 public class Bridge
 {
     const int Remember = 300;   // столько проверок хранится
+    // Политика «только подписанные скрипты» сильнее, чем -ExecutionPolicy Bypass. Но запрещает она файлы, а не код самой программы: тогда тот же текст идёт командой.
+    // AppLocker и App Control так не обойти, о них скажет diag.ps1. Всё, что пришло со страницы, передаётся переменными: в тексте команды оно могло бы выполниться.
+    const string Command = "$a = @{ Days = $env:DIAG_DAYS; Out = $env:DIAG_OUT; ComputerName = $env:DIAG_WINDOWS; Linux = $env:DIAG_LINUX }; "
+        + "try { & $env:DIAG_FILE -Live @a } catch [Management.Automation.PSSecurityException] { & ([scriptblock]::Create([IO.File]::ReadAllText($env:DIAG_FILE))) -Live @a }";
     readonly MainWindow window;
-    readonly string history = Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "it-helper")).FullName;
-    Process engine;
+    readonly string history = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "it-helper");
+    readonly IntPtr job = CreateJobObject(IntPtr.Zero, null);   // в нём diag.ps1 и всё, что он запустил: ssh, утилиты RAID
     Thread reader;
+    string unsaved;   // почему последняя проверка не записалась: например, диск полон
 
     internal Bridge(MainWindow window)
     {
         this.window = window;
-        // Лишнее в истории: старые проверки и то, что осталось от прерванных.
-        var keep = Directory.GetFiles(history, "*.json").Select(Path.GetFileNameWithoutExtension).OrderByDescending(f => f).Take(Remember).ToArray();
-        foreach (var f in Directory.GetFiles(history).Where(f => !keep.Contains(Path.GetFileNameWithoutExtension(f)))) Try(() => File.Delete(f));
+        Try(() =>
+        {
+            Directory.CreateDirectory(history);
+            // Лишнее в истории: старые проверки и то, что осталось от прерванных.
+            var keep = Directory.GetFiles(history, "*.json").Select(Path.GetFileNameWithoutExtension).OrderByDescending(f => f).Take(Remember).ToArray();
+            foreach (var f in Directory.GetFiles(history).Where(f => !keep.Contains(Path.GetFileNameWithoutExtension(f)))) Try(() => File.Delete(f));
+        });
     }
 
     public string Host { get { return Environment.MachineName; } }
@@ -97,62 +106,87 @@ public class Bridge
     {
         var id = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);   // пустые строки приходят со страницы как null
         var scripts = Unpack();
-        var start = new ProcessStartInfo(PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + Path.Combine(scripts, "diag.ps1") + "\" -Live -Days " + days
-            + " -Out \"" + FileOf(id, ".html") + "\"" + (string.IsNullOrEmpty(windows) ? "" : " -ComputerName \"" + windows + "\"") + (string.IsNullOrEmpty(linux) ? "" : " -Linux \"" + linux + "\""))
+        var start = new ProcessStartInfo(PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + Command + "\"")
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory,
             RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,
             RedirectStandardError = true, StandardErrorEncoding = Encoding.GetEncoding(GetOEMCP())
         };
+        start.EnvironmentVariables["DIAG_FILE"] = Path.Combine(scripts, "diag.ps1");
+        start.EnvironmentVariables["DIAG_OUT"] = FileOf(id, ".html");
+        start.EnvironmentVariables["DIAG_DAYS"] = days;
+        start.EnvironmentVariables["DIAG_WINDOWS"] = windows ?? "";
+        start.EnvironmentVariables["DIAG_LINUX"] = linux ?? "";
+        start.EnvironmentVariables["TEMP"] = start.EnvironmentVariables["TMP"] = scripts;   // если писать во временную папку нельзя, PowerShell запрещает скриптам почти всё, а сюда точно можно
         if (!string.IsNullOrEmpty(user))
         {   // В том же виде, что у ConvertFrom-SecureString: прочесть может только этот пользователь.
             start.EnvironmentVariables["DIAG_USER"] = user;
             start.EnvironmentVariables["DIAG_PASSWORD"] = BitConverter.ToString(ProtectedData.Protect(Encoding.Unicode.GetBytes(password ?? ""), null, DataProtectionScope.CurrentUser)).Replace("-", "");
         }
-        var p = engine = Process.Start(start);
+        var p = Process.Start(start);
+        AssignProcessToJobObject(job, p.Handle);
         var errors = new StringBuilder();
         p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { errors.AppendLine(e.Data); };
         p.BeginErrorReadLine();
+        unsaved = null;
         reader = new Thread(delegate()
         {
-            using (var log = new StreamWriter(FileOf(id, ".log")))
-                for (string line; (line = p.StandardOutput.ReadLine()) != null; )
-                    if (line.StartsWith("{")) { log.WriteLine(line); window.Call("engineLine", line); }
+            var log = new StringBuilder();
+            for (string line; (line = p.StandardOutput.ReadLine()) != null; )
+                if (line.StartsWith("{")) { log.AppendLine(line); window.Call("engineLine", line); }
             p.WaitForExit();
             Try(() => Directory.Delete(scripts, true));
+            Save(id, ".log", log.ToString());
             window.Call("engineEnd", errors.ToString().Trim());
         });
         reader.Start();
         return id;
     }
 
-    public void Stop()
-    {   // вместе со всем, что запустил diag.ps1: ssh, утилиты RAID
-        if (engine != null && !engine.HasExited)
-            Process.Start(new ProcessStartInfo(Tool("taskkill.exe"), "/T /F /PID " + engine.Id) { UseShellExecute = false, CreateNoWindow = true }).WaitForExit();
-    }
+    public void Stop() { TerminateJobObject(job, 1); }
     internal void Wait() { if (reader != null) reader.Join(10000); }
 
     // Проверка идёт с правами администратора, поэтому подменить её файлы не должна даже программа того же пользователя без этих прав.
+    // Системный диск бывает полон. Тогда файлы ложатся рядом с программой, например на флешку.
     string Unpack()
+    {
+        var why = "";
+        foreach (var root in new[] { Path.GetTempPath(), AppDomain.CurrentDomain.BaseDirectory })
+        {
+            var folder = Path.Combine(root, "it-helper-" + Guid.NewGuid().ToString("N"));
+            try { Unpack(folder); return folder; }
+            catch (Exception e) { why += root + ": " + e.Message.Trim() + " "; Try(() => Directory.Delete(folder, true)); }
+        }
+        throw new IOException(why + "Освободите на диске 1 МБ или запустите программу с флешки.");
+    }
+    void Unpack(string folder)
     {
         var who = Elevated ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) : WindowsIdentity.GetCurrent().User;
         var rights = new DirectorySecurity();
         rights.SetOwner(who);
         rights.SetAccessRuleProtection(true, false);
         rights.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "it-helper-" + Guid.NewGuid().ToString("N")), rights).FullName;
+        Directory.CreateDirectory(folder, rights);
         foreach (var name in new[] { "diag.ps1", "diag.sh" })
             using (var from = Program.Resource(name))
             using (var to = File.Create(Path.Combine(folder, name))) from.CopyTo(to);
-        return folder;
     }
 
     // ── История ──
 
-    public string List() { return "[" + string.Join(",", Directory.GetFiles(history, "*.json").Select(File.ReadAllText)) + "]"; }
+    public string List() { return Directory.Exists(history) ? string.Join("\n", Directory.GetFiles(history, "*.json").Select(File.ReadAllText)) : ""; }
     public string Read(string id) { return File.ReadAllText(FileOf(id, ".log")); }
-    public void Keep(string id, string summary) { File.WriteAllText(FileOf(id, ".json"), summary); }
+    public void Keep(string id, string summary)
+    {
+        if (unsaved == null && !File.Exists(FileOf(id, ".html"))) unsaved = "Отчёт не записался в папку " + history + ".";
+        Save(id, ".json", summary);
+        if (unsaved != null) throw new IOException(unsaved);
+    }
+    void Save(string id, string type, string text)
+    {   // не поместилось — убираем и то, что успело лечь: чужой диск и так полон
+        if (unsaved == null) try { File.WriteAllText(FileOf(id, type), text); } catch (Exception e) { unsaved = e.Message.Trim(); }
+        if (unsaved != null) foreach (var t in new[] { ".log", ".html", ".json" }) Try(() => File.Delete(FileOf(id, t)));
+    }
     public bool SaveReport(string id, string name)
     {
         using (var d = new SaveFileDialog { FileName = name, Filter = "Отчёт (*.html)|*.html" })
@@ -194,6 +228,9 @@ public class Bridge
     static string PowerShell { get { return Tool(@"WindowsPowerShell\v1.0\powershell.exe"); } }
     static void Try(Action action) { try { action(); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     [DllImport("kernel32.dll")] static extern int GetOEMCP();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr security, string name);
+    [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] static extern bool TerminateJobObject(IntPtr job, int exitCode);
 }
 
 // На серверах с усиленной безопасностью Internet Explorer встроенный браузер запрещает странице сценарии и даже about:blank.

@@ -20,6 +20,8 @@ public static class Page {   // страница встроенного брау
     [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int process);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
     public static object Document(IntPtr window) {
         IntPtr ie = IntPtr.Zero, r; object doc; var name = new StringBuilder(99); var id = new Guid("332c4425-26cb-11d0-b483-00c04fd90119");   // IHTMLDocument2
         EnumChildWindows(window, delegate(IntPtr h, IntPtr p) { GetClassName(h, name, 99); if (name.ToString() == "Internet Explorer_Server") ie = h; return ie == IntPtr.Zero; }, IntPtr.Zero);
@@ -68,6 +70,14 @@ function Type-In([string]$Id, [string]$Text) { Invoke-Page "document.getElementB
 function Wait-Result { $null = Wait-For 'итог проверки' { Test-Part 'again' } 300; Read-Page }
 function Get-Child([string]$Pattern) { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $Pattern }) }
 $garbage = "$env:TEMP\it-helper-*"
+function Wait-Message { $null = Wait-For 'сообщение на первой странице' { Test-Part 'message' } 60; Read-Page }
+function New-Drive([string]$Letter, [string]$Format) {   # виртуальный диск на 100 МБ
+    Set-Content "$temp\dp.txt" "create vdisk file=`"$temp\$Letter.vhd`" maximum=100", "select vdisk file=`"$temp\$Letter.vhd`"", 'attach vdisk', 'create partition primary', "format fs=$Format quick", "assign letter=$Letter" -Encoding ASCII
+    $null = diskpart.exe /s "$temp\dp.txt"
+}
+function Fill-Drive([string]$Letter, [long]$Leave) {   # каждый раз половина остатка
+    foreach ($i in 1..60) { $rest = (New-Object IO.DriveInfo $Letter).AvailableFreeSpace; if ($rest -lt $Leave) { return }; $null = fsutil.exe file createnew "${Letter}:\fill$i.bin" ([math]::Floor($rest / 8192) * 4096) }
+}
 
 '── Подготовка'
 # Как на серверах: усиленная безопасность Internet Explorer запрещает страницам сценарии. Программе это мешать не должно.
@@ -138,5 +148,48 @@ Part 'Без прав администратора' -Weak {
     $new = Wait-For 'новое окно' { Get-Process it-helper -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id | Select-Object -First 1 } 40   # прав на машинах GitHub оно не получит: запрос прав там выключен
     Want 'кнопка «Перезапустить с правами»' $app.WaitForExit(20000) 'старое окно не закрылось'; $script:app = $new
 }
+
+# ── Дальше сломано или запрещено то, на чём держится сама программа ──
+
+$signed = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell'; $null = New-Item $signed -Force; Set-ItemProperty $signed EnableScripts 1 -Type DWord; Set-ItemProperty $signed ExecutionPolicy AllSigned
+Part 'Политика: только подписанные скрипты' {
+    $policy = & powershell -NoProfile -ExecutionPolicy Bypass -Command Get-ExecutionPolicy
+    Type-In 'names' 'localhost'; Click 'fleet'; $text = Wait-Result; Shot '10-signed'   # заодно скрипт отправляет себя на другую машину
+    Want 'политика «только подписанные скрипты» не мешает' ($policy -eq 'AllSigned' -and $text -match 'Подробности' -and $text -notmatch 'digitally signed|cannot be loaded') "$policy. $text"
+}
+Remove-Item $signed -Recurse
+Part 'PowerShell в ограниченном режиме' {
+    $lock = '__PSLockdownPolicy'; [Environment]::SetEnvironmentVariable($lock, '4', 'Machine')   # без настоящей политики
+    try { Click 'local'; $text = Wait-Message } finally { [Environment]::SetEnvironmentVariable($lock, $null, 'Machine') }
+    Want 'ограниченный режим PowerShell назван' ($text -match 'ограничен политикой \(AppLocker') $text
+}
+Part 'Служба WMI зависла' {
+    [Diagnostics.Process]::EnterDebugMode(); $wmi = Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Winmgmt'").ProcessId
+    "        вместе с ней живёт служб: $(@(Get-CimInstance Win32_Service -Filter "ProcessId=$($wmi.Id)").Count)"; $null = [Page]::NtSuspendProcess($wmi.Handle)   # как зависшая: жива, но не отвечает
+    try {
+        Click 'local'; $null = Wait-For 'проверка запустилась' { Test-Part 'stop' }; Start-Sleep 5; $clock = [Diagnostics.Stopwatch]::StartNew()
+        Click 'stop'; $null = Wait-For 'возврат на первую страницу' { Test-Part 'local' }; Want 'при зависшей WMI проверка останавливается сразу' ($clock.Elapsed.TotalSeconds -lt 5) "$($clock.Elapsed.TotalSeconds) с"
+        Click 'local'; $text = Wait-Result; Shot '11-wmi'
+    } finally { $null = [Page]::NtResumeProcess($wmi.Handle) }
+    Want 'зависшая WMI названа' ($text -match 'Служба WMI не работает' -and $text -match 'не ответила за минуту') $text
+    Click 'again'; Start-Sleep 1; $text = Wait-Result
+    Want 'когда WMI ожила, проверка проходит' ($text -match 'Подробности' -and $text -notmatch 'Служба WMI') $text
+}
+
+# История и временная папка лежат на диске, где нет места. Системный диск тоже полон, но туда пишет и сама Windows, поэтому на нём оставлено немного.
+$temp = $env:TEMP; $history = "$env:LOCALAPPDATA\it-helper"; $was = $Exe
+New-Drive V ntfs; New-Drive W fat32; Copy-Item $Exe V:\; Copy-Item $Exe W:\; $null = New-Item V:\history -ItemType Directory
+Move-Item $history "$history.old"; $null = New-Item $history -ItemType Junction -Value V:\history; Fill-Drive V 24KB; $env:TEMP = $env:TMP = 'V:\'
+$Exe = 'V:\it-helper.exe'
+Part 'Диск полон' { Click 'local'; $text = Wait-Message; Want 'на полном диске сказано, что делать' ($text -match 'Проверка не запустилась: .*с флешки') $text }
+$Exe = 'W:\it-helper.exe'
+$null = Start-Process cmd.exe '/c ping -n 240 127.0.0.1 >nul & del C:\fill*.bin' -WindowStyle Hidden   # зависнет тест — место всё равно вернётся
+Fill-Drive C 256KB
+Part 'Диск полон, программа на флешке' {
+    try { Click 'local'; $text = Wait-Result } finally { Remove-Item C:\fill*.bin }; Shot '12-full'
+    Want 'с флешки проверка проходит и на полном диске' ($text -match 'Подробности' -and $text -match 'Заканчивается место на диске C:' -and $text -match 'Проверка не записана в историю' -and -not (Test-Part 'save')) $text
+    $left = @(Get-ChildItem W:\it-helper-*, V:\it-helper-*, V:\history -ErrorAction SilentlyContinue); Want 'на полном диске и флешке ничего не остаётся' (-not $left) "$($left.FullName)"
+}
+Remove-Item C:\fill*.bin -ErrorAction SilentlyContinue; $Exe = $was; $env:TEMP = $env:TMP = $temp; cmd.exe /c rmdir $history; Move-Item "$history.old" $history
 
 "`nСбоев: $failed"; exit [int]($failed -gt 0)
