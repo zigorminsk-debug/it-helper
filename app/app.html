@@ -13,11 +13,11 @@ window.external — это класс Bridge из app.cs.
 <style>
 html, body { margin: 0; height: 100%; }
 body { display: flex; flex-direction: column; font: 15px/1.5 "Segoe UI", Tahoma, sans-serif; color: #1d2125; background: #fff; }
-header { display: flex; flex: 0 0 auto; align-items: center; height: 52px; padding: 0 24px; border-bottom: 1px solid #d9dee3; background: #f5f7f9; }
-#brand { padding: 4px 0; border: 0; background: none; color: #1d2125; font-weight: 600; font-size: 16px; }
+header { display: flex; flex: 0 0 auto; align-items: center; padding: 5px 24px; border-bottom: 1px solid #d9dee3; background: #f5f7f9; }
+#brand { flex: 0 0 auto; padding: 4px 0; border: 0; background: none; color: #1d2125; font-weight: 600; font-size: 16px; }
 #brand:hover { color: #0b5cad; }
-#actions { flex: 1 1 auto; text-align: right; }
-#build { margin-left: 20px; font-size: 13px; white-space: nowrap; }
+#actions { flex: 1 1 0%; min-height: 41px; text-align: right; }   /* в узком окне кнопки переходят на вторую строку */
+#build { flex: 0 0 auto; margin-left: 20px; font-size: 13px; white-space: nowrap; }
 #scroll { flex: 1 1 auto; overflow: auto; outline: 0; }
 main { display: block; max-width: 880px; margin: 0 auto; padding: 28px 24px 64px; }
 h1 { margin: 0 0 4px; font-size: 27px; line-height: 1.2; font-weight: 600; word-wrap: break-word; }
@@ -37,7 +37,7 @@ button.main:hover { background: #084a8c; border-color: #084a8c; color: #fff; }
 button.link { padding: 0; border: 0; background: none; color: #0b5cad; text-align: left; }
 button.link:hover { text-decoration: underline; }
 button:focus, a:focus, input:focus, textarea:focus { outline: 2px solid transparent; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #0b5cad; }
-header button.act { margin-left: 8px; font-size: 14px; }
+header button.act { margin: 3px 0 3px 8px; font-size: 14px; }
 input, textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid #b9c1c9; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
 textarea { height: 156px; overflow: auto; resize: vertical; font: 14px/1.5 Consolas, monospace; }
 label { display: block; margin: 0 0 12px; font-weight: 600; }
@@ -206,25 +206,29 @@ function home(message, all) {   // all — показать всю истори�
 function start(names, after) {   // names пуст — этот компьютер; after — имя прошлой проверки, после которой чинили
   var days = parseFloat(String(form.days).replace(',', '.')), limit = days > 0 && days <= 365 ? days : 14;
   if (after) limit = Math.min(limit, Math.max((new Date() - stamp(after)) / 864e5, 1 / 1440));
-  run = { names: names, after: after, days: limit, results: [], found: {}, steps: 0, began: new Date() };
+  run = { names: names, after: after, days: limit, results: [], found: {}, steps: 0, part: 0, began: new Date() };
   try {
     run.id = api.Run(names.filter(function (n) { return n.indexOf('@') < 0; }).join(','), names.filter(function (n) { return n.indexOf('@') >= 0; }).join(','), form.user, form.password, limit.toFixed(5));
   } catch (e) { run = null; home('Проверка не запустилась: ' + e.message); return; }
-  run.step = el('span', null, 'Запускаю'); run.clock = el('span', null, '0'); run.fill = el('div'); run.fill.style.width = '2%'; run.list = el('ul', { className: 'toc', id: 'found' }); run.rows = {};
+  run.step = el('span', null, names.length ? 'Готово: 0 из ' + names.length : 'Запускаю'); run.clock = el('span', null, '0'); run.fill = el('div'); run.fill.style.width = '2%'; run.list = el('ul', { className: 'toc', id: 'found' }); run.rows = {};
   show([button('Остановить', function () { run.stopped = true; api.Stop(); }, 'act', 'stop')], [
     el('h1', null, names.length > 1 ? 'Проверяю: ' + machines(names.length) : 'Проверяю ' + (names[0] || api.Host)),
     el('p', { className: 'sub' }, run.step, ' · ', run.clock, ' с'),
     el('div', { className: 'track' }, run.fill),
     names.length ? table(null, names.map(function (n) { return [n, run.rows[n.toLowerCase()] = el('span', { className: 'sub' }, 'проверяется')]; })) : run.list
   ]);
-  run.timer = setInterval(function () { run.clock.textContent = Math.round((new Date() - run.began) / 1000); }, 500);
+  run.timer = setInterval(function () {
+    var seconds = (new Date() - run.began) / 1000;
+    run.clock.textContent = Math.round(seconds);
+    if (run.steps === 1) progress(seconds / 40);   // первая проверка 10 секунд измеряет нагрузку, это четверть всего времени
+  }, 500);
 }
-function progress(part) { run.fill.style.width = Math.min(97, Math.round(100 * part)) + '%'; }
+function progress(part) { run.part = Math.max(run.part, part); run.fill.style.width = Math.min(97, Math.round(100 * run.part)) + '%'; }
 
 function engineLine(text) {   // вызывает программа: очередная строка из diag.ps1 -Live
   var m = JSON.parse(text), row, id;
   if (!run) return;
-  if (m.Step) { run.step.textContent = m.Step; progress(++run.steps / 40); }   // на разных машинах от 34 до 46 проверок
+  if (m.Step) { run.step.textContent = m.Step; if (++run.steps > 1) progress(0.25 + 0.75 * run.steps / 40); }   // на разных машинах от 34 до 46 проверок
   if (m.Found) {
     id = '|' + m.Found;
     if (!run.found[id]) { run.found[id] = true; run.list.appendChild(el('li', { className: m.Level }, m.Found)); }

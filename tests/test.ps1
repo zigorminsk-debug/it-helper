@@ -2,6 +2,7 @@
 # и смотрит, всё ли нашлось. Портит журналы, поэтому работает только на тестовой машине с CI=true.
 if (-not $env:CI) { throw 'Тест пишет в журналы Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'
+trap { "::error::Тест прервался на строке $($_.InvocationInfo.ScriptLineNumber): $_" -replace '\r?\n', ' '; break }
 $root = Split-Path $PSScriptRoot; $diag = "$root\diag.ps1"; $failed = 0
 function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })"; if ($env:GITHUB_ACTIONS) { "::error::${Name}: $Detail" } } }   # на GitHub сбой виден и на странице запуска
 function Show($Findings) { if ($env:SHOW) { $Findings | ForEach-Object { "        [$($_.Level)] $($_.Title)$(if ($_.After) { " <- $($_.After)" })"; $_.Seen | ForEach-Object { "            $_" } } } }
@@ -236,6 +237,15 @@ $copy = "$env:SystemRoot\Temp\diag.ps1"; $crlf = $text.Contains("`r`n")   # и �
 $null = Register-ScheduledTask diagtest -User SYSTEM -RunLevel Highest -Force -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$copy`" -Seconds 2 -Out `"$sys`"")
 Start-ScheduledTask diagtest; for ($i = 0; $i -lt 90 -and -not (Test-Path $sys); $i++) { Start-Sleep 2 }
 Want "запуск от имени SYSTEM, строки $(if ($crlf) { 'LF' } else { 'CRLF' })" (Test-Path $sys)
+
+# Так diag.ps1 запускает программа. Срок — 9 секунд: образцы событий старше, в отчёт они попасть не должны.
+$lines = @(& powershell $run[0..6] -Days 0.0001 -Live -Out "$env:TEMP\live.html" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json }); $end = $lines[-1]
+$steps = @($lines | Where-Object Step).Count; $differ = Compare-Object @($lines | Where-Object Found | ForEach-Object Found | Select-Object -Unique) @($end.Result.Findings.Title | Select-Object -Unique)
+Want 'строки для программы' ($steps -ge 30 -and -not $differ -and $end.Ticket -match $env:COMPUTERNAME -and (Test-Path "$env:TEMP\live.html")) "проверок: $steps, разошлось: $($differ.InputObject -join '; ')"
+$local = @($both | Where-Object Host -eq $env:COMPUTERNAME).Findings
+Want 'дробный срок отсекает старые события' ($local.Key -contains 'ntfs' -and $end.Result.Findings.Key -notcontains 'ntfs' -and $end.Result.Findings.Key -contains 'space') "за сутки: $($local.Key -join ', '); за 9 с: $($end.Result.Findings.Key -join ', ')"
+$said = & powershell -NoProfile -ExecutionPolicy Bypass -File $copy -Live -Linux root@localhost   # рядом нет diag.sh
+Want 'сбой самой проверки программа узнает' ($LASTEXITCODE -eq 3 -and "$said" -match '"Error":.*diag\.sh') "код ${LASTEXITCODE}: $said"
 
 if (Get-Service sshd -ErrorAction SilentlyContinue) {   # Linux под рукой нет, на другом конце SSH отвечает bash из Git
     $null = New-Item HKLM:\SOFTWARE\OpenSSH -Force; Set-ItemProperty HKLM:\SOFTWARE\OpenSSH DefaultShell "$env:ProgramFiles\Git\bin\bash.exe"

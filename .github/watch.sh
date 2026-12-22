@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/.." || exit
 api='repos/{owner}/{repo}'; sha=$(git rev-parse HEAD); status='' tries=0
 until [[ $status == completed ]]; do
-    run=$(gh api "$api/actions/runs?head_sha=$sha&per_page=1" --jq '.workflow_runs[] | "\(.id) \(.status) \(.conclusion) \(.html_url)"') || exit
+    run=$(gh api "$api/actions/runs?head_sha=$sha" --jq '[.workflow_runs[] | select(.path | contains("/build.yml"))][0] // empty | "\(.id) \(.status) \(.conclusion) \(.html_url)"') || exit
     read -r id status result url <<<"$run"
     (( id || ++tries < 8 )) || { echo "Сборки для $sha нет. Коммит отправлен на GitHub?"; exit 1; }
     [[ $status == completed ]] || sleep 15

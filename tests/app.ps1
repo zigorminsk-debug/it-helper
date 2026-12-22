@@ -3,6 +3,7 @@
 param([string]$Exe = "$PSScriptRoot\..\dist\it-helper.exe", [string]$Shots = "$env:TEMP\shots")
 if (-not $env:CI) { throw 'Тест меняет настройки Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'; $failed = 0; $Exe = (Resolve-Path $Exe).ProviderPath
+trap { "::error::Тест прервался на строке $($_.InvocationInfo.ScriptLineNumber): $_" -replace '\r?\n', ' '; break }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Drawing; using System.Reflection; using System.Runtime.InteropServices; using System.Text;
@@ -75,7 +76,10 @@ if (Test-Path $esc) { Set-ItemProperty $esc IsInstalled 1; Start-Process rundll3
 else { foreach ($z in 0, 3) { $null = New-Item "$zones\$z" -Force; Set-ItemProperty "$zones\$z" 1400 3 -Type DWord } }
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'
 $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-if (Test-Path $defender) { $said = & $defender -Scan -ScanType 3 -File $Exe -DisableRemediation; Want 'Microsoft Defender не возражает' ($LASTEXITCODE -eq 0) "$said" }
+if (Test-Path $defender) {
+    for ($i = 0; $i -lt 18; $i++) { $said = "$(& $defender -Scan -ScanType 3 -File $Exe -DisableRemediation)"; $code = $LASTEXITCODE; if ($said -notmatch 'Failed with hr') { break }; Start-Sleep 10 }   # после загрузки Windows он запускается не сразу
+    if ($said -match 'Failed with hr') { "::warning::Microsoft Defender на этой машине не работает и программу не проверил: $said" } else { Want 'Microsoft Defender не возражает' ($code -eq 0) $said }
+}
 $rest = 200 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; if ($rest -gt 0) { Start-Sleep $rest }   # в первые 3 минуты после загрузки проверка служб молчит
 
 Part 'Окно' {

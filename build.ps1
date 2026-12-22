@@ -4,7 +4,7 @@
 .PARAMETER Number
   Номер сборки. Его выдаёт GitHub Actions, без номера получится пробная сборка.
 .PARAMETER Out
-  Папка для готовых файлов: it-helper.exe, diag.ps1 и diag.sh с тем же номером.
+  Папка для готовых файлов: it-helper.exe, diag.ps1 и diag.sh с тем же номером, они же вместе с diag.cmd в it-helper-scripts.zip.
 .EXAMPLE
   .\build.ps1; .\dist\it-helper.exe
 #>
@@ -29,4 +29,5 @@ Set-Content -LiteralPath $info -Encoding UTF8 "using System.Reflection;
     "/resource:$app\app.html,app.html" "/resource:$app\app.ico,app.ico" "/resource:$Out\diag.ps1,diag.ps1" "/resource:$Out\diag.sh,diag.sh" "$app\app.cs" $info
 if ($LASTEXITCODE) { throw 'Компилятор нашёл ошибки' }
 Remove-Item -LiteralPath $info
+Compress-Archive "$Out\diag.ps1", "$Out\diag.sh", "$PSScriptRoot\diag.cmd" "$Out\it-helper-scripts.zip" -Force
 "Готово: $Out\it-helper.exe, сборка $Number"
