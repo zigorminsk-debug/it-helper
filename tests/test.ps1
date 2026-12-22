@@ -93,14 +93,27 @@ Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserv
 Add-PrinterDriver -Name 'Generic / Text Only'; Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-Printer -Name 'Бухгалтерия' -DriverName 'Generic / Text Only' -PortName testport
 Set-Content "$env:TEMP\dp.txt" "create vdisk file=`"$env:TEMP\t.vhd`" maximum=3000 type=expandable`r`nselect vdisk file=`"$env:TEMP\t.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick`r`nassign letter=T" -Encoding ASCII
 $null = diskpart /s "$env:TEMP\dp.txt"; $null = fsutil file createnew T:\big.bin 2950000000
-Start-Sleep 5
+$mirror = $false
+try {   # зеркало Storage Spaces из двух виртуальных дисков, затем один диск пропадает
+    $dp = { param($Lines) Set-Content "$env:TEMP\dp.txt" $Lines -Encoding ASCII; $null = diskpart /s "$env:TEMP\dp.txt" }
+    foreach ($i in 1, 2) { & $dp "create vdisk file=`"$env:TEMP\s$i.vhdx`" maximum=12000 type=expandable", "select vdisk file=`"$env:TEMP\s$i.vhdx`"", 'attach vdisk' }
+    Start-Sleep 5; Update-StorageProviderCache -ErrorAction SilentlyContinue
+    $null = New-StoragePool -FriendlyName lab -StorageSubSystemFriendlyName 'Windows Storage*' -PhysicalDisks (Get-PhysicalDisk -CanPool $true | Where-Object { "$($_.BusType)" -eq 'File Backed Virtual' })
+    $null = New-VirtualDisk -StoragePoolFriendlyName lab -FriendlyName 'Зеркало' -ResiliencySettingName Mirror -NumberOfDataCopies 2 -Size 2GB -ProvisioningType Fixed
+    & $dp "select vdisk file=`"$env:TEMP\s2.vhdx`"", 'detach vdisk'; Start-Sleep 5; $mirror = $true
+} catch { "        Storage Spaces: $($_.Exception.Message)" }
+$rest = 190 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; Start-Sleep ([math]::Max(5, $rest))   # в первые 3 минуты службы не проверяются
 
 $expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; backup = 'задание Veeam' }
-$json = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
-$one = $json | ConvertFrom-Json
+if ($mirror) { $expect.raid = 'зеркало без диска' }
+$raw = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
+$one = $raw | ConvertFrom-Json
 foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key): $($r.title)" ($one.Findings.Title -contains $r.title) }
 foreach ($k in $expect.Keys) { Want "${k}: $($expect[$k])" ($one.Findings.Key -contains $k) }
 Want 'код выхода 2' ($code -eq 2) "$code"
+Want 'сверху угроза данным' ($one.Findings[0].Key -in $First) $one.Findings[0].Title
+$blamed = @($one.Findings | Where-Object { $_.Key -in 'backup', 'update', 'svc-down' -and $_.After })
+Want 'чужая причина не названа' (-not $blamed) (($blamed | ForEach-Object { "$($_.Title) <- $($_.After)" }) -join '; ')
 $one.Skipped | ForEach-Object { "        не проверено: $_" }
 Show $one.Findings
 
@@ -117,6 +130,7 @@ function Get-CimInstance {
     switch ($ClassName) {
         MSStorageDriver_FailurePredictStatus { [pscustomobject]@{ InstanceName = 'SCSI\DISK&VEN_X\1&2_0'; PredictFailure = $false }; return }
         MSStorageDriver_FailurePredictData { [pscustomobject]@{ InstanceName = 'SCSI\DISK&VEN_X\1&2_0'; VendorSpecific = [byte[]](16, 0, 5, 51, 0, 100, 100, 24, 0, 0, 0, 0, 0, 0, 197, 18, 0, 100, 100, 8, 0, 0, 0, 0, 0, 0) }; return }
+        Win32_TerminalServiceSetting { [pscustomobject]@{ TerminalServerMode = 1; Logons = 1; SessionBrokerDrainMode = 0 }; return }
         Win32_DiskDrive { [pscustomobject]@{ PNPDeviceID = 'SCSI\DISK&VEN_X\1&2'; Index = 0 }; return }
     }
     $r = CimCmdlets\Get-CimInstance @PSBoundParameters
@@ -128,12 +142,42 @@ function Get-CimInstance {
     $r
 }
 function Resolve-DnsName { param($Name, $Type, $Server, [switch]$DnsOnly, [switch]$NoHostsFile, [switch]$QuickTimeout) if ($Server -eq '8.8.8.8') { throw (New-Object ComponentModel.Win32Exception 9003) } elseif ($Server -eq '10.0.0.2') { throw (New-Object ComponentModel.Win32Exception 1460) } }
+function Invoke-CimMethod { param($InputObject, $MethodName) if ($MethodName -eq 'GetGracePeriodDays') { [pscustomobject]@{ DaysLeft = 9 } } }
 function w32tm { if ("$args" -match 'source') { 'Local CMOS Clock' } else { '12:00:00, +412.1234567s' } }
 function powershell.exe { 'False' }
 function Get-SmbShare { }
 function Measure-Load { [pscustomobject]@{ Cpu = 97; Apps = @([pscustomobject]@{ Name = 'sqlservr'; Count = 1; Id = 4; Cpu = 90; Ram = 9GB; Io = 5MB }); Disks = @([pscustomobject]@{ Name = '0 C:'; Number = 0; Count = 900; Ms = 80; Busy = 99 }) } }
-$member = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'trust'; $role = 3
-foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, @{ role = 3; name = 'сервер в домене'; keys = $member }, @{ role = 2; name = 'контроллер домена'; keys = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'sysvol', 'lockout' }) {
+$bin = "$env:TEMP\raid"; $null = New-Item $bin -ItemType Directory -Force; $env:PATH += ";$bin"   # утилиты RAID-контроллеров, вывод по документации Broadcom, Huawei и HPE
+Set-Content "$bin\storcli64.cmd", "$bin\ssacli.cmd" '@type "%~dpn0.txt"' -Encoding ASCII
+Set-Content "$bin\storcli64.txt" -Encoding ASCII @'
+DG/VD TYPE  State Access Consist Cache Cac sCC     Size Name
+0/0   RAID1 Optl  RW     Yes     RWBD  -   ON  1.745 TB main
+1/1   RAID5 Dgrd  RW     No      RWBD  -   ON  5.236 TB data
+2/2   RAID1 Dgrd  RW     No      RWBD  -   ON  1.745 TB logs
+EID:Slt DID State DG     Size Intf Med SED PI SeSz Model            Sp Type
+252:0    48 Onln   0 1.745 TB SAS  HDD N   N  512B ST9146853SS      U  -
+252:3    51 Offln  1 3.637 TB SATA HDD N   N  512B ST4000NM000B     U  -
+252:4    52 Rbld   2 1.745 TB SAS  HDD N   N  512B ST9146853SS      U  -
+Cachevault_Info :
+CVPM02 Failed 28C  -    2016/11/04
+Drive /c0/e252/s0 State :
+Media Error Count = 12
+Predictive Failure Count = 3
+S.M.A.R.T alert flagged by drive = No
+'@
+Set-Content "$bin\ssacli.txt" -Encoding ASCII @'
+      logicaldrive 1 (931.5 GB, RAID 1, OK)
+      physicaldrive 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)
+      physicaldrive 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)
+   Controller Status: OK
+   Cache Status: Temporarily Disabled
+   Battery/Capacitor Status: Recharging
+'@
+$raid = @(Read-Raid ((Get-Content "$bin\storcli64.txt") + (Get-Content "$bin\ssacli.txt")))
+Want 'разбор storcli и ssacli' ((($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join "`n") -eq (@('ok том 0/0, RAID1, 1.745 TB: Optl', 'crit том 1/1, RAID5, 5.236 TB: Dgrd, работает без одного из дисков', 'warn том 2/2, RAID1, 1.745 TB: Dgrd, идёт перестройка', 'crit диск 252:3, 3.637 TB: Offln, отключён',
+    'warn диск 252:4, 1.745 TB: Rbld, идёт перестройка', 'cache батарея CVPM02: Failed', 'warn диск /c0/e252/s0 предсказывает свой отказ', 'ok том 1 (931.5 GB, RAID 1, OK)', 'ok диск 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)', 'ok диск 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)', 'cache Cache Status: Temporarily Disabled') -join "`n")) (($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join '; ')
+$member = 'cpu', 'slow-disk', 'disk', 'raid', 'raid-cache', 'dns', 'net-profile', 'time', 'trust'; $role = 3
+foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, @{ role = 3; name = 'сервер в домене'; keys = $member + 'rds' + 'rds-drain' }, @{ role = 2; name = 'контроллер домена'; keys = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'sysvol', 'lockout' }) {
     $role = $case.role; $m = Invoke-Diagnosis 1 1
     foreach ($k in $case.keys) { Want "$($case.name): $k" ($m.Findings.Key -contains $k) }
     if ($role -eq 1) {
@@ -143,7 +187,7 @@ foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, 
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
     Show ($m.Findings | Where-Object { $_.Key -in $case.keys })
 }
-'Get-Events', 'Get-CimInstance', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Measure-Load' | ForEach-Object { Remove-Item "function:$_" }
+'Get-Events', 'Get-CimInstance', 'Invoke-CimMethod', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Measure-Load' | ForEach-Object { Remove-Item "function:$_" }
 
 '── Запуск разными способами'
 $run = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $diag, '-Seconds', 2, '-Days', 1

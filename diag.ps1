@@ -116,6 +116,14 @@ $Rules = @(
              'Посмотрите SMART диска и сделайте копию данных до дальнейших проверок.'
        url = $MSStorage }
 
+    @{ key = 'raid'; level = 'crit'; log = 'System'; ev = @{ 'Server Administrator' = 2048, 2056, 2057, 2082, 2083, 2094, 2310; Cissesrv = 24596, 24597, 24602, 24603, 24604, 24605, 24606 }; id = $true
+       title = 'RAID-контроллер сообщал о сбое диска'
+       why = 'Событие записала программа производителя сервера: Dell OpenManage или HPE Smart Array. Сама Windows дисков за контроллером не видит.'
+       fix = 'Проверьте, что копия данных свежая.',
+             'Посмотрите, что с массивом сейчас, в iDRAC, iLO или утилите контроллера: диск могли уже заменить.',
+             'Замените диск из слота, указанного в событии, не выключая сервер. До конца перестройки не перезагружайте.'
+       url = 'https://www.dell.com/support/manuals/en-us/dell-srvr-pro-mgmt-pck-3.0.1-for-ms-center-virt-machine-mangr/propak_v3.0.1_ug-v1/alerts-and-recovery-actions?guid=guid-186b0299-ea90-49f2-bb6b-3e405b2303ff&lang=en-us' }
+
     @{ key = 'ntfs'; level = 'crit'; log = 'System'; ev = @{ Ntfs = 55; 'Microsoft-Windows-Ntfs' = 55 }; who = 'том {0}'
        title = 'Файловая система повреждена'
        why = 'NTFS нашла нарушение структуры. Обычно причина в сбое диска, внезапном отключении питания или плохой памяти.'
@@ -328,6 +336,14 @@ $Rules = @(
        fix = 'Проверьте, что угроза удалена: `Get-MpThreatDetection | Select-Object InitialDetectionTime, ActionSuccess, Resources`.',
              'Выясните источник: почта, флешка, сетевая папка. Проверьте соседние компьютеры.' }
 
+    @{ key = 'mail'; level = 'crit'; log = 'Application'; ev = @{ MSExchangeTransport = 15004, 15006, 15007 }; id = $true
+       title = 'Exchange отказывался принимать почту'
+       why = 'Серверу не хватило места или памяти. Отправители получают «452 4.3.1 Insufficient system resources», письма ждут в очередях.'
+       fix = 'Чего не хватает, сказано в тексте события. Чаще всего это место на диске с очередью (`TransportRoles\data\Queue`).',
+             'Освободите место: старые журналы IIS и папка Logging в каталоге Exchange. Журналы транзакций баз не удаляйте, их убирает резервное копирование.',
+             'Приём возобновится сам. Не возобновился: `Restart-Service MSExchangeTransport`.'
+       url = 'https://practical365.com/exchange-transport-server-back-pressure/' }
+
     @{ key = 'iis-pool'; level = 'crit'; log = 'System'; ev = @{ 'Microsoft-Windows-WAS' = 5002, 5059 }; who = 'пул {0}'
        title = 'IIS отключил пул приложений: сайт отвечает 503'
        why = 'Процесс сайта упал несколько раз подряд (5002) или не запустился (5059).'
@@ -373,17 +389,22 @@ $Rules = @(
 
 # Слева возможное следствие, справа его причины. Найдено и то и другое — отчёт советует начать с причины.
 $CausedBy = @{
-    'ntfs' = 'disk', 'disk-timeout', 'ram-bad', 'power'; 'registry' = 'disk', 'disk-timeout', 'ram-bad', 'power'
+    'ntfs' = 'disk', 'raid', 'disk-timeout', 'ram-bad', 'power'; 'registry' = 'disk', 'raid', 'disk-timeout', 'ram-bad', 'power'
     'bsod' = 'hw-fatal', 'ram-bad', 'disk', 'hw-corrected'; 'power' = 'hw-fatal', 'ram-bad'
-    'slow-disk' = 'disk', 'disk-timeout', 'ram-low'; 'app-hang' = 'disk', 'slow-disk', 'ram-low'
+    'slow-disk' = 'disk', 'raid', 'raid-cache', 'disk-timeout', 'ram-low'; 'app-hang' = 'disk', 'slow-disk', 'ram-low'
     'slow-boot' = 'disk', 'slow-disk', 'ram-low'; 'slow-logon' = 'dns', 'gpo', 'slow-disk'
-    'app-crash' = 'ram-bad', 'disk', 'commit'; 'svc-crash' = 'ram-bad', 'commit'
-    'sql-disk' = 'disk', 'disk-timeout'; 'sql-slow' = 'disk', 'disk-timeout', 'slow-disk'; 'sql-log' = 'space'; 'sql-backup' = 'space'
-    'vss-lost' = 'space'; 'vss-writer' = 'space', 'disk'; 'backup' = 'space', 'vss-lost', 'vss-writer', 'disk'
-    'update' = 'space', 'dns', 'wsus'; 'dns-client' = 'no-net', 'dns', 'loss'
-    'dns' = 'no-net'; 'time' = 'no-net', 'dns'; 'trust' = 'no-net', 'dns', 'time'
+    'app-crash' = 'ram-bad', 'commit'; 'svc-crash' = 'ram-bad', 'commit'; 'vss-writer' = 'disk', 'raid', 'slow-disk'
+    'sql-disk' = 'disk', 'raid', 'disk-timeout'; 'sql-slow' = 'disk', 'raid', 'raid-cache', 'disk-timeout', 'slow-disk'
+    'dns-client' = 'no-net', 'dns', 'loss'; 'dns' = 'no-net'; 'time' = 'no-net', 'dns'; 'trust' = 'no-net', 'dns', 'time'
     'netlogon' = 'no-net', 'dns', 'time', 'loss'; 'gpo' = 'no-net', 'dns', 'time', 'trust', 'netlogon'
-    'net-profile' = 'dns', 'trust'; 'krb-spn' = 'time'; 'ad-repl' = 'dns', 'time'
+    'net-profile' = 'dns', 'trust'; 'ad-repl' = 'dns', 'time'
+}
+# При одинаковой срочности сначала идёт то, что грозит данным, затем то, от чего зависит остальное.
+$First = 'disk', 'raid', 'ntfs', 'sql-disk', 'virus', 'hw-fatal', 'ram-bad', 'no-net', 'dns'
+
+$RaidStates = @{   # сокращения storcli и perccli
+    Dgrd = 'работает без одного из дисков'; Pdgd = 'часть дисков отказала'; OfLn = 'отключён, данные недоступны'; Failed = 'отказал'; UBad = 'неисправен'
+    Msng = 'пропал'; Rbld = 'идёт перестройка'; Cpybck = 'копируется на замену'
 }
 
 $StopCodes = @{
@@ -462,9 +483,11 @@ $Hogs = [ordered]@{
     'Windows\SoftwareDistribution\Download' = 'кэш обновлений. Остановите `wuauserv` и `bits`, очистите папку'
     'Windows\Logs\CBS' = 'журналы обновлений. Старые .cab и .log можно удалить'
     'Windows\Temp' = 'временные файлы. Удалите всё старше недели'
+    'Program Files*\1cv8\srvinfo' = 'журналы регистрации 1С. Конфигуратор → Администрирование → Настройка журнала регистрации → «Сократить»'
     'inetpub\logs\LogFiles' = 'журналы IIS. Удалите старые, настройте чистку по расписанию'
     '$Recycle.Bin' = 'корзины пользователей. Папку можно удалить целиком, Windows создаст её заново'
     'Users\*\AppData\Local\Temp' = 'временные файлы пользователей. Удалите всё старше недели'
+    'Users\*\AppData\*\1C\1cv8' = 'кэш 1С. Закройте 1С и удалите папки с длинными именами из букв и цифр. Соседнюю папку 1CEStart не трогайте: там список баз'
     'Users\*\Downloads' = 'загрузки. Пусть пользователи разберут сами'
 }
 
@@ -524,6 +547,29 @@ function Read-Smart([byte[]]$Raw) {
     $a
 }
 
+function Read-Raid([string[]]$Lines) {
+    # Вывод storcli, perccli и ssacli. crit — отказ, warn — скоро отказ или перестройка, cache — батарея и кэш, ok — исправный том.
+    $vol = [ordered]@{}; $out = [ordered]@{}; $busy = @{}; $drive = ''
+    foreach ($l in $Lines) {
+        if ($l -cmatch '^\s*((\d+)/\d+)\s+(\S+)\s+([A-Za-z]+)\s.*?([\d.]+ [KMGTP]B)') { $vol["том $($Matches[1]), $($Matches[3]), $($Matches[5]): $($Matches[4])"] = $Matches[4], $Matches[2] }
+        elseif ($l -cmatch '^\s*(\d*:\d+)\s+\d+\s+(Failed|UBad|Offln|Msng|Rbld|Cpybck)\s+(\S+)\s+([\d.]+ [KMGTP]B)') {
+            $busy[$Matches[3]] = $Matches[2] -in 'Rbld', 'Cpybck' -or $busy[$Matches[3]]
+            $out["диск $($Matches[1]), $($Matches[4]): $($Matches[2]), $($RaidStates[($Matches[2] -replace 'Offln', 'OfLn')] -replace ',.*')"] = if ($Matches[2] -in 'Rbld', 'Cpybck') { 'warn' } else { 'crit' }
+        }
+        elseif ($l -match '^Drive (/c\S+) State') { $drive = $Matches[1] }
+        elseif ($l -match 'Predictive Failure Count = [1-9]|alert flagged by drive = Yes') { $out["диск $drive предсказывает свой отказ"] = 'warn' }
+        elseif ($l -cmatch '^\s*(CV[A-Z]*\d+|[A-Za-z]*BBU\d*)\s+([A-Za-z]\S*)' -and $Matches[2] -notmatch '^(Optimal|Optl|Learn|Charg)') { $out["батарея $($Matches[1]): $($Matches[2])"] = 'cache' }
+        elseif ($l -match '^\s*(logical|physical)drive (.+)$') { $out["$(if ($Matches[1] -eq 'logical') { 'том' } else { 'диск' }) $($Matches[2])"] = if ($l -match 'Predictive|Recovering|Rebuild') { 'warn' } elseif ($l -match 'Failed|Interim Recovery') { 'crit' } else { 'ok' } }
+        elseif ($l -match '^\s*((Cache|Battery/Capacitor) Status: .+)$' -and $l -notmatch 'Status: (OK|Not Configured|Recharging|Charging)') { $out[$Matches[1].Trim()] = 'cache' }
+    }
+    foreach ($v in $vol.Keys) {
+        $state, $group = $vol[$v]
+        if ($state -eq 'Optl') { [pscustomobject]@{ Level = 'ok'; Text = $v } } elseif ($state -eq 'Rec' -or $busy[$group]) { [pscustomobject]@{ Level = 'warn'; Text = "$v, идёт перестройка" } }
+        else { [pscustomobject]@{ Level = 'crit'; Text = "$v$(if ($RaidStates[$state]) { ", $($RaidStates[$state])" })" } }
+    }
+    foreach ($t in $out.Keys) { [pscustomobject]@{ Level = $out[$t]; Text = $t } }
+}
+
 function Get-PathSize([string]$Path) {
     $sum = 0
     foreach ($p in Get-Item $Path -Force -ErrorAction SilentlyContinue) {
@@ -533,8 +579,9 @@ function Get-PathSize([string]$Path) {
 }
 
 function Format-Size([double]$Bytes) {
-    if ($Bytes -ge 1TB) { '{0:n1} ТБ' -f ($Bytes / 1TB) } elseif ($Bytes -ge 10GB) { '{0:n0} ГБ' -f ($Bytes / 1GB) }
-    elseif ($Bytes -ge 1GB) { '{0:n1} ГБ' -f ($Bytes / 1GB) } else { '{0:n0} МБ' -f ($Bytes / 1MB) }
+    $ru = [Globalization.CultureInfo]'ru-RU'
+    if ($Bytes -ge 1TB) { [string]::Format($ru, '{0:0.0} ТБ', $Bytes / 1TB) } elseif ($Bytes -ge 10GB) { [string]::Format($ru, '{0:0} ГБ', $Bytes / 1GB) }
+    elseif ($Bytes -ge 1GB) { [string]::Format($ru, '{0:0.0} ГБ', $Bytes / 1GB) } else { [string]::Format($ru, '{0:0} МБ', $Bytes / 1MB) }
 }
 
 function Measure-Load([int]$Seconds, [int]$Cores) {
@@ -659,17 +706,58 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
             $level = if ($pct -lt 5 -and $gb -lt 20) { 'crit' } elseif (($pct -lt 10 -and $gb -lt 100) -or ($pct -lt 20 -and $gb -lt 20)) { 'warn' } else { continue }
             $fix = @()
             if ($v.DriveLetter -eq $env:SystemDrive) {
-                $big = foreach ($h in $Hogs.Keys) { $s = Get-PathSize (Join-Path "$env:SystemDrive\" $h); if ($s -gt 500MB) { [pscustomobject]@{ Path = $h; Size = $s } } }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                $big = foreach ($h in $Hogs.Keys) { if ($watch.Elapsed.TotalSeconds -gt 60) { break }; $s = Get-PathSize (Join-Path "$env:SystemDrive\" $h); if ($s -gt 500MB) { [pscustomobject]@{ Path = $h; Size = $s } } }
                 $fix += $big | Sort-Object Size -Descending | Select-Object -First 5 | ForEach-Object { "$(Format-Size $_.Size) — ``$env:SystemDrive\$($_.Path)``: $($Hogs[$_.Path])." }
                 $fix += 'Уберите старые компоненты обновлений: `Dism /Online /Cleanup-Image /StartComponentCleanup`. Папку `C:\Windows\Installer` не трогайте.'
             } else {
                 $fix += 'Найдите крупные папки: `Get-ChildItem X:\ -Directory -Force | Select-Object Name, @{n=''ГБ'';e={[math]::Round((Get-ChildItem $_.FullName -Recurse -File -Force -EA 0 | Measure-Object Length -Sum).Sum/1GB)}} | Sort-Object ГБ -Descending`.'.Replace('X:\', $v.Name)
             }
-            Found @{ key = 'space'; level = $level; title = "Заканчивается место на диске $($v.Name.TrimEnd('\'))"
+            Found @{ key = $(if ($v.DriveLetter -eq $env:SystemDrive) { 'space-sys' } else { 'space' }); level = $level; title = "Заканчивается место на диске $($v.Name.TrimEnd('\'))"
                 seen = "Свободно $(Format-Size $v.FreeSpace) из $(Format-Size $v.Capacity) ($([math]::Round($pct))%)"
                 why = 'Когда место кончится, перестанут ставиться обновления, писаться базы и журналы, запускаться службы.'
                 fix = $fix + 'Чистить нечего: расширьте том или перенесите данные.' }
         }
+    }
+
+    $raidCli = @(Get-Command storcli64, perccli64, ssacli, hpssacli -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) +
+        @(Get-Item "$env:ProgramFiles\Smart Storage Administrator\ssacli\bin\ssacli.exe", "$env:ProgramFiles\hp\hpssacli\bin\hpssacli.exe", "$env:SystemDrive\Program Files*\*\*cli64.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
+        Group-Object { Split-Path $_ -Leaf } | ForEach-Object { $_.Group[0] }
+    Check 'RAID' {
+        $spaces = @(Get-VirtualDisk -ErrorAction SilentlyContinue)
+        foreach ($d in $spaces | Where-Object { "$($_.HealthStatus)" -in 'Warning', 'Unhealthy' -or "$($_.DetachedReason)" -notin 'None', 'By Policy', '' }) {
+            $busy = "$($d.OperationalStatus)" -match 'In ?Service'; $alive = "$($d.HealthStatus)" -eq 'Warning'
+            Found @{ key = 'raid'; level = $(if ($busy) { 'warn' } else { 'crit' }); title = "Массив Storage Spaces «$($d.FriendlyName)» $(if ($busy) { 'восстанавливается' } elseif ($alive) { 'работает без запаса прочности' } else { 'недоступен' })"
+                seen = @("Состояние: $($d.HealthStatus), $($d.OperationalStatus -join ', ')$(if ("$($d.DetachedReason)" -notin 'None', '') { ", $($d.DetachedReason)" })") +
+                    @(Get-PhysicalDisk | Where-Object { "$($_.HealthStatus)" -in 'Warning', 'Unhealthy' } | ForEach-Object { "Диск $($_.FriendlyName)$(if ($_.SerialNumber) { ", серийный номер $("$($_.SerialNumber)".Trim())" }): $($_.OperationalStatus -join ', ')" })
+                url = 'https://learn.microsoft.com/en-us/windows-server/storage/storage-spaces/storage-spaces-states'
+                why = $(if ($alive) { 'Диск пропал или отказал. Следующий отказ уничтожит данные.' } else { 'Пропало больше дисков, чем массив может пережить. Если вернуть их нельзя, данные придётся восстанавливать из копии.' })
+                fix = $(if ($busy) { 'Дождитесь конца, ничего не вынимайте и не перезагружайте. Ход работ: `Get-StorageJob`.' } else {
+                    'Проверьте, что копия данных свежая.', 'Верните пропавшие диски: проверьте кабель, питание и полку. В кластере S2D включите все узлы.', 'Отказавший диск замените и добавьте новый в пул: `Add-PhysicalDisk`.',
+                    "Затем ``Repair-VirtualDisk -FriendlyName '$($d.FriendlyName)'``, ход работ покажет ``Get-StorageJob``. S2D восстанавливается сам." }) }
+        }
+        $p = @(foreach ($exe in $raidCli) {   # nolog: не писать журнал в текущую папку
+            Read-Raid $(if ($exe -match 'ssacli') { cmd /c "`"$exe`" ctrl all show config 2>nul & `"$exe`" ctrl all show status 2>nul" } else { cmd /c "`"$exe`" /call show nolog 2>nul & `"$exe`" /call/eall/sall show all nolog 2>nul" })
+        })
+        $bad = @($p | Where-Object Level -eq 'crit'); $soon = @($p | Where-Object Level -eq 'warn'); $cache = @($p | Where-Object Level -eq 'cache')
+        $url = 'https://hostkey.com/documentation/technical/server_state/disk_health/'
+        if ($bad) {
+            Found @{ key = 'raid'; level = 'crit'; title = 'RAID-контроллер: отказал диск'; seen = ($bad + $soon).Text; url = $url; why = 'Запаса прочности нет или он уменьшился: следующий отказ уничтожит данные.'
+                fix = 'Проверьте, что копия данных свежая.', 'Подсветите диск, чтобы не вынуть соседний: `storcli64 /c0/e252/s0 start locate` или `ssacli ctrl slot=0 pd 1I:1:2 modify led=on`.',
+                    'Замените его, не выключая сервер, на диск того же типа и не меньшего объёма. Перестройка обычно начинается сама.', 'До её конца не перезагружайте сервер и не трогайте другие диски.' }
+        } elseif ($soon) {
+            Found @{ key = 'raid'; level = 'warn'; title = 'RAID-контроллер предупреждает о дисках'; seen = $soon.Text; url = $url; why = 'Массив пока работает, но запас прочности уменьшился или скоро уменьшится.'
+                fix = 'Проверьте, что копия данных свежая.', 'Предсказан отказ: закажите такой же диск и замените, не дожидаясь.', 'Идёт перестройка: ничего не вынимайте и не перезагружайте.' }
+        }
+        if ($cache) {
+            Found @{ key = 'raid-cache'; level = 'warn'; title = 'Неисправны батарея или кэш RAID-контроллера'; seen = $cache.Text; url = 'https://phabricator.wikimedia.org/T202051'
+                why = 'Без батареи контроллер отключает кэш и пишет сразу на диски. Базы и виртуальные машины начинают тормозить.'; fix = 'Закажите батарею или модуль конденсаторов для этой модели контроллера.', 'Не включайте кэш записи принудительно: при отключении питания данные пропадут.' }
+        }
+        if ($p -or $spaces) { return }
+        if (-not $isVM -and (Get-Disk | Where-Object { "$($_.BusType)" -eq 'RAID' -or $_.FriendlyName -match 'PERC|LOGICAL VOLUME|RAID|AVAGO|\bMR9' })) {
+            $skipped.Add("RAID: Windows не видит дисков за контроллером. $(if ($isPC) { 'Проверьте массив в Intel Rapid Storage или утилите производителя.' } else { 'Установите `storcli64`, `perccli64` или `ssacli`, либо проверьте iDRAC или iLO.' })"); return
+        }
+        $NA
     }
 
     Check 'Здоровье дисков (SMART)' {
@@ -701,7 +789,6 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
                 fix = 'Проверьте, что данные с него копируются.', 'Запланируйте замену. Число растёт от проверки к проверке: меняйте сразу.' }
         }
         if ($isVM) { return $NA }   # у виртуального диска SMART нет, смотреть надо на хосте
-        if (Get-Disk | Where-Object { "$($_.BusType)" -eq 'RAID' }) { $skipped.Add("SMART дисков за RAID: Windows их не видит, проверьте массив в $(if ($isPC) { 'Intel Rapid Storage или утилите производителя' } else { 'iDRAC, iLO или утилите контроллера' }).") }
     }
 
     Check 'Файловые системы' {
@@ -922,10 +1009,36 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
             Found @{ key = 'svc-down'; level = $(if ($s.Name -match $KeyServices) { 'crit' } elseif ($failed -or $e) { 'warn' } else { 'info' }); title = "Служба «$($s.DisplayName)» не работает"
                 seen = "Имя $($s.Name), запуск «Автоматически», сейчас остановлена$(if ($s.StartName -notmatch 'LocalSystem|NT AUTHORITY|NT SERVICE') { ", учётная запись $($s.StartName)" })",
                     $(if ($e) { "$(When $e.TimeCreated), событие $($e.Id): $(Get-EventText $e)" } elseif ($failed) { "Код ошибки ${code}: $((New-Object ComponentModel.Win32Exception $code).Message)" } else { 'Ошибок нет: её остановили вручную или она завершилась сама' })
-                cause = $(if ($code -eq 112) { 'space' } elseif ($code -in 8, 14, 1450, 1455) { 'commit' })
+                cause = $(if ($code -eq 112) { 'space-sys', 'space' } elseif ($code -in 8, 14, 1450, 1455) { 'commit' })
                 why = 'Служба должна запускаться сама, но сейчас остановлена.'
                 fix = $(if ($ServiceErrors[$code]) { $ServiceErrors[$code].Replace('ИМЯ', $s.Name) }), "Запустите: ``Start-Service '$($s.Name)'``. Не запустилась: точный текст ошибки в журнале «Система».",
                     $(if (-not $failed -and -not $e) { 'Служба не нужна: переведите её в режим «Вручную».' }) }
+        }
+    }
+
+    if (-not $isPC) {
+        Check 'Терминальный сервер (RDS)' {
+            $t = Get-CimInstance -Namespace root\cimv2\TerminalServices -ClassName Win32_TerminalServiceSetting -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($t.TerminalServerMode -ne 1) { return $NA }   # 1 — роль узла сеансов, 0 — только администрирование
+            if ($t.Logons -eq 1 -or $t.SessionBrokerDrainMode) {
+                Found @{ key = 'rds-drain'; level = 'warn'; title = 'Терминальный сервер не пускает новых пользователей'; seen = 'Вход новых сеансов запрещён в настройках сервера'; url = 'https://learn.microsoft.com/en-us/windows/win32/termserv/win32-terminalservicesetting'
+                    why = 'Обычно вход запрещают на время работ и забывают разрешить.'; fix = 'Работы закончены: `change logon /enable`.', 'Сервер в ферме: разрешите подключения к нему и в диспетчере серверов, раздел «Службы удалённых рабочих столов».' }
+            }
+            $ask = { param($Method) try { Invoke-CimMethod -InputObject $t -MethodName $Method } catch { } }
+            $lic = @((& $ask GetSpecifiedLicenseServerList).SpecifiedLSList | Where-Object { $_ }); $left = (& $ask GetGracePeriodDays).DaysLeft
+            $grace = if ($left) { "Льготный период: осталось $left дн." } elseif ($null -ne $left) { 'Льготный период закончился' }
+            $setup = 'Политика «Службы удалённых рабочих столов → Узел сеансов → Лицензирование»: укажите сервер и режим лицензирования. Она главнее настроек в диспетчере серверов.', 'Проверьте итог: `lsdiag.msc`.'
+            if (-not $lic) {
+                if ((& $ask FindLicenseServers).LicenseServersList) { return }   # нашёлся сам через домен
+                Found @{ key = 'rds'; level = $(if ($null -ne $left -and $left -le 14) { 'crit' } else { 'warn' }); title = 'Терминальному серверу не указан сервер лицензий'; seen = $grace; url = "$MS/windows-server/remote/troubleshoot-rds-licensing-guidance"
+                    why = 'Без сервера лицензий пользователи работают 120 дней. Потом войти сможет только администратор: `mstsc /admin`.'; fix = @('Активируйте сервер лицензий и установите на него лицензии RDS CAL.') + $setup }
+            } else {
+                $dead = @(Get-DeadPorts ($lic | ForEach-Object { "${_}:135" }) | ForEach-Object { $_ -replace ':135$' })
+                if ($dead.Count -eq $lic.Count) {
+                    Found @{ key = 'rds'; level = $(if ($left -eq 0) { 'crit' } else { 'warn' }); title = 'Сервер лицензий RDS недоступен'; seen = "Не отвечают: $($dead -join ', ')", $grace; url = "$MS/windows-server/remote/troubleshoot-rds-licensing-guidance"
+                        why = 'Новые устройства и пользователи не получат лицензию и не войдут на терминальный сервер.'; fix = @('Проверьте, включён ли этот сервер и работает ли на нём служба `TermServLicensing`.', 'Откройте до него порты TCP 135 и 49152–65535.') + $setup }
+                }
+            }
         }
     }
 
@@ -947,6 +1060,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         foreach ($c in $fail.Keys) {
             Found @{ key = 'update'; level = 'warn'; title = "Обновления не ставятся, ошибка $c"; url = "$MS/windows-server/installing-updates-features-roles/fix-windows-update-errors"
                 seen = @($fail[$c].what | Select-Object -Unique -First 3) + "$(Often $fail[$c].n $fail[$c].last)"
+                cause = $(switch -regex ($c) { '80070070|800f0922' { 'space-sys' } '8024402c|80072ee7' { 'no-net', 'dns' } '80072ee2' { 'no-net', 'wsus', 'dns' } })
                 why = 'Пока обновление не установлено, компьютер открыт для уже известных уязвимостей.'
                 fix = $(if ($UpdateFix[$c]) { $UpdateFix[$c] } else { "Перезагрузите и повторите. Не помогло. $DismFix" }), 'Подробности: `Get-WindowsUpdateLog` и `C:\Windows\Logs\CBS\CBS.log`.' }
         }
@@ -1147,6 +1261,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     }
 
     # ── Резервное копирование ──
+    $backupCause = { param([string]$Text) if ($Text -match 'VSS|shadow|snapshot|тенев|снимк') { 'vss-writer', 'vss-lost' } elseif ($Text -match 'space|мест') { 'space', 'space-sys' } }   # причину берём из текста события
     foreach ($s in $services | Where-Object { $_.State -eq 'Running' -and $_.Name -match '^MSSQL(SERVER$|\$)' }) {
         $inst = if ($s.Name -eq 'MSSQLSERVER') { '.' } else { ".\$($s.Name.Substring(6))" }
         Check "Базы SQL Server: $($s.Name)" {
@@ -1197,7 +1312,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
             }
             $good = $e | Where-Object Id -eq 4 | Select-Object -First 1
             if ($e[0].Level -eq 2 -or ($now - $e[0].TimeCreated).Days -gt 7) {
-                Found @{ key = 'backup'; level = 'crit'; title = 'Резервная копия сервера не создаётся'; seen = "Последняя удачная: $(if ($good) { When $good.TimeCreated } else { 'не найдена за месяц' })", $(if ($e[0].Level -eq 2) { "$(When $e[0].TimeCreated), событие $($e[0].Id): $(Get-EventText $e[0])" })
+                Found @{ key = 'backup'; level = 'crit'; cause = & $backupCause (Get-EventText $e[0] 600); title = 'Резервная копия сервера не создаётся'; seen = "Последняя удачная: $(if ($good) { When $good.TimeCreated } else { 'не найдена за месяц' })", $(if ($e[0].Level -eq 2) { "$(When $e[0].TimeCreated), событие $($e[0].Id): $(Get-EventText $e[0])" })
                     why = 'При отказе диска или атаке шифровальщика восстанавливать будет не из чего.'; fix = 'Проверьте место и доступность диска или папки для копий.', 'Проверьте `wbadmin get versions` и `vssadmin list writers`.', 'Запустите копию вручную и проверьте восстановление одного файла.' }
             }
         }
@@ -1216,7 +1331,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         Check "Задания $log" {
             $jobs = @(Get-Events $log "*[System[EventID=190 and $since]]" 2000 | Group-Object { if ((Get-EventText $_) -match "'(.+?)'") { $Matches[1] } else { '' } } | ForEach-Object { $_.Group[0] } | Where-Object Level -eq 2)
             if ($jobs) {
-                Found @{ key = 'backup'; level = 'crit'; title = 'Задание Veeam завершилось ошибкой'; seen = $jobs | Select-Object -First 8 | ForEach-Object { "$(When $_.TimeCreated): $(Get-EventText $_)" }; why = 'Последний запуск задания неудачный, свежей копии нет.'
+                Found @{ key = 'backup'; level = 'crit'; cause = & $backupCause (($jobs | ForEach-Object { Get-EventText $_ 600 }) -join ' '); title = 'Задание Veeam завершилось ошибкой'; seen = $jobs | Select-Object -First 8 | ForEach-Object { "$(When $_.TimeCreated): $(Get-EventText $_)" }; why = 'Последний запуск задания неудачный, свежей копии нет.'
                     fix = 'Откройте статистику задания в консоли Veeam: там причина по каждой машине.', 'Частые причины: нет места в хранилище, сбой VSS на машине, сменился пароль учётной записи.', 'После исправления запустите задание вручную и дождитесь успеха.' }
             }
         }
@@ -1278,6 +1393,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         $root = @(foreach ($k in $f.After) { $list | Where-Object { $_.Key -eq $k -and $_.Level -ne 'info' } })
         $f.After = "$(if ($root) { $root[0].Title })"
     }
+    $list = @($list | Sort-Object { $LevelRank[$_.Level] }, { [bool]$_.After }, { $i = [array]::IndexOf($First, $_.Key); if ($i -lt 0) { 99 } else { $i } }, N)   # причины раньше следствий
     $bios = Get-CimInstance Win32_BIOS; $l = $state.load
     $by = try { Get-Events 'System' "*[System[Provider[@Name='User32'] and EventID=1074]]" 1 } catch { $null }   # кто и чем перезагрузил или выключил в последний раз
     if ($by) {
@@ -1330,8 +1446,9 @@ function Tags($n) {
 }
 
 function Format-Machine($r, [string]$Id) {
+    if (@($r.Findings).Count -gt 5) { "<ol class='toc'>$(-join ($r.Findings | ForEach-Object { "<li class='l-$($_.Level)'><a href='#f$Id-$($_.N)'>$(Esc $_.Title)</a></li>" }))</ol>" }
     foreach ($f in $r.Findings) {
-        "<div class='f'><div><span class='tag $($f.Level)'>$($LevelName[$f.Level])</span></div><div><h3>$(Esc $f.Title)</h3><ul class='seen'>$(-join ($f.Seen | ForEach-Object { "<li>$(Esc $_)</li>" }))</ul>"
+        "<div class='f' id='f$Id-$($f.N)'><div><span class='tag $($f.Level)'>$($LevelName[$f.Level])</span></div><div><h3>$(Esc $f.Title)</h3><ul class='seen'>$(-join ($f.Seen | ForEach-Object { "<li>$(Esc $_)</li>" }))</ul>"
         if ($f.After) { "<p class='after'>Возможно, это следствие. Сначала исправьте «$(Esc $f.After)».</p>" }
         "<p>$(Rich $f.Why)</p><ol>$(-join ($f.Fix | ForEach-Object { "<li>$(Rich $_)</li>" }))</ol>"
         if ($f.Url) { "<p class='src'><a href='$(Esc $f.Url)'>Источник</a></p>" }
@@ -1369,6 +1486,7 @@ h1{font-size:28px;line-height:1.2;margin:0 0 4px;font-weight:600}h2{font-size:19
 h3{font-size:18px;line-height:1.35;margin:0 0 6px;font-weight:600}p{margin:6px 0}a{color:#0b5cad}.sub{color:#56606b}.good{color:#1c6b36;font-weight:600}
 .tag{display:inline-block;padding:1px 9px;border-radius:3px;color:#fff;font-size:13px;font-weight:600;white-space:nowrap}.crit{background:#b3261e}.warn{background:#8a5300}.info{background:#56606b}
 .f{display:flex;padding:20px 0;border-top:1px solid #d9dee3}.f:first-of-type{margin-top:16px}.f>div:first-child{flex:0 0 112px}.f>div:last-child{flex:1;min-width:0}
+.toc{columns:2 320px;column-gap:28px;margin:16px 0 0;padding-left:26px}.toc li{margin:3px 0;break-inside:avoid}.l-crit::marker{color:#b3261e;font-weight:700}.l-warn::marker{color:#8a5300;font-weight:700}
 .seen{margin:0 0 8px;padding:0;list-style:none}li,td{overflow-wrap:anywhere;word-wrap:break-word}ol{margin:4px 0;padding-left:22px}ol li{margin:4px 0}
 code{font:13px/1.5 Consolas,"Cascadia Mono",monospace;background:#eef1f4;padding:1px 5px;border-radius:3px;-webkit-user-select:all;user-select:all}.after{color:#8a5300}.src{font-size:13px}
 table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid #e3e7eb;vertical-align:top}th{font-weight:600;color:#56606b;font-size:13px}
@@ -1381,10 +1499,10 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
 '@)
     if ($many) {
         $html += "<h1>Проверено машин: $($Results.Count)</h1><p class='sub'>$(Esc $one.When)</p>"
-        $same = @($Results | ForEach-Object { $r = $_; $r.Findings | Where-Object { $_.Level -ne 'info' -and $_.Key -ne 'offline' } | Group-Object Key | ForEach-Object { [pscustomobject]@{ Key = $_.Name; Title = $_.Group[0].Title; Host = $r.Host } } } | Group-Object Key | Where-Object Count -ge 2 | Sort-Object Count -Descending)
+        $same = @($Results | ForEach-Object { $r = $_; $r.Findings | Where-Object { $_.Level -ne 'info' -and $_.Key -ne 'offline' } | ForEach-Object { $_.Title -replace '\d+(?= дн)|(?<=: )\d+$', '…' } | Select-Object -Unique | ForEach-Object { [pscustomobject]@{ Title = $_; Host = $r.Host } } } | Group-Object Title | Where-Object Count -ge 2 | Sort-Object Count -Descending)
         if ($same) {
             $html += "<h2>Повторяется на нескольких машинах</h2><p class='sub'>Ищите общую причину: обновление, политика, DNS, коммутатор, хранилище.</p><div class='wide'><table><tr><th>Проблема</th><th class='n'>Машин</th><th>Где</th></tr>"
-            $html += $same | ForEach-Object { "<tr><td>$(Esc $_.Group[0].Title)</td><td class='n'>$($_.Count)</td><td>$(Esc ($_.Group.Host -join ', '))</td></tr>" }
+            $html += $same | ForEach-Object { "<tr><td>$(Esc $_.Name)</td><td class='n'>$($_.Count)</td><td>$(Esc ($_.Group.Host -join ', '))</td></tr>" }
             $html += '</table></div>'
         }
         $html += "<h2>Все машины</h2><div class='wide'><table><tr><th>Машина</th><th>Итог</th><th>С чего начать</th></tr>"

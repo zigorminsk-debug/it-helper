@@ -71,6 +71,7 @@ IDLE_UNITS='^(fwupd-refresh|motd-news|apt-news|esm-cache|ua-timer|ubuntu-advanta
 
 have() { command -v "$1" >/dev/null 2>&1; }
 num() { [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo 0; }
+first() { sed -n "1,$1p"; }   # как head, но читает всё: без ошибок «Broken pipe» при запуске из планировщика
 lines() { [[ $1 ]] && printf '%s\n' "$1" | wc -l || echo 0; }
 day() { date -d "@$1" +%d.%m.%Y; }
 days_to() { echo $(( ($(date -ud "$(date -d "@$1" +%F)" +%s) - $(date -ud "$(date -d "@$NOW" +%F)" +%s)) / 86400 )); }   # 0 — сегодня, меньше нуля — прошло
@@ -99,9 +100,12 @@ check() {
 
 # Слева возможное следствие, справа его причины. Найдено и то и другое — отчёт советует начать с причины.
 declare -A CAUSED_BY=(
-    [fs]='disk disk-timeout power' [raid]='disk' [slow-disk]='disk raid disk-timeout ram-low oom' [hung]='disk raid nfs slow-disk disk-timeout'
-    [power]='hw-fatal kernel-panic' [dns]='no-net' [time]='no-net dns' [update]='space' [app-crash]='hw-fatal'
+    [fs]='disk disk-timeout power' [raid]='disk' [slow-disk]='disk raid raid-cache disk-timeout ram-low oom' [hung]='disk raid nfs slow-disk disk-timeout'
+    [power]='hw-fatal kernel-panic' [dns]='no-net' [time]='no-net dns' [app-crash]='hw-fatal'
 )
+
+# При одинаковой срочности сначала идёт то, что грозит данным, затем то, от чего зависит остальное.
+FIRST=' disk raid thin fs hw-fatal kernel-panic oom no-net dns '
 
 # ═══ ПРОВЕРКИ ═══
 
@@ -131,7 +135,7 @@ check_load() {
 
     local busy steal swap top; IFS=$'\t' read -r _ busy _ steal swap < <(printf '%s\n' "$LOAD" | grep '^cpu')
     CPU=$busy
-    top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k4 -rn | head -3 | awk -F'\t' '{ printf "%s%s %s%%", s, $2, $4; s = ", " }')
+    top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k4 -rn | first 3 | awk -F'\t' '{ printf "%s%s %s%%", s, $2, $4; s = ", " }')
     if (( busy >= 90 )); then
         found warn cpu 'Процессор загружен почти полностью' "За $SECONDS_LOAD с загрузка в среднем $busy%"$'\n'"Больше всех: $top" 'Остальным программам не хватает времени процессора, сервер отвечает рывками.' '' \
             'Проверьте, держится ли нагрузка минутами: `top`, клавиша P сортирует по процессору.' 'Служба знакомая: посмотрите её журнал и запросы за это время. Незнакомый процесс: `ls -l /proc/НОМЕР/exe`, так часто выглядит майнер.' 'Нагрузка обычная: добавьте ядра или разнесите службы.'
@@ -143,7 +147,7 @@ check_load() {
 
     local total avail; total=$(mem MemTotal); avail=$(mem MemAvailable)
     if (( avail < total / 10 && avail < 4 * 2**30 || swap > 200 && avail < total / 5 )); then
-        top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k5 -rn | head -3 | while IFS=$'\t' read -r _ n c _ r _; do echo "$n$( (( c > 1 )) && echo " (процессов: $c)") $(size "$r")"; done | paste -sd, | sed 's/,/, /g')
+        top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k5 -rn | first 3 | while IFS=$'\t' read -r _ n c _ r _; do echo "$n$( (( c > 1 )) && echo " (процессов: $c)") $(size "$r")"; done | paste -sd, | sed 's/,/, /g')
         found "$( (( avail < total / 25 )) && echo crit || echo warn)" ram-low 'Не хватает оперативной памяти' "Доступно $(size "$avail") из $(size "$total")$( (( swap > 0 )) && echo ", идёт обмен с диском: $swap страниц в секунду")"$'\n'"Больше всех: $top" \
             'Ядро сбрасывает память на диск, а когда она кончится, завершит самый большой процесс.' '' 'Перезапустите службу, которая занимает больше всех. Память снова растёт: это утечка, обновите программу.' \
             'Ограничьте аппетит в настройках: `shared_buffers`, `innodb_buffer_pool_size`, `-Xmx`, число процессов php-fpm.' 'Программы ведут себя нормально: добавьте ОЗУ.'
@@ -152,7 +156,7 @@ check_load() {
     local dev n ms load
     while IFS=$'\t' read -r _ dev n ms load; do
         [[ -e /sys/block/$dev/device ]] && (( n >= 30 && ${ms%.*} >= 25 && load >= 50 )) || continue
-        top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k6 -rn | head -3 | while IFS=$'\t' read -r _ n _ _ _ r; do echo "$n $(size "$r")/с"; done | paste -sd';' | sed 's/;/, /g')
+        top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k6 -rn | first 3 | while IFS=$'\t' read -r _ n _ _ _ r; do echo "$n $(size "$r")/с"; done | paste -sd';' | sed 's/;/, /g')
         found "$( (( ${ms%.*} >= 50 )) && echo crit || echo warn)" slow-disk 'Диск отвечает слишком медленно' "$dev: ответ ${ms%.*} мс (норма до 25), занят на $load%"$'\n'"Больше всех читают и пишут: $top" 'Программы ждут диск, даже если процессор и память свободны.' '' \
             'Проверьте, что нагружает диск в это время: резервная копия, перестройка RAID, индексация базы.' 'Проверьте SMART: умирающий диск тоже отвечает медленно.' "$([[ $VIRT != none ]] && echo 'Виртуальная машина: проверьте хранилище хоста и старые снимки.' || echo 'Перенесите базы на SSD.')"
     done < <(printf '%s\n' "$LOAD" | grep '^disk')
@@ -178,7 +182,7 @@ check_space() {
             [[ -d $path && $(stat -c %d "$path" 2>/dev/null) == "$(stat -c %d "$mnt" 2>/dev/null)" ]] || continue
             mb=$(timeout 20 du -xsm "$path" 2>/dev/null | cut -f1); (( $(num "$mb") >= 300 )) && big+="$mb|$path|$hint"$'\n'
         done < <(printf '%s' "$HOGS")
-        while IFS='|' read -r mb path hint; do [[ $path ]] && fix+=("$(size $(( mb * 2**20 ))) — \`$path\`: $hint."); done < <(printf '%s' "$big" | sort -rn | head -5)
+        while IFS='|' read -r mb path hint; do [[ $path ]] && fix+=("$(size $(( mb * 2**20 ))) — \`$path\`: $hint."); done < <(printf '%s' "$big" | sort -rn | first 5)
         found "$level" space "Заканчивается место на $mnt" "Свободно $(size "$avail") из $(size "$total") ($pct%), устройство $dev, $type" 'Когда место кончится, остановятся базы и журналы, а службы перестанут запускаться.' 'https://docklab.legacies.ro/blog/linux-server-disk-full-what-to-delete' \
             "${fix[@]}" "Найдите крупные папки: \`du -xh --max-depth=2 $mnt | sort -h | tail -20\`." 'Чистить нечего: расширьте том или перенесите данные.'
     done < <(timeout 20 df -PlT -B1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x iso9660 -x efivarfs -x fuse.snapfuse 2>/dev/null | sed 1d)
@@ -189,7 +193,7 @@ check_space() {
     done | sort -u -k2,2 | sort -rn)
     if [[ $what ]]; then
         total=$(printf '%s\n' "$what" | awk '{ s += $1 * 512 } END { printf "%.0f", s }')
-        (( total > 2**30 )) && found warn deleted-open 'Удалённые файлы всё ещё занимают место' "Занято $(size "$total")"$'\n'"$(printf '%s\n' "$what" | head -4 | while read -r n _ c p; do echo "$c (процесс $p): $(size $(( n * 512 )))"; done)" \
+        (( total > 2**30 )) && found warn deleted-open 'Удалённые файлы всё ещё занимают место' "Занято $(size "$total")"$'\n'"$(printf '%s\n' "$what" | first 4 | while read -r n _ c p; do echo "$c (процесс $p): $(size $(( n * 512 )))"; done)" \
             'Файл удалили, а программа держит его открытым. Поэтому du показывает меньше, чем df.' '' 'Перезапустите эту службу: место освободится сразу.' 'Перезапуск невозможен: `ls -l /proc/ПРОЦЕСС/fd | grep deleted`, затем `truncate -s 0 /proc/ПРОЦЕСС/fd/НОМЕР`.' 'Причина обычно в журнале, который удалили вручную. Настройте logrotate.'
     fi
 }
@@ -206,15 +210,15 @@ check_inodes() {
 check_smart() {
     [[ $VIRT == none ]] || return $NA
     grep -qs '^0x0104' /sys/bus/pci/devices/*/class && RAID_CARD=1
-    if ! have smartctl; then SKIPPED+=('SMART дисков: установите smartmontools и повторите.'); return; fi
+    if ! have smartctl; then [[ $RAID_TOOLS ]] || SKIPPED+=('SMART дисков: установите smartmontools и повторите.'); return; fi
     (( EUID == 0 )) || return $NA
     local dev kind out rc name bad worn id text n any=''
     while read -r dev _ kind _; do
         out=$(timeout 30 smartctl -iHA "$dev" -d "$kind" 2>/dev/null); rc=$?; bad='' worn=''
         printf '%s\n' "$out" | grep -q 'SMART' || continue
-        any=1; name="$dev ($(printf '%s\n' "$out" | sed -nE 's/^(Device Model|Model Number|Product): *//p' | head -1), серийный номер $(printf '%s\n' "$out" | sed -nE 's/^Serial [Nn]umber: *//p' | head -1))"
+        any=1; name="$dev ($(printf '%s\n' "$out" | sed -nE 's/^(Device Model|Model Number|Product): *//p' | first 1), серийный номер $(printf '%s\n' "$out" | sed -nE 's/^Serial [Nn]umber: *//p' | first 1))"
         attr() { printf '%s\n' "$out" | awk -v i="$1" '$1 == i && NF >= 10 { print $10; exit }'; }
-        field() { printf '%s\n' "$out" | sed -nE "s/^$1: *([0-9,]+).*/\\1/p" | head -1 | tr -d ,; }
+        field() { printf '%s\n' "$out" | sed -nE "s/^$1: *([0-9,]+).*/\\1/p" | first 1 | tr -d ,; }
         (( rc & 8 )) && bad+='диск предсказывает свой отказ; '
         while IFS='|' read -r id text; do n=$(num "$(attr "$id")"); (( n > 0 )) && bad+="$text: $n; "; done < <(printf '%s\n' '187|неисправимых ошибок' '197|секторов ждут замены' '198|секторов не читается')
         n=$(num "$(field 'Media and Data Integrity Errors')"); (( n > 0 )) && bad+="ошибок данных: $n; "
@@ -230,7 +234,32 @@ check_smart() {
             found warn disk-worn 'Диск изнашивается' "$name: ${worn%; }" 'Диск ещё работает, но его запас прочности уходит.' '' 'Проверьте, что данные с него копируются.' 'Запланируйте замену. Число растёт от проверки к проверке: меняйте сразу.'
         fi
     done < <(timeout 30 smartctl --scan 2>/dev/null)
-    [[ $any ]] || SKIPPED+=("SMART: диски не отдают данные$([[ $RAID_CARD ]] && echo ', они за RAID-контроллером. Проверьте iDRAC, iLO, storcli или ssacli').")
+    [[ $any || $RAID_TOOLS ]] || SKIPPED+=("SMART: диски не отдают данные$([[ $RAID_CARD ]] && echo ', они за RAID-контроллером').")
+}
+
+# Утилиты RAID-контроллеров: storcli и perccli (Broadcom, Dell, Lenovo), ssacli (HPE). nolog — не писать журнал в текущую папку.
+raid_tools() { local t; for t in storcli64 perccli64 /opt/MegaRAID/storcli/storcli64 /opt/MegaRAID/perccli/perccli64 ssacli hpssacli; do have "$t" && echo "$t"; done; }
+ask_raid() {
+    if [[ $1 == *ssacli ]]; then timeout 60 "$1" ctrl all show config; timeout 60 "$1" ctrl all show status
+    else timeout 60 "$1" /call show nolog; timeout 120 "$1" /call/eall/sall show all nolog; fi 2>/dev/null
+}
+# Из вывода утилиты оставляет «уровень|текст»: crit — отказ, warn — скоро отказ или перестройка, cache — батарея и кэш, ok — исправный том.
+parse_raid() {
+    awk 'BEGIN { t["Dgrd"] = "работает без одного из дисков"; t["Pdgd"] = "часть дисков отказала"; t["OfLn"] = "отключён, данные недоступны"
+            t["Failed"] = "отказал"; t["UBad"] = "неисправен"; t["Offln"] = "отключён"; t["Msng"] = "пропал"; t["Rbld"] = "идёт перестройка"; t["Cpybck"] = "копируется на замену" }
+        function say(level, text) { if (!told[text]++) out = out level "|" text "\n" }
+        function volume(   i) { for (i = 4; i < NF; i++) if ($(i + 1) ~ /^[MGTP]B$/) return $i " " $(i + 1) }
+        { sub(/\r$/, "") }
+        /^ *[0-9]+\/[0-9]+ +[^ ]+ +[A-Za-z]+ / { vd[++n] = "том " $1 ", " $2 ", " volume() ": " $3; state[n] = $3; split($1, group, "/"); dg[n] = group[1]; next }
+        /^ *[0-9]*:[0-9]+ +[0-9]+ +[A-Za-z]+ / && $3 in t { if ($3 ~ /^(Rbld|Cpybck)$/) busy[$4] = 1; say($3 ~ /^(Rbld|Cpybck)$/ ? "warn" : "crit", "диск " $1 ", " volume() ": " $3 ", " t[$3]); next }
+        /^Drive \/c.* State/ { drive = $2 }
+        /Predictive Failure Count = [1-9]|alert flagged by drive = Yes/ { say("warn", "диск " drive " предсказывает свой отказ") }
+        /^ *(CV[A-Z]*[0-9]+|[A-Za-z]*BBU[0-9]*) +[A-Za-z]/ && $2 !~ /^(Optimal|Optl|Learn|Charg)/ { say("cache", "батарея " $1 ": " $2) }
+        /^ *(logicaldrive|physicaldrive) / { sub(/^ */, ""); sub(/^logicaldrive/, "том"); sub(/^physicaldrive/, "диск")
+            say(/Predictive|Recovering|Rebuild/ ? "warn" : /Failed|Interim Recovery/ ? "crit" : "ok", $0) }
+        /^ *(Cache|Battery\/Capacitor) Status: / && !/Status: (OK|Not Configured|Recharging|Charging)/ { sub(/^ */, ""); say("cache", $0) }
+        END { for (i = 1; i <= n; i++) if (state[i] == "Optl") print "ok|" vd[i]; else if (state[i] == "Rec" || dg[i] in busy) print "warn|" vd[i] ", идёт перестройка"; else print "crit|" vd[i] (state[i] in t ? ", " t[state[i]] : "")
+            printf "%s", out }'
 }
 
 read_mdstat() { cat /proc/mdstat 2>/dev/null; }
@@ -261,7 +290,18 @@ check_raid() {
                 'Удалите старые снимки и ненужные тома: `lvs`.' "Добавьте место: \`lvextend -L +50G $lv\`, метаданные: \`lvextend --poolmetadatasize +1G $lv\`." 'Верните свободное место внутри машин: `fstrim -av`, у дисков машин должен быть включён discard.'
         done < <(timeout 20 lvs --noheadings --separator ' ' -o lv_attr,lv_full_name,data_percent,metadata_percent 2>/dev/null)
     fi
-    [[ $RAID_CARD && ! $(command -v storcli storcli64 perccli perccli64 ssacli) ]] && SKIPPED+=('Аппаратный RAID: Linux не видит состояние массива. Проверьте iDRAC, iLO или утилиту контроллера.')
+    local tool hw=''; for tool in $RAID_TOOLS; do hw+=$(ask_raid "$tool" | parse_raid)$'\n'; done
+    if [[ $hw == *'|'* ]]; then
+        any=1; state=$(printf '%s\n' "$hw" | sed -n 's/^crit|//p'); line=$(printf '%s\n' "$hw" | sed -n 's/^warn|//p'); rebuild=$(printf '%s\n' "$hw" | sed -n 's/^cache|//p')
+        if [[ $state ]]; then
+            found crit raid 'RAID-контроллер: отказал диск' "$state${line:+$'\n'$line}" 'Запаса прочности нет или он уменьшился: следующий отказ уничтожит данные.' 'https://hostkey.com/documentation/technical/server_state/disk_health/' 'Проверьте, что копия данных свежая.' \
+                'Подсветите диск, чтобы не вынуть соседний: `storcli64 /c0/e252/s0 start locate` или `ssacli ctrl slot=0 pd 1I:1:2 modify led=on`.' 'Замените его, не выключая сервер, на диск того же типа и не меньшего объёма. Перестройка обычно начинается сама.' 'До её конца не перезагружайте сервер и не трогайте другие диски.'
+        elif [[ $line ]]; then
+            found warn raid 'RAID-контроллер предупреждает о дисках' "$line" 'Массив пока работает, но запас прочности уменьшился или скоро уменьшится.' 'https://hostkey.com/documentation/technical/server_state/disk_health/' 'Проверьте, что копия данных свежая.' 'Предсказан отказ: закажите такой же диск и замените, не дожидаясь.' 'Идёт перестройка: ничего не вынимайте и не перезагружайте.'
+        fi
+        [[ $rebuild ]] && found warn raid-cache 'Неисправны батарея или кэш RAID-контроллера' "$rebuild" 'Без батареи контроллер отключает кэш и пишет сразу на диски. Базы и виртуальные машины начинают тормозить.' 'https://phabricator.wikimedia.org/T202051' \
+            'Закажите батарею или модуль конденсаторов для этой модели контроллера.' 'Не включайте кэш записи принудительно: при отключении питания данные пропадут.'
+    elif [[ $RAID_CARD ]]; then SKIPPED+=('Аппаратный RAID: Linux не видит состояние массива. Установите `storcli64`, `perccli64` или `ssacli`, либо проверьте iDRAC или iLO.'); fi
     [[ $any ]] || return $NA
 }
 
@@ -283,7 +323,7 @@ check_mounts() {
             "Проверьте сервер ${dev%%:*}: сеть, службу и диск на нём. Он вернётся, и программы продолжат сами." "Сервер не вернётся: \`umount -f $mnt\`, не помогло — \`umount -l $mnt\`. Незаписанные данные пропадут."
     done < /proc/mounts
     if have findmnt; then
-        err=$(findmnt --verify 2>/dev/null | awk '/^[^ ]/ { m = $0 } /\[E\]/ { sub(/^ *\[E\] */, ""); print m ": " $0 }' | head -4)
+        err=$(findmnt --verify 2>/dev/null | awk '/^[^ ]/ { m = $0 } /\[E\]/ { sub(/^ *\[E\] */, ""); print m ": " $0 }' | first 4)
         [[ $err ]] && found warn fstab 'Ошибка в /etc/fstab: сервер может не загрузиться' "$err" 'Сейчас сервер работает, но при следующей загрузке остановится в аварийном режиме.' '' 'Исправьте строку и проверьте: `findmnt --verify`, затем `mount -a`.' 'Диск нужен не всегда: добавьте в параметры `nofail`.'
     fi
 }
@@ -295,7 +335,7 @@ rule() {
     hits=$(printf '%s\n' "$KLOG" | grep -E -- "$re") || return
     (( $(lines "$hits") >= min )) || return
     seen=$(printf '%s\n' "$hits" | sed -E 's/^([0-9]+)[^ ]* [^ ]+ [^ ]+: (\[ *[0-9.]+\] )?/\1 /' | { [[ ${PICK-} ]] && sed -E "s/^([0-9]+) (.* )?$PICK.*/\\1 \\3/" || cat; } | cut -c1-170 |
-        awk '{ t = $1; $1 = ""; k = $0; gsub(/0x[0-9a-f]+|[0-9][0-9][0-9]+/, "#", k); n[k]++; last[k] = t; txt[k] = substr($0, 2) } END { for (k in n) print n[k] "\t" last[k] "\t" txt[k] }' | sort -rn | head -4 |
+        awk '{ t = $1; $1 = ""; k = $0; gsub(/0x[0-9a-f]+|[0-9][0-9][0-9]+/, "#", k); n[k]++; last[k] = t; txt[k] = substr($0, 2) } END { for (k in n) print n[k] "\t" last[k] "\t" txt[k] }' | sort -rn | first 4 |
         while IFS=$'\t' read -r n t txt; do echo "$txt: $( (( n > 1 )) && echo "$(times "$n"), последний ")$(when "$t")"; done)
     found "$level" "$key" "$title" "$seen" "$why" "$url" "$@"
 }
@@ -335,7 +375,7 @@ check_kernel() {
 check_boots() {
     [[ $CONTAINER == none ]] || return $NA
     local id bad='' n=0 ids last panic
-    panic=$(find /var/lib/systemd/pstore /sys/fs/pstore /var/crash -maxdepth 3 \( -name 'dmesg*' -o -name 'vmcore*' \) -mtime "-$DAYS" 2>/dev/null | head -4)
+    panic=$(find /var/lib/systemd/pstore /sys/fs/pstore /var/crash -maxdepth 3 \( -name 'dmesg*' -o -name 'vmcore*' \) -mtime "-$DAYS" 2>/dev/null | first 4)
     [[ $panic ]] && found crit kernel-panic 'Ядро аварийно останавливалось (kernel panic)' "$panic" 'Сервер перезагрузился из-за ошибки ядра, драйвера или железа. Перед остановкой он сохранил журнал.' '' 'Откройте файл dmesg и найдите строку «Kernel panic» или «BUG»: рядом указан модуль.' 'Обновите ядро и этот драйвер. Разные модули каждый раз: проверьте память.'
     have journalctl || return $NA
     ids=$(journalctl --list-boots --no-pager 2>/dev/null | awk '$1 ~ /^-[0-9]+$/ { print $1 }' | sort -n | tail -8)
@@ -353,7 +393,7 @@ check_boots() {
         "$([[ $VIRT == none ]] && echo 'Проверьте журнал iDRAC, iLO или IPMI за это время (`ipmitool sel list`) и питание.' || echo 'Проверьте на хосте, не сбрасывали ли машину и не перезагружался ли сам хост.')" 'Прочитайте последние строки перед обрывом: `journalctl -b -1 -n 100`.' 'Чтобы поймать причину в следующий раз, включите kdump.'
 }
 
-unit_log() { journalctl -u "$1" -n 60 -q --no-pager -o cat 2>/dev/null | grep -vE '^(Start(ing|ed) |Stopp(ing|ed) |Failed to start |Dependency failed)|^[^ ]+: (Main process exited|Control process exited|Failed with result|Scheduled restart|Start request repeated|Service RestartSec|Service hold-off|Consumed |Unit entered failed|Deactivated|Succeeded|Triggering OnFailure|Changed )|^/[^ ]+:[0-9]+: .*ignor(ing|ed)|^$' |
+unit_log() { journalctl -u "$1" -n 60 -q --no-pager -o cat 2>/dev/null | grep -vE '^(Start(ing|ed) |Stopp(ing|ed) |(Unm|M)ount(ing|ed) |Failed to (start|mount) |Dependency failed)|dmesg\(1\) may have more|^[^ ]+: (Main process exited|Mount process exited|Control process exited|Failed with result|Scheduled restart|Start request repeated|Service RestartSec|Service hold-off|Consumed |Unit entered failed|Deactivated|Succeeded|Triggering OnFailure|Changed )|^/[^ ]+:[0-9]+: .*ignor(ing|ed)|^$' |
     awk -v n="$2" '{ all[++a] = $0 } tolower($0) ~ /error|fail|denied|cannot|could not|no such|invalid|refused|unknown|not found|emerg|fatal|exception|in use/ { bad[++b] = $0 }
         END { if (b) for (i = b > n ? b - n + 1 : 1; i <= b; i++) print bad[i]; else for (i = a > n ? a - n + 1 : 1; i <= a; i++) print all[i] }' | cut -c1-220; }
 unit_hint() {   # итог, код, последние строки журнала
@@ -395,9 +435,9 @@ check_units() {
         fi
         CAUSE=$(unit_cause "$result" "$code" "$log") found "$level" svc-down "Служба ${unit%.service} не работает" "$desc, итог: $result${code:+, код $code}"$'\n'"$log" 'Служба включена, но завершилась с ошибкой.' '' \
             "$(unit_hint "$result" "$code" "$log" | sed "s/СЛУЖБА/$unit/")" "Прочитайте журнал: \`journalctl -u $unit -n 100\`." "Устраните причину и запустите: \`systemctl reset-failed $unit && systemctl restart $unit\`."
-    done < <(systemctl list-units --state=failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' | head -12)
+    done < <(systemctl list-units --state=failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' | first 12)
 
-    n=$(systemctl show '*.service' -p Id -p NRestarts -p SubState 2>/dev/null | awk -F= '$1 == "Id" { id = $2 } $1 == "NRestarts" { r = $2 } $1 == "SubState" { s = $2 } /^$/ { if (r >= 5) print r, id, s; r = 0; s = "" } END { if (r >= 5) print r, id, s }' | sort -rn | head -5)
+    n=$(systemctl show '*.service' -p Id -p NRestarts -p SubState 2>/dev/null | awk -F= '$1 == "Id" { id = $2 } $1 == "NRestarts" { r = $2 } $1 == "SubState" { s = $2 } /^$/ { if (r >= 5) print r, id, s; r = 0; s = "" } END { if (r >= 5) print r, id, s }' | sort -rn | first 5)
     while read -r n unit code; do
         [[ $unit && $down != *" $unit "* ]] || continue
         log=$(unit_log "$unit" 2)
@@ -410,7 +450,7 @@ check_docker() {
     have docker || return $NA
     local list; list=$(timeout 15 docker ps -a --format '{{.Names}}|{{.Status}}' 2>/dev/null) || return $NA   # служба стоит: об этом скажет проверка служб
     [[ $list ]] || return $NA
-    list=$(printf '%s\n' "$list" | grep -E '\|(Restarting|Dead)|\(unhealthy\)' | head -8)
+    list=$(printf '%s\n' "$list" | grep -E '\|(Restarting|Dead)|\(unhealthy\)' | first 8)
     [[ $list ]] || return
     local -a names; mapfile -t names < <(printf '%s\n' "$list" | cut -d'|' -f1)
     CAUSE=$(docker inspect -f '{{.State.OOMKilled}}' "${names[@]}" 2>/dev/null | grep -qx true && echo 'oom-limit oom') found "$(printf '%s\n' "$list" | grep -q Restarting && echo crit || echo warn)" container 'Контейнер не работает как надо' "$(printf '%s\n' "$list" | sed 's/|/: /')" 'Restarting: контейнер падает и запускается снова. Unhealthy: запущен, но не проходит проверку.' '' \
@@ -477,13 +517,14 @@ check_updates() {
     local n=0 last days fresh why='' new run old
     run=$(uname -r)
     if [[ $CONTAINER == none ]]; then
-        [[ -f /var/run/reboot-required ]] && why="Просят: $(sort -u /var/run/reboot-required.pkgs 2>/dev/null | head -4 | paste -sd' ' | sed 's/ /, /g')"
+        [[ -f /var/run/reboot-required ]] && why="Просят: $(sort -u /var/run/reboot-required.pkgs 2>/dev/null | first 4 | paste -sd' ' | sed 's/ /, /g')"
+        [[ -f /run/reboot-needed ]] && why='Просит zypper'   # SUSE
         new=$(find /boot -maxdepth 1 -name "vmlinuz-*[.-]${run##*[.-]}" ! -name '*rescue*' 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V | tail -1)
         [[ $new && $new != "$run" && $(printf '%s\n%s\n' "$new" "$run" | sort -V | tail -1) == "$new" ]] && why+="${why:+$'\n'}Работает ядро $run, установлено $new"
         [[ $why ]] && found warn reboot 'Обновление ждёт перезагрузки' "$why"$'\n'"Работает без перезагрузки $(( UPTIME / 86400 )) дн." 'Исправления ядра и библиотек установлены, но не действуют, пока сервер не перезагрузится.' '' 'Перезагрузите в окно обслуживания.' 'Нужен только перезапуск служб: их покажет `needrestart` или `needs-restarting`.'
     fi
     if have apt-get; then
-        old=$(dpkg --audit 2>/dev/null | head -4)
+        old=$(dpkg --audit 2>/dev/null | first 4)
         [[ $old ]] && found warn update 'Установка пакетов прервана' "$(printf '%s\n' "$old" | tail -3)" 'Пакеты настроены наполовину: новые обновления не ставятся.' '' 'Завершите настройку: `dpkg --configure -a`.' 'Затем почините зависимости: `apt -f install`.'
         n=$(timeout 60 apt-get -s -o Debug::NoLocking=true upgrade 2>/dev/null | grep -ciE '^Inst .*security'); last=$(stat -c %Y /var/lib/dpkg/status 2>/dev/null)
         fresh=$(find /var/lib/apt/lists -maxdepth 1 -name '*Packages*' -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
@@ -493,11 +534,16 @@ check_updates() {
         if new=$(timeout 90 dnf -C -q updateinfo list --updates --security 2>/dev/null); then n=$(printf '%s\n' "$new" | grep -ciE '/Sec|security')
         else SKIPPED+=('Обновления безопасности: список пакетов пуст. Выполните `dnf makecache` и повторите.'); fi
         last=$(stat -c %Y /var/lib/rpm/rpmdb.sqlite /var/lib/rpm/Packages /usr/lib/sysimage/rpm/rpmdb.sqlite 2>/dev/null | sort -n | tail -1)
-    else SKIPPED+=('Обновления безопасности: проверка умеет только apt и dnf.'); return; fi
+    elif have zypper; then
+        if [[ $(find /var/cache/zypp/raw -name repomd.xml 2>/dev/null | first 1) ]]; then n=$(num "$(timeout 90 zypper -n --no-refresh patch-check 2>/dev/null | sed -nE 's/.*\(([0-9]+) security patch.*/\1/p')")
+        else SKIPPED+=('Обновления безопасности: список пакетов пуст. Выполните `zypper refresh` и повторите.'); fi
+        last=$(stat -c %Y /usr/lib/sysimage/rpm/Packages.db /var/lib/rpm/Packages.db /var/lib/rpm/Packages 2>/dev/null | sort -n | tail -1)
+    else SKIPPED+=('Обновления безопасности: проверка умеет только apt, dnf и zypper.'); return; fi
     days=$(( last ? (NOW - last) / 86400 : 0 ))
     if (( n > 0 || days > 60 )); then
         found "$( (( days > 45 )) && echo warn || echo info)" update-old "$( (( n > 0 )) && echo "Не установлены обновления безопасности: $n" || echo "Обновления не ставились $days дн.")" "Пакеты последний раз менялись $days дн. назад" 'Сервер открыт для уже известных уязвимостей.' '' \
-            "$(have apt-get && echo 'Сделайте снимок или копию, затем: `apt update && apt upgrade`.' || echo 'Сделайте снимок или копию, затем: `dnf upgrade --security`.')" "$(have apt-get && echo 'Чтобы ставились сами: пакет `unattended-upgrades`.' || echo 'Чтобы ставились сами: пакет `dnf-automatic`.')"
+            "Сделайте снимок или копию, затем: \`$(have apt-get && echo 'apt update && apt upgrade' || { have dnf && echo 'dnf upgrade --security' || echo 'zypper refresh && zypper patch --category security'; })\`." \
+            "Чтобы ставились сами: пакет \`$(have apt-get && echo unattended-upgrades || { have dnf && echo dnf-automatic || echo yast2-online-update-configuration; })\`."
     fi
 }
 
@@ -537,13 +583,13 @@ check_certs() {
     while read -r file; do
         [[ -r $file ]] || continue
         out=$(cert_dates < "$file"); report "$out" "Файл $file"
-        name=$(printf '%s\n' "$out" | grep -oE 'DNS:[^, ]+' | head -1 | cut -d: -f2); [[ $name && $name != '*'* && $end ]] || continue
+        name=$(printf '%s\n' "$out" | grep -oE 'DNS:[^, ]+' | first 1 | cut -d: -f2); [[ $name && $name != '*'* && $end ]] || continue
         served=$(printf '' | timeout 6 openssl s_client -connect 127.0.0.1:443 -servername "$name" 2>/dev/null | openssl x509 -noout -enddate -checkhost "$name" 2>/dev/null)
         [[ $served == *'does match'* ]] || continue
         where=$(date -d "$(printf '%s\n' "$served" | sed -n 's/^notAfter=//p')" +%s)
         (( where < end - 86400 )) && found warn cert-old "Сертификат $name обновлён, но служба отдаёт старый" "Файл $file до $(day "$end"), порт 443 отдаёт до $(day "$where")" 'Веб-сервер читает сертификат только при запуске. Продление прошло, а перезагрузки службы не было.' 'https://boringutils.com/guides/site-still-shows-old-certificate' \
             'Перезагрузите службу: `systemctl reload nginx` или `systemctl reload apache2`.' 'Чтобы это происходило само, положите исполняемый файл с этой командой в `/etc/letsencrypt/renewal-hooks/deploy/`.'
-    done < <(grep -rhsE '^\s*(ssl_certificate|SSLCertificateFile|smtpd_tls_cert_file|ssl_cert)\b' /etc/nginx /etc/apache2/sites-enabled /etc/httpd/conf.d /etc/postfix/main.cf /etc/dovecot/conf.d 2>/dev/null | sed -E 's/.*[ =<]([^ ;<=]+);?\s*$/\1/' | sort -u | head -40)
+    done < <(grep -rhsE '^\s*(ssl_certificate|SSLCertificateFile|smtpd_tls_cert_file|ssl_cert)\b' /etc/nginx /etc/apache2/sites-enabled /etc/httpd/conf.d /etc/postfix/main.cf /etc/dovecot/conf.d 2>/dev/null | sed -E 's/.*[ =<]([^ ;<=]+);?\s*$/\1/' | sort -u | first 40)
     [[ $any ]] || return $NA
 }
 
@@ -559,7 +605,7 @@ check_ssh() {
 collect_other() {   # частые ошибки, которых нет в базе: специалист должен их видеть
     have journalctl || return
     journalctl -q --no-pager -o short-unix -p 3 --since "-$DAYS days" 2>/dev/null | tail -n 20000 | grep -vE ' (kernel|systemd|sshd|sshd-session|sudo)(\[[0-9]+\])?: ' |
-        awk 'NF > 3 { t = $1; s = $3; sub(/(\[[0-9]+\])?:$/, "", s); $1 = $2 = $3 = ""; x = substr($0, 4, 200); k = s x; gsub(/[0-9a-f]*[0-9][0-9a-f]*/, "#", k); n[k]++; last[k] = t; src[k] = s; txt[k] = x } END { for (k in n) if (n[k] >= 5) print n[k] "\t" last[k] "\t" src[k] "\t" txt[k] }' | sort -rn | head -6
+        awk 'NF > 3 { t = $1; s = $3; sub(/(\[[0-9]+\])?:$/, "", s); $1 = $2 = $3 = ""; x = substr($0, 4, 200); k = s x; gsub(/[0-9a-f]*[0-9][0-9a-f]*/, "#", k); n[k]++; last[k] = t; src[k] = s; txt[k] = x } END { for (k in n) if (n[k] >= 5) print n[k] "\t" last[k] "\t" src[k] "\t" txt[k] }' | sort -rn | first 6
 }
 
 # ═══ ВЫВОД ═══
@@ -581,7 +627,7 @@ print_json() {
     js_list "$(printf '%s\n' "$LOAD" | awk -F'\t' '$1 == "disk" && $2 !~ /^(dm-|md)/ && $2 !~ /^(sd|vd|xvd|hd)[a-z]+[0-9]+$/ && $2 !~ /^(nvme|mmcblk).*p[0-9]+$/ { print $2 ": ответ " $4 " мс, занят на " $5 "%" }')"
     printf ',"Apps":['; sep=''
     while IFS=$'\t' read -r _ n c p r w; do [[ $n ]] || continue; printf '%s{"Name":' "$sep"; js "$n"; printf ',"Count":%d,"Cpu":%s,"Ram":' "$c" "$p"; js "$(size "$r")"; printf ',"Io":'; js "$(size "$w")/с"; printf '}'; sep=,; done \
-        < <(printf '%s\n' "$LOAD" | grep '^app' | { t=$(cat); { printf '%s\n' "$t" | sort -t$'\t' -k4 -rn | head -5; printf '%s\n' "$t" | sort -t$'\t' -k5 -rn | head -5; } | sort -u -t$'\t' -k2,2 | awk -F'\t' '$4 > 0 || $5 > 0' | sort -t$'\t' -k4,4rn -k5,5rn; })
+        < <(printf '%s\n' "$LOAD" | grep '^app' | { t=$(cat); { printf '%s\n' "$t" | sort -t$'\t' -k4 -rn | first 5; printf '%s\n' "$t" | sort -t$'\t' -k5 -rn | first 5; } | sort -u -t$'\t' -k2,2 | awk -F'\t' '$4 > 0 || $5 > 0' | sort -t$'\t' -k4,4rn -k5,5rn; })
     printf ']},"Other":['; sep=''
     while IFS=$'\t' read -r n t s x; do [[ $s ]] || continue; printf '%s{"Source":' "$sep"; js "$s"; printf ',"Id":"","Count":%d,"Last":' "$n"; js "$(when "$t")"; printf ',"Text":'; js "$x"; printf '}'; sep=,; done < <(printf '%s\n' "$OTHER")
     printf '],"Ok":'; js_list "$(printf '%s\n' "${OK[@]}")"; printf ',"Skipped":'; js_list "$(printf '%s\n' "${SKIPPED[@]}")"; printf '}\n'
@@ -624,6 +670,7 @@ prepare() {
     VIRT=$(systemd-detect-virt --vm 2>/dev/null); CONTAINER=$(systemd-detect-virt --container 2>/dev/null)
     [[ $VIRT ]] || { grep -q '^flags.*hypervisor' /proc/cpuinfo && VIRT=vm || VIRT=none; }
     [[ $CONTAINER ]] || { [[ -f /.dockerenv || -f /run/.containerenv ]] && CONTAINER=yes || CONTAINER=none; }
+    RAID_TOOLS=$(raid_tools)
     ADDRESSES=$(ip -o -4 addr show scope global 2>/dev/null | awk '$2 !~ /^(docker|br-|veth|virbr|cni|flannel)/ { sub(/\/.*/, "", $4); printf "%s%s", s, $4; s = ", " }')
 }
 collect_facts() {
@@ -631,7 +678,7 @@ collect_facts() {
     FACTS="Модель|$(cat $d/sys_vendor 2>/dev/null) $(cat $d/product_name 2>/dev/null)
 Серийный номер|$(cat $d/product_serial 2>/dev/null)
 BIOS|$(cat $d/bios_version 2>/dev/null) $(cat $d/bios_date 2>/dev/null)
-Процессор|$(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -1), логических ядер: $(getconf _NPROCESSORS_ONLN)
+Процессор|$(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | first 1), логических ядер: $(getconf _NPROCESSORS_ONLN)
 Память|$(size "$(mem MemTotal)")
 Диски|$(lsblk -dn -o NAME,SIZE,MODEL -e 1,2,7,11 2>/dev/null | sed -E 's/ +/ /g; s/ $//' | paste -sd';' | sed 's/;/; /g')
 Адреса|$ADDRESSES
@@ -673,8 +720,12 @@ main() {
     check 'Подбор пароля по SSH' check_ssh
     OTHER=$(collect_other); collect_facts
 
-    local i l; ORDER=''
-    for l in crit warn info; do for i in "${!F_KEY[@]}"; do [[ ${F_LEVEL[i]} == "$l" ]] && ORDER+="$i "; done; done
+    local i l r; ORDER=${!F_KEY[*]}
+    ORDER=$(for i in $ORDER; do   # срочность, причины раньше следствий, место в FIRST, порядок проверок
+        case ${F_LEVEL[i]} in crit) l=0 ;; warn) l=1 ;; *) l=2 ;; esac
+        r=${FIRST%% "${F_KEY[i]}" *}; [[ $r == "$FIRST" ]] && r=99 || r=${#r}
+        echo "$l $([[ $(after "$i") ]] && echo 1 || echo 0) $r $i"
+    done | sort -n -k1,1 -k2,2 -k3,3 -k4,4 | cut -d' ' -f4 | paste -sd' ')
     # Вывод программ бывает с управляющими символами и битой кодировкой, JSON такого не терпит.
     if [[ $JSON ]]; then print_json | tr -d '\000-\011\013-\037' | iconv -c -f UTF-8 -t UTF-8; else print_text; fi
     [[ " ${F_LEVEL[*]} " == *' crit '* ]] && exit 2; [[ " ${F_LEVEL[*]} " == *' warn '* ]] && exit 1; exit 0

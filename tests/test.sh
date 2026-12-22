@@ -110,6 +110,21 @@ want 'ZFS: пул повреждён' check_raid 'crit:raid'
 zpool() { :; }; (( EUID == 0 )) && { lvs() { printf '%s\n' '  -wi-ao---- pve/root  ' '  twi-aotz-- pve/data 96.40 12.10' '  Vwi-aotz-- pve/vm-100 98.00 '; }; want 'LVM: тонкий пул полон' check_raid 'crit:thin'; }
 unset -f zpool lvs
 
+# Вывод утилит RAID-контроллеров по документации Broadcom, Huawei и разбору HPE на serverfault.com.
+pd() { printf '%s\n' "$1 $2 0 3.637 TB SATA HDD N N 512B ST4000NM000B-2TF100 U -" "Drive /c0/e252/s${1#*:} State :" 'Media Error Count = 0' "Predictive Failure Count = ${3:-0}" 'S.M.A.R.T alert flagged by drive = No'; }
+storcli64() { [[ $1 == /call ]] || return 0; printf '%s\n' 'DG/VD TYPE  State Access Consist Cache Cac sCC     Size Name' "0/0   RAID1 $VD  RW     Yes     RWBD  -   ON  1.745 TB main" 'Cachevault_Info :' "CVPM02 $CV 28C  -    2016/11/04"; pd '252:0    48' Onln; pd '252:1    49' "$PD" "$PF"; }
+RAID_TOOLS=storcli64
+VD=Optl CV=Optimal PD=Onln  PF=0; want 'storcli: исправен' check_raid ''
+VD=Dgrd CV=Optimal PD=Offln PF=0; want 'storcli: выпал диск' check_raid 'crit:raid'
+VD=Optl CV=Failed  PD=Onln  PF=3; want 'storcli: диск предсказывает отказ, батарея мертва' check_raid 'warn:raid warn:raid-cache'
+VD=Dgrd CV=Optimal PD=Rbld  PF=0; want 'storcli: перестройка' check_raid 'warn:raid'
+ssacli() { if [[ $* == *config ]]; then printf '%s\n' 'Smart Array P440ar in Slot 0 (Embedded)' "      logicaldrive 1 (931.5 GB, RAID 1, $LD)" '      physicaldrive 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)' "      physicaldrive 1I:1:2 (port 1I:box 1:bay 2, SATA HDD, 1 TB, $PD)" '      physicaldrive 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)'; else printf '   %s\n' 'Controller Status: OK' "Cache Status: $CV" 'Battery/Capacitor Status: OK'; fi; }
+RAID_TOOLS=ssacli
+LD=OK PD=OK CV=OK; want 'ssacli: исправен' check_raid ''
+LD='Interim Recovery Mode' PD=Failed CV=OK; want 'ssacli: выпал диск' check_raid 'crit:raid'
+LD=OK PD='Predictive Failure' CV='Temporarily Disabled'; want 'ssacli: диск предсказывает отказ, кэш отключён' check_raid 'warn:raid warn:raid-cache'
+RAID_TOOLS=''; unset -f storcli64 ssacli pd
+
 find() { :; }; du() { echo "1	x"; }
 df() { printf 'Filesystem Type 1-blocks Used Available Capacity Mounted on\n%s\n' "$DF"; }
 DF='/dev/sda2 ext4 107374182400 42949672960 64424509440 40% /'; want 'место есть' check_space ''
@@ -161,7 +176,7 @@ if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     unit zabbix-agent 'echo bind to 0.0.0.0:80 failed: Address already in use; exit 1'; unit looper 'sleep 0.2; exit 3' $'Restart=always\nRestartSec=0.3' $'[Unit]\nStartLimitIntervalSec=0'
     systemctl daemon-reload; systemctl start zabbix-agent looper 2>/dev/null
     cert() { ${4-} openssl req -x509 -newkey rsa:2048 -nodes -keyout "$1.key" -out "$1.pem" -days "$2" -subj "/CN=$3" -addext "subjectAltName=DNS:$3" 2>/dev/null; }
-    cert short 90 test.local 'faketime -88d'; openssl s_server -accept 8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
+    cert short 90 test.local 'faketime -f -88d'; openssl s_server -accept 8443 -cert short.pem -key short.key -quiet >/dev/null 2>&1 &
     python3 -m http.server 8883 >/dev/null 2>&1 &   # порт из списка, но без сертификата
     cert web 40 www.test.local; printf '%s\n' 'server {' 'listen 443 ssl;' 'server_name www.test.local;' "  ssl_certificate $PWD/web.pem;" "  ssl_certificate_key $PWD/web.key;" '}' > /etc/nginx/conf.d/lab.conf
     systemctl stop nginx apache2 2>/dev/null; nginx; cert web 90 www.test.local
