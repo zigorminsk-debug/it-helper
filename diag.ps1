@@ -578,10 +578,11 @@ function Get-PathSize([string]$Path) {
     $sum
 }
 
+function Format-Number([double]$Number, [string]$Format = '0.#') { $Number.ToString($Format, [Globalization.CultureInfo]'ru-RU') }
+
 function Format-Size([double]$Bytes) {
-    $ru = [Globalization.CultureInfo]'ru-RU'
-    if ($Bytes -ge 1TB) { [string]::Format($ru, '{0:0.0} ТБ', $Bytes / 1TB) } elseif ($Bytes -ge 10GB) { [string]::Format($ru, '{0:0} ГБ', $Bytes / 1GB) }
-    elseif ($Bytes -ge 1GB) { [string]::Format($ru, '{0:0.0} ГБ', $Bytes / 1GB) } else { [string]::Format($ru, '{0:0} МБ', $Bytes / 1MB) }
+    if ($Bytes -ge 1TB) { "$(Format-Number ($Bytes / 1TB) '0.0') ТБ" } elseif ($Bytes -ge 10GB) { "$(Format-Number ($Bytes / 1GB) '0') ГБ" }
+    elseif ($Bytes -ge 1GB) { "$(Format-Number ($Bytes / 1GB) '0.0') ГБ" } else { "$(Format-Number ($Bytes / 1MB) '0') МБ" }
 }
 
 function Measure-Load([int]$Seconds, [int]$Cores) {
@@ -673,7 +674,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         if ($l.Cpu -ge 90) {
             $first = $byCpu[0]
             Found @{ key = 'cpu'; level = 'warn'; title = 'Процессор загружен почти полностью'; url = $MSPerf
-                seen = "За $Seconds с загрузка в среднем $([math]::Round($l.Cpu))%", "Больше всех: $(($byCpu | ForEach-Object { "$($_.Name) $($_.Cpu)%" }) -join ', ')",
+                seen = "За $Seconds с загрузка в среднем $([math]::Round($l.Cpu))%", "Больше всех: $(($byCpu | ForEach-Object { "$($_.Name) $(Format-Number $_.Cpu)%" }) -join ', ')",
                     $(if ($first.Name -eq 'svchost') { "Службы внутри svchost: $((($services | Where-Object ProcessId -eq $first.Id).Name) -join ', ')" })
                 why = 'Остальным программам не хватает времени процессора, всё работает рывками.'
                 fix = $(if ($ProcessHints[$first.Name]) { "$($first.Name): $($ProcessHints[$first.Name])." }),
@@ -1388,7 +1389,11 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
     }
 
     # ── Итог ──
-    $list = @($found | Sort-Object { $LevelRank[$_.Level] }, N)
+    $list = New-Object Collections.Generic.List[object]
+    foreach ($f in $found | Sort-Object { $LevelRank[$_.Level] }, N) {   # одна проблема из двух источников — одна запись
+        $same = $list | Where-Object { $_.Key -eq $f.Key -and $_.Title -eq $f.Title } | Select-Object -First 1
+        if ($same) { $same.Seen = @(@($same.Seen) + @($f.Seen) | Select-Object -Unique) } else { $list.Add($f) }
+    }
     foreach ($f in $list) {
         $root = @(foreach ($k in $f.After) { $list | Where-Object { $_.Key -eq $k -and $_.Level -ne 'info' } })
         $f.After = "$(if ($root) { $root[0].Title })"
@@ -1413,7 +1418,7 @@ function Invoke-Diagnosis([int]$Days, [int]$Seconds) {
         Facts = @($facts.Keys | Where-Object { "$($facts[$_])".Trim() } | ForEach-Object { [pscustomobject]@{ Name = $_; Value = "$($facts[$_])".Trim() } })
         Findings = $list
         Load = $(if ($l) { [pscustomobject]@{ Cpu = [math]::Round($l.Cpu); Seconds = $Seconds
-            Disks = @($l.Disks | ForEach-Object { "$(if ($diskName[$_.Number]) { $diskName[$_.Number] } else { $_.Name }): ответ $([math]::Round($_.Ms, 1)) мс, занят на $([math]::Round($_.Busy))%" })
+            Disks = @($l.Disks | ForEach-Object { "$(if ($diskName[$_.Number]) { $diskName[$_.Number] } else { "диск $($_.Name)" }): ответ $(Format-Number $_.Ms) мс, занят на $([math]::Round($_.Busy))%" })
             Apps = @(@($l.Apps | Sort-Object Cpu -Descending | Select-Object -First 5) + @($l.Apps | Sort-Object Ram -Descending | Select-Object -First 5) | Sort-Object Name -Unique | Sort-Object Cpu, Ram -Descending |
                 ForEach-Object { [pscustomobject]@{ Name = $_.Name; Count = $_.Count; Cpu = $_.Cpu; Ram = Format-Size $_.Ram; Io = "$(Format-Size $_.Io)/с" } }) } })
         Other = @($state.other | Where-Object { $_ }); Ok = @($ok); Skipped = @($skipped)
@@ -1470,7 +1475,7 @@ function Format-Machine($r, [string]$Id) {
     }
     if ($r.Load) {
         "<details><summary>Нагрузка: процессор $($r.Load.Cpu)% за $($r.Load.Seconds) с</summary>$(-join ($r.Load.Disks | ForEach-Object { "<p>$(Esc $_)</p>" }))<div class='wide'><table><tr><th>Программа</th><th class='n'>Процессор, %</th><th class='n'>Память</th><th class='n'>Ввод-вывод</th></tr>"
-        foreach ($a in $r.Load.Apps) { "<tr><td>$(Esc $a.Name)$(if ($a.Count -gt 1) { " ×$($a.Count)" })</td><td class='n'>$($a.Cpu)</td><td class='n'>$(Esc $a.Ram)</td><td class='n'>$(Esc $a.Io)</td></tr>" }
+        foreach ($a in $r.Load.Apps) { "<tr><td>$(Esc $a.Name)$(if ($a.Count -gt 1) { " ×$($a.Count)" })</td><td class='n'>$(Format-Number $a.Cpu)</td><td class='n'>$(Esc $a.Ram)</td><td class='n'>$(Esc $a.Io)</td></tr>" }
         '</table></div></details>'
     }
     if ($r.Facts) { "<details><summary>О компьютере</summary><div class='wide'><table>$(-join ($r.Facts | ForEach-Object { "<tr><td>$(Esc $_.Name)</td><td>$(Esc $_.Value)</td></tr>" }))</table></div></details>" }
@@ -1486,7 +1491,7 @@ h1{font-size:28px;line-height:1.2;margin:0 0 4px;font-weight:600}h2{font-size:19
 h3{font-size:18px;line-height:1.35;margin:0 0 6px;font-weight:600}p{margin:6px 0}a{color:#0b5cad}.sub{color:#56606b}.good{color:#1c6b36;font-weight:600}
 .tag{display:inline-block;padding:1px 9px;border-radius:3px;color:#fff;font-size:13px;font-weight:600;white-space:nowrap}.crit{background:#b3261e}.warn{background:#8a5300}.info{background:#56606b}
 .f{display:flex;padding:20px 0;border-top:1px solid #d9dee3}.f:first-of-type{margin-top:16px}.f>div:first-child{flex:0 0 112px}.f>div:last-child{flex:1;min-width:0}
-.toc{columns:2 320px;column-gap:28px;margin:16px 0 0;padding-left:26px}.toc li{margin:3px 0;break-inside:avoid}.l-crit::marker{color:#b3261e;font-weight:700}.l-warn::marker{color:#8a5300;font-weight:700}
+.toc{columns:2 320px;column-gap:28px;margin:16px 0 0;padding-left:26px}.toc li{padding:1px 0;break-inside:avoid}.l-crit::marker{color:#b3261e;font-weight:700}.l-warn::marker{color:#8a5300;font-weight:700}
 .seen{margin:0 0 8px;padding:0;list-style:none}li,td{overflow-wrap:anywhere;word-wrap:break-word}ol{margin:4px 0;padding-left:22px}ol li{margin:4px 0}
 code{font:13px/1.5 Consolas,"Cascadia Mono",monospace;background:#eef1f4;padding:1px 5px;border-radius:3px;-webkit-user-select:all;user-select:all}.after{color:#8a5300}.src{font-size:13px}
 table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid #e3e7eb;vertical-align:top}th{font-weight:600;color:#56606b;font-size:13px}

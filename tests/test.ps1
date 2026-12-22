@@ -64,23 +64,29 @@ function Write-Classic([string]$Log, [string]$Source, [int]$Id, [object[]]$Text)
 }
 $star = @{ 'disk-timeout' = 'storahci'; rc4 = 'Kdcsvc' }   # чем заменить «любой источник»
 $plain = 0..24 | ForEach-Object { "поле$_" }
-$fake = New-Object Collections.Generic.List[object]   # что Windows не дала записать, проверим ниже на поддельных событиях
 $logs = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogNames()
-foreach ($r in $Rules) {
+$t0 = (Get-Date).AddSeconds(-1)
+$samples = @(foreach ($r in $Rules) {
     foreach ($s in $r.ev.Keys) {
         $source = if ($s -ne '*') { $s } elseif ($star[$r.key]) { $star[$r.key] } else { 'MSSQLSERVER' }
-        foreach ($id in $r.ev[$s]) {
-            $data = if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $plain }
-            try {
-                $typed = (Get-WinEvent -ListProvider $source -ErrorAction SilentlyContinue).Events | Where-Object { ($_.Id -band 0xFFFF) -eq $id -and $_.Template -match '<data' }
-                foreach ($n in 1..[math]::Max(1, [int]$r.min)) { if ($typed) { Write-Typed $source $id } else { Write-Classic $r.log $source $id $data } }
-            } catch {
-                "        $source ${id}: $("$($_.Exception.Message)".Trim())"
-                $fake.Add([pscustomobject]@{ Rule = $r; Log = $r.log; ProviderName = $source; Id = $id; TimeCreated = Get-Date; Level = 2; Properties = @($data | ForEach-Object { @{ Value = $_ } }) })
-            }
-        }
+        foreach ($id in $r.ev[$s]) { [pscustomobject]@{ Rule = $r; Source = $source; Id = $id; Min = [math]::Max(1, [int]$r.min); Data = $(if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $plain }); Why = 'не записалось' } }
     }
+})
+function Test-Written { Start-Sleep 3; foreach ($x in $samples | Where-Object Why) { if (@(Get-WinEvent -FilterHashtable @{ LogName = $x.Rule.log; ProviderName = $x.Source; Id = $x.Id; StartTime = $t0 } -ErrorAction SilentlyContinue).Count -ge $x.Min) { $x.Why = '' } } }
+foreach ($x in $samples) {   # по описанию события, если оно есть
+    try {
+        $typed = (Get-WinEvent -ListProvider $x.Source -ErrorAction SilentlyContinue).Events | Where-Object { ($_.Id -band 0xFFFF) -eq $x.Id -and $_.Template -match '<data' }
+        foreach ($n in 1..$x.Min) { if ($typed) { Write-Typed $x.Source $x.Id } else { Write-Classic $x.Rule.log $x.Source $x.Id $x.Data } }
+    } catch { $x.Why = "$($_.Exception.Message)".Trim() }
 }
+Test-Written
+foreach ($x in $samples | Where-Object Why) { try { foreach ($n in 1..$x.Min) { Write-Classic $x.Rule.log $x.Source $x.Id $x.Data } } catch { $x.Why += "; $("$($_.Exception.Message)".Trim())" } }   # иначе просто текстом
+Test-Written
+$fake = @($samples | Where-Object Why | ForEach-Object {   # что Windows не дала записать, проверим ниже на поддельных событиях
+    "        $($_.Source) $($_.Id): $($_.Why)"
+    [pscustomobject]@{ Rule = $_.Rule; Log = $_.Rule.log; ProviderName = $_.Source; Id = $_.Id; TimeCreated = Get-Date; Level = 2; Properties = @($_.Data | ForEach-Object { @{ Value = $_ } }) }
+})
+$fake | Where-Object { $_ -is [string] }; $fake = @($fake | Where-Object { $_ -isnot [string] })
 Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 0x133; 6 = 0 }
 Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 0; 6 = 0 }
 Write-Typed 'Microsoft-Windows-WindowsUpdateClient' 20 @{ 0 = 2148468767; 1 = 'Накопительное обновление (KB0000001)' }   # 0x800f081f
@@ -90,27 +96,33 @@ Write-Classic 'Veeam Backup' 'Veeam MP' 190 @("Backup job 'Ночная копи
 '── Поломки'
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserver"
-Add-PrinterDriver -Name 'Generic / Text Only'; Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-Printer -Name 'Бухгалтерия' -DriverName 'Generic / Text Only' -PortName testport
+$driver = 'Generic / Text Only'; try { Add-PrinterDriver -Name $driver } catch { $driver = @(Get-PrinterDriver)[0].Name }   # на ARM такого драйвера нет
+Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-Printer -Name 'Бухгалтерия' -DriverName $driver -PortName testport
 Set-Content "$env:TEMP\dp.txt" "create vdisk file=`"$env:TEMP\t.vhd`" maximum=3000 type=expandable`r`nselect vdisk file=`"$env:TEMP\t.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick`r`nassign letter=T" -Encoding ASCII
 $null = diskpart /s "$env:TEMP\dp.txt"; $null = fsutil file createnew T:\big.bin 2950000000
-$mirror = $false
 try {   # зеркало Storage Spaces из двух виртуальных дисков, затем один диск пропадает
-    $dp = { param($Lines) Set-Content "$env:TEMP\dp.txt" $Lines -Encoding ASCII; $null = diskpart /s "$env:TEMP\dp.txt" }
-    foreach ($i in 1, 2) { & $dp "create vdisk file=`"$env:TEMP\s$i.vhdx`" maximum=12000 type=expandable", "select vdisk file=`"$env:TEMP\s$i.vhdx`"", 'attach vdisk' }
-    Start-Sleep 5; Update-StorageProviderCache -ErrorAction SilentlyContinue
+    $dp = { param($Lines) Set-Content "$env:TEMP\dp.txt" $Lines -Encoding ASCII; diskpart /s "$env:TEMP\dp.txt" }
+    foreach ($i in 1, 2) { $null = & $dp "create vdisk file=`"$env:TEMP\s$i.vhdx`" maximum=12000 type=expandable", "select vdisk file=`"$env:TEMP\s$i.vhdx`"", 'attach vdisk' }
+    Start-Sleep 5
     $null = New-StoragePool -FriendlyName lab -StorageSubSystemFriendlyName 'Windows Storage*' -PhysicalDisks (Get-PhysicalDisk -CanPool $true | Where-Object { "$($_.BusType)" -eq 'File Backed Virtual' })
     $null = New-VirtualDisk -StoragePoolFriendlyName lab -FriendlyName 'Зеркало' -ResiliencySettingName Mirror -NumberOfDataCopies 2 -Size 2GB -ProvisioningType Fixed
-    & $dp "select vdisk file=`"$env:TEMP\s2.vhdx`"", 'detach vdisk'; Start-Sleep 5; $mirror = $true
+    & $dp "select vdisk file=`"$env:TEMP\s2.vhdx`"", 'detach vdisk' | Select-Object -Last 3 | ForEach-Object { "        diskpart: $_" }; Start-Sleep 5
+    if (-not (Get-VirtualDisk | Where-Object { "$($_.HealthStatus)" -ne 'Healthy' })) {
+        Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object FriendlyName -match 'Virtual Disk' | ForEach-Object { "        диск: $($_.FriendlyName) $($_.InstanceId)" }
+        Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object FriendlyName -match 'Msft Virtual Disk|Microsoft Virtual Disk' | Select-Object -Last 1 | Disable-PnpDevice -Confirm:$false; Start-Sleep 5
+    }
+    Get-VirtualDisk | ForEach-Object { "        массив: $($_.FriendlyName), $($_.HealthStatus), $($_.OperationalStatus -join '+'), $($_.DetachedReason)" }
+    Get-PhysicalDisk | ForEach-Object { "        диск: $($_.DeviceId) $($_.FriendlyName), $($_.BusType), $($_.HealthStatus), $($_.OperationalStatus -join '+')" }
 } catch { "        Storage Spaces: $($_.Exception.Message)" }
 $rest = 190 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; Start-Sleep ([math]::Max(5, $rest))   # в первые 3 минуты службы не проверяются
 
 $expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; backup = 'задание Veeam' }
-if ($mirror) { $expect.raid = 'зеркало без диска' }
 $raw = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
 $one = $raw | ConvertFrom-Json
 foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key): $($r.title)" ($one.Findings.Title -contains $r.title) }
 foreach ($k in $expect.Keys) { Want "${k}: $($expect[$k])" ($one.Findings.Key -contains $k) }
 Want 'код выхода 2' ($code -eq 2) "$code"
+if (Get-VirtualDisk | Where-Object { "$($_.HealthStatus)" -ne 'Healthy' }) { Want 'raid: зеркало Storage Spaces без диска' ("$($one.Findings.Title)" -match 'Storage Spaces «Зеркало»') }
 Want 'сверху угроза данным' ($one.Findings[0].Key -in $First) $one.Findings[0].Title
 $blamed = @($one.Findings | Where-Object { $_.Key -in 'backup', 'update', 'svc-down' -and $_.After })
 Want 'чужая причина не названа' (-not $blamed) (($blamed | ForEach-Object { "$($_.Title) <- $($_.After)" }) -join '; ')
@@ -119,7 +131,7 @@ Show $one.Findings
 
 '── Домен, SMART, нагрузка: вместо настоящих данных образцы'
 $real = ${function:Get-Events}
-$fake | Add-Member ScriptMethod FormatDescription { "Образец события $($this.Id)" }
+if ($fake) { $fake | Add-Member ScriptMethod FormatDescription { "Образец события $($this.Id)" } }
 function Get-Events([string]$Log, [string]$Query, [int]$Max = 20000) {
     if ($Log -eq 'Security') { return 1..3 | ForEach-Object { [pscustomobject]@{ Properties = @(@{ Value = 'ivanov' }, @{ Value = 'PC-17' }) } } }
     & $real $Log $Query $Max
@@ -146,6 +158,10 @@ function Invoke-CimMethod { param($InputObject, $MethodName) if ($MethodName -eq
 function w32tm { if ("$args" -match 'source') { 'Local CMOS Clock' } else { '12:00:00, +412.1234567s' } }
 function powershell.exe { 'False' }
 function Get-SmbShare { }
+function Get-VirtualDisk {   # состояния из документации Storage Spaces
+    [pscustomobject]@{ FriendlyName = 'Volume2'; HealthStatus = 'Warning'; OperationalStatus = 'Degraded', 'Incomplete'; DetachedReason = 'None' }
+    [pscustomobject]@{ FriendlyName = 'Volume1'; HealthStatus = 'Unknown'; OperationalStatus = 'Detached'; DetachedReason = 'Majority Disks Unhealthy' }
+}
 function Measure-Load { [pscustomobject]@{ Cpu = 97; Apps = @([pscustomobject]@{ Name = 'sqlservr'; Count = 1; Id = 4; Cpu = 90; Ram = 9GB; Io = 5MB }); Disks = @([pscustomobject]@{ Name = '0 C:'; Number = 0; Count = 900; Ms = 80; Busy = 99 }) } }
 $bin = "$env:TEMP\raid"; $null = New-Item $bin -ItemType Directory -Force; $env:PATH += ";$bin"   # утилиты RAID-контроллеров, вывод по документации Broadcom, Huawei и HPE
 Set-Content "$bin\storcli64.cmd", "$bin\ssacli.cmd" '@type "%~dpn0.txt"' -Encoding ASCII
@@ -180,6 +196,8 @@ $member = 'cpu', 'slow-disk', 'disk', 'raid', 'raid-cache', 'dns', 'net-profile'
 foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, @{ role = 3; name = 'сервер в домене'; keys = $member + 'rds' + 'rds-drain' }, @{ role = 2; name = 'контроллер домена'; keys = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'sysvol', 'lockout' }) {
     $role = $case.role; $m = Invoke-Diagnosis 1 1
     foreach ($k in $case.keys) { Want "$($case.name): $k" ($m.Findings.Key -contains $k) }
+    Want "$($case.name): Storage Spaces" (@($m.Findings.Title -match 'Storage Spaces «Volume2» работает без|Storage Spaces «Volume1» недоступен').Count -eq 2)
+    Want "$($case.name): без повторов" (-not ($m.Findings | Group-Object Title | Where-Object Count -gt 1)) (($m.Findings | Group-Object Title | Where-Object Count -gt 1).Name -join '; ')
     if ($role -eq 1) {
         foreach ($r in $fake.Rule | Select-Object -Unique) { if ($r.log -in $logs) { Want "$($r.key): $($r.title) (образец)" ($m.Findings.Title -contains $r.title) } else { "        $($r.key): журнала «$($r.log)» здесь нет" } }
         Show ($m.Findings | Where-Object { $_.Title -in $fake.Rule.title })
@@ -187,7 +205,7 @@ foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, 
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
     Show ($m.Findings | Where-Object { $_.Key -in $case.keys })
 }
-'Get-Events', 'Get-CimInstance', 'Invoke-CimMethod', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Measure-Load' | ForEach-Object { Remove-Item "function:$_" }
+'Get-Events', 'Get-CimInstance', 'Invoke-CimMethod', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Get-VirtualDisk', 'Measure-Load' | ForEach-Object { Remove-Item "function:$_" }
 
 '── Запуск разными способами'
 $run = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $diag, '-Seconds', 2, '-Days', 1
@@ -213,7 +231,7 @@ if (Get-Service sshd -ErrorAction SilentlyContinue) {   # Linux под руко�
     $keys = "$env:ProgramData\ssh\administrators_authorized_keys"; $null = New-Item (Split-Path $keys) -ItemType Directory -Force
     Copy-Item "$dot\id_ed25519.pub" $keys -Force; $null = icacls $keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F'
     Start-Service sshd; cmd /c "ssh-keyscan localhost > `"$dot\known_hosts`" 2>nul"
-    $ssh = @("$(& powershell $run -Linux "$env:USERNAME@localhost,nobody@localhost" -Json)" | ConvertFrom-Json)
+    $ssh = "$(& powershell $run -Linux "$env:USERNAME@localhost,nobody@localhost" -Json)" | ConvertFrom-Json; $ssh = @($ssh)
     Want 'проверка по SSH' ($ssh.Count -eq 2 -and @($ssh | Where-Object { $_.Load }).Count -eq 1) (($ssh | ForEach-Object { "$($_.Host): $($_.OS), $($_.Findings[0].Seen -join '; ')" }) -join ' / ')
     Want 'отказ SSH назван в сводке' (@($ssh | Where-Object Host -eq 'nobody@localhost').Findings.Seen -match 'denied|refused')
 }

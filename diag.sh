@@ -146,6 +146,7 @@ check_load() {
     fi
 
     local total avail; total=$(mem MemTotal); avail=$(mem MemAvailable)
+    [[ $avail ]] || avail=$(( $(num "$(mem MemFree)") + $(num "$(mem Buffers)") + $(num "$(mem Cached)") ))   # ядра до 3.14
     if (( avail < total / 10 && avail < 4 * 2**30 || swap > 200 && avail < total / 5 )); then
         top=$(printf '%s\n' "$LOAD" | grep '^app' | sort -t$'\t' -k5 -rn | first 3 | while IFS=$'\t' read -r _ n c _ r _; do echo "$n$( (( c > 1 )) && echo " (процессов: $c)") $(size "$r")"; done | paste -sd, | sed 's/,/, /g')
         found "$( (( avail < total / 25 )) && echo crit || echo warn)" ram-low 'Не хватает оперативной памяти' "Доступно $(size "$avail") из $(size "$total")$( (( swap > 0 )) && echo ", идёт обмен с диском: $swap страниц в секунду")"$'\n'"Больше всех: $top" \
