@@ -335,7 +335,10 @@ function machine(view, i) {
 
 /* ── Запуск ── */
 
-document.onclick = function (e) { if (e.target.tagName === 'CODE') copy(e.target.textContent, 'Команда скопирована'); };
+document.onclick = function (e) {
+  if (e.target.tagName === 'CODE') copy(e.target.textContent, 'Команда скопирована');
+  if (e.target.tagName === 'A') { e.preventDefault(); api.OpenLink(e.target.href); }   // сам встроенный браузер по ссылкам не ходит
+};
 document.onkeydown = function (e) { if (e.keyCode === 116 || e.ctrlKey && [76, 78, 79, 82, 87].indexOf(e.keyCode) >= 0) { e.preventDefault(); return false; } };   // F5, Ctrl+L, N, O, R, W сбросили бы страницу
 document.oncontextmenu = function (e) { return /^(INPUT|TEXTAREA)$/.test(e.target.tagName) || String(window.getSelection()) !== ''; };   // в остальных местах в меню есть «Обновить»
 window.onerror = function (text, file, line) { page.textContent = 'Ошибка в программе: ' + text + ', строка ' + line; };

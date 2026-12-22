@@ -45,13 +45,7 @@ class MainWindow : Form
 
         bridge = new Bridge(this);
         browser.ObjectForScripting = bridge;
-        browser.Navigating += delegate(object sender, WebBrowserNavigatingEventArgs e)
-        {
-            if (e.Url.Scheme == "about") return;   // сама страница
-            e.Cancel = true;
-            // Через Проводник, чтобы браузер не получил права администратора вместе с программой.
-            if (e.Url.Scheme == "https" || e.Url.Scheme == "http") Process.Start(Path.Combine(Environment.GetEnvironmentVariable("windir"), "explorer.exe"), "\"" + e.Url.AbsoluteUri + "\"");
-        };
+        browser.Navigating += delegate(object sender, WebBrowserNavigatingEventArgs e) { e.Cancel = e.Url.Scheme != "about"; };   // кроме своей страницы, здесь ничего не открывать
         browser.DocumentCompleted += delegate
         {
             // Масштаб экрана (125%, 150%) браузер сам не учитывает: 63 — OLECMDID_OPTICAL_ZOOM, 2 — без вопросов.
@@ -171,6 +165,14 @@ public class Bridge
     string FileOf(string id, string type) { return Path.Combine(history, id + type); }
 
     // ── Прочее ──
+
+    // Ссылку открывает Проводник: иначе браузер получил бы права администратора вместе с программой.
+    public void OpenLink(string url)
+    {
+        Uri u;
+        if (Uri.TryCreate(url, UriKind.Absolute, out u) && (u.Scheme == "https" || u.Scheme == "http"))
+            Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + u.AbsoluteUri + "\"");
+    }
 
     public void Copy(string text) { Clipboard.SetDataObject(text, true, 10, 100); }   // буфер бывает занят другой программой, поэтому до 10 попыток
 

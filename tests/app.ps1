@@ -3,7 +3,7 @@
 param([string]$Exe = "$PSScriptRoot\..\dist\it-helper.exe", [string]$Shots = "$env:TEMP\shots")
 if (-not $env:CI) { throw 'Тест меняет настройки Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'; $failed = 0; $Exe = (Resolve-Path $Exe).ProviderPath
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Drawing; using System.Reflection; using System.Runtime.InteropServices; using System.Text;
 public static class Page {   // страница встроенного браузера в окне другой программы
@@ -16,6 +16,11 @@ public static class Page {   // страница встроенного брау
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int process);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string text);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
     public static object Document(IntPtr window) {
         IntPtr ie = IntPtr.Zero, r; object doc; var name = new StringBuilder(99); var id = new Guid("332c4425-26cb-11d0-b483-00c04fd90119");   // IHTMLDocument2
         EnumChildWindows(window, delegate(IntPtr h, IntPtr p) { GetClassName(h, name, 99); if (name.ToString() == "Internet Explorer_Server") ie = h; return ie == IntPtr.Zero; }, IntPtr.Zero);
@@ -23,6 +28,14 @@ public static class Page {   // страница встроенного брау
         return r != IntPtr.Zero && ObjectFromLresult(r, ref id, IntPtr.Zero, out doc) == 0 ? doc : null;
     }
     public static object Call(object o, string name, params object[] args) { return o.GetType().InvokeMember(name, BindingFlags.InvokeMethod | BindingFlags.GetProperty, null, o, args); }
+    public static bool Save(int process, string file) {   // заполнить окно Windows «Сохранить как»: 1001 — имя файла, 1 — кнопка
+        IntPtr dialog = IntPtr.Zero, edit = IntPtr.Zero, ok = IntPtr.Zero; var name = new StringBuilder(99);
+        EnumWindows(delegate(IntPtr h, IntPtr p) { int id; GetWindowThreadProcessId(h, out id); GetClassName(h, name, 99); if (id == process && name.ToString() == "#32770") dialog = h; return true; }, IntPtr.Zero);
+        if (dialog == IntPtr.Zero) return false;
+        EnumChildWindows(dialog, delegate(IntPtr h, IntPtr p) { GetClassName(h, name, 99); if (name.ToString() == "Edit" && GetDlgCtrlID(h) == 1001) edit = h; if (name.ToString() == "Button" && GetDlgCtrlID(h) == 1) ok = h; return true; }, IntPtr.Zero);
+        if (edit == IntPtr.Zero || ok == IntPtr.Zero) return false;
+        SendMessage(edit, 0x000C, IntPtr.Zero, file); PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero); return true;   // WM_SETTEXT, BM_CLICK
+    }
     public static void Shot(IntPtr window, string file) {
         Rect r; GetWindowRect(window, out r);
         using (var b = new Bitmap(r.Right - r.Left, r.Bottom - r.Top)) { using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(window, dc, 2); g.ReleaseHdc(dc); } b.Save(file); }
@@ -51,10 +64,6 @@ function Click([string]$Id) { $null = Wait-For "кнопка $Id" { Test-Part $I
 function Click-Text([string]$Text) { Invoke-Page "[].filter.call(document.getElementsByTagName('button'), function (b) { return b.textContent === '$Text'; })[0].click()" }
 function Type-In([string]$Id, [string]$Text) { Invoke-Page "document.getElementById('$Id').value = '$Text'"; Start-Sleep -Milliseconds 300 }
 function Wait-Result { $null = Wait-For 'итог проверки' { Test-Part 'again' } 300; Read-Page }
-function Find-Control([string]$Class, [string]$Id) {   # в окнах самой Windows
-    $c = [Windows.Automation.AutomationElement]; $is = { param($What, $Value) New-Object Windows.Automation.PropertyCondition $What, $Value }
-    $c::RootElement.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (& $is $c::ProcessIdProperty $app.Id), (& $is $c::ClassNameProperty $Class), (& $is $c::AutomationIdProperty $Id)))
-}
 function Get-Child([string]$Pattern) { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $Pattern }) }
 $garbage = "$env:TEMP\it-helper-*"
 
@@ -63,6 +72,8 @@ try {
     Start-App; Shot '1-start'; $text = Read-Page
     Want 'первая страница' ($text -match 'Машины в сети' -and $text -notmatch 'без прав') $text
     Want 'номер сборки' ($text -match "Сборка $((Get-Item $Exe).VersionInfo.FileMajorPart)\b") $text
+
+    Click 'build'; Want 'ссылка открывается в браузере' (Wait-For 'браузер' { Get-Child 'zigorminsk-debug/it-helper/releases' } 40)
 
     '── Остановка'
     Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 3; Shot '2-progress'
@@ -75,8 +86,7 @@ try {
     Click 'ticket'; Start-Sleep 1; $clip = [Windows.Forms.Clipboard]::GetText()
     Want 'текст для заявки' ($clip -match 'Проверочная служба' -and $clip -match 'Что делать:') $clip
     $file = "$env:TEMP\saved.html"; Click 'save'
-    (Wait-For 'имя файла в окне сохранения' { Find-Control 'Edit' '1001' }).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($file)
-    (Find-Control 'Button' '1').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Wait-For 'окно «Сохранить как»' { [Page]::Save($app.Id, $file) }
     $null = Wait-For 'сохранённый отчёт' { Test-Path $file }
     Want 'сохранённый отчёт' ((Get-Content $file -Raw -Encoding UTF8) -match 'Проверочная служба')
     Click 'console'; $shell = Wait-For 'окно PowerShell' { Get-Child '-NoExit' }; Want 'кнопка «Открыть PowerShell»' $shell; $shell | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }

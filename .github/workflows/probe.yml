@@ -28,13 +28,8 @@ jobs:
             if (Test-Path $k) { "ESC: IsInstalled=$((Get-ItemProperty $k).IsInstalled), $((Get-ItemProperty $k).StubPath)"; Set-ItemProperty $k IsInstalled 1; Start-Process rundll32.exe 'iesetup.dll,IEHardenAdmin' -Wait; Start-Sleep 3; & $show }
             else { 'ESC нет, запрещаю сценарии в зонах сам'; foreach ($i in 0, 3) { $null = New-Item "$z\Zones\$i" -Force; Set-ItemProperty "$z\Zones\$i" 1400 3 -Type DWord }; & $show }
             '=== программа'
+            $rest = 200 - ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; if ($rest -gt 0) { Start-Sleep $rest }
             powershell -NoProfile -ExecutionPolicy Bypass -File tests\app.ps1 -Exe "$PWD\dist\it-helper.exe" -Shots "$env:RUNNER_TEMP\shots"
-            '=== масштаб 150%'
-            $cs = Get-Content app\app.cs -Raw; Set-Content app\app.cs ($cs.Replace('if (e.Url.Scheme == "about") return;', 'File.AppendAllText(Path.Combine(Path.GetTempPath(), "nav.txt"), "      Navigating " + e.Url + "\r\n"); if (e.Url.Scheme == "about") return;').Replace('int flags, int reserved)' + "`r`n        {", 'int flags, int reserved)' + "`r`n        { File.AppendAllText(Path.Combine(Path.GetTempPath(), ""nav.txt""), ""      action "" + action.ToString(""X"") + "" "" + url + ""\r\n"");")) -Encoding utf8BOM
-            powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out "$PWD\big"
-            $p = Start-Process big\it-helper.exe -PassThru; Start-Sleep 12
-            powershell -NoProfile -ExecutionPolicy Bypass -File .github\probe.ps1 -Id $p.Id -Shot "$env:RUNNER_TEMP\plain\big.png" -Link
-            $p.Kill()
             '=== без прав администратора'
             runas.exe /trustlevel:0x20000 "$PWD\dist\it-helper.exe"; Start-Sleep 12
             $p = Get-Process it-helper -EA 0 | Select-Object -First 1; "процесс: $($p.Id)"
