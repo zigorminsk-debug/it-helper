@@ -120,12 +120,16 @@ foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key)
 foreach ($k in $expect.Keys) { Want "${k}: $($expect[$k])" ($one.Findings.Key -contains $k) }
 Want 'код выхода 2' ($code -eq 2) "$code"
 if (Get-VirtualDisk | Where-Object { "$($_.HealthStatus)" -ne 'Healthy' }) { Want 'raid: зеркало Storage Spaces без диска' ("$($one.Findings.Title)" -match 'Storage Spaces «Зеркало»') }
-Want 'пропавший диск не принят за исправный' (-not ("$($one.Findings.Seen)" -match 'диск 0[^;]*Lost Communication'))
+Want 'пропавший диск не принят за исправный' (-not ($one.Findings.Seen | Where-Object { $_ -match '^диск \d.*Lost Communication' }))
 Want 'сверху угроза данным' ($one.Findings[0].Key -in $First) $one.Findings[0].Title
 $blamed = @($one.Findings | Where-Object { $_.Key -in 'backup', 'update', 'svc-down' -and $_.After })
 Want 'чужая причина не названа' (-not $blamed) (($blamed | ForEach-Object { "$($_.Title) <- $($_.After)" }) -join '; ')
 $one.Skipped | ForEach-Object { "        не проверено: $_" }
 Show $one.Findings
+Set-Culture ru-RU   # запятая в числах и другой порядок в датах, как в русской Windows
+$ru = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)" | ConvertFrom-Json; Set-Culture en-US
+$diff = @(Compare-Object @($one.Findings + $one.Skipped | ForEach-Object { if ($_.Title) { $_.Title } else { "$_" } }) @($ru.Findings + $ru.Skipped | ForEach-Object { if ($_.Title) { $_.Title } else { "$_" } }))
+Want 'с русскими числами и датами находки те же' (-not $diff) (($diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
 
 '── Домен, SMART, нагрузка: вместо настоящих данных образцы'
 $real = ${function:Get-Events}
@@ -217,6 +221,13 @@ Want 'JSON для нескольких машин' (@($both).Count -eq 2 -and @(
 
 $null = cmd /c "`"$root\diag.cmd`" -Seconds 2 -Out `"$env:TEMP\cmd.html`""
 Want 'diag.cmd' ($LASTEXITCODE -eq 2 -and (Test-Path "$env:TEMP\cmd.html")) "код $LASTEXITCODE"
+
+# Без прав администратора diag.cmd просит их и запускает себя снова. Вместо fltmc ставим программу, которая сначала отвечает «прав нет».
+Add-Type -OutputType ConsoleApplication -OutputAssembly "$bin\fltmc.exe" -TypeDefinition 'using System.IO; class P { static int Main() { var f = Path.Combine(Path.GetTempPath(), "uac.txt"); if (File.Exists(f)) return 0; File.WriteAllText(f, ""); return 1; } }'
+$path = $env:PATH; $env:PATH = "$bin;$path"
+$null = cmd /c "`"$root\diag.cmd`" -Seconds 2 -Out `"$env:TEMP\uac.html`""; $env:PATH = $path
+for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:TEMP\uac.html"); $i++) { Start-Sleep 2 }
+Want 'diag.cmd: перезапуск с правами администратора' ((Test-Path "$env:TEMP\uac.txt") -and (Test-Path "$env:TEMP\uac.html")) "проверка прав: $(Test-Path "$env:TEMP\uac.txt"), отчёт: $(Test-Path "$env:TEMP\uac.html")"
 
 $sys = "$env:SystemRoot\Temp\sys.html"   # так запускают планировщик, SCCM, Intune и RMM
 $null = Register-ScheduledTask diagtest -User SYSTEM -RunLevel Highest -Force -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$diag`" -Seconds 2 -Out `"$sys`"")

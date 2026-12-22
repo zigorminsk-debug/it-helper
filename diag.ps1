@@ -1499,7 +1499,7 @@ h1{font-size:28px;line-height:1.2;margin:0 0 4px;font-weight:600}h2{font-size:19
 h3{font-size:18px;line-height:1.35;margin:0 0 6px;font-weight:600}p{margin:6px 0}a{color:#0b5cad}.sub{color:#56606b}.good{color:#1c6b36;font-weight:600}
 .tag{display:inline-block;padding:1px 9px;border-radius:3px;color:#fff;font-size:13px;font-weight:600;white-space:nowrap}.crit{background:#b3261e}.warn{background:#8a5300}.info{background:#56606b}
 .f{display:flex;padding:20px 0;border-top:1px solid #d9dee3}.f:first-of-type{margin-top:16px}.f>div:first-child{flex:0 0 112px}.f>div:last-child{flex:1;min-width:0}
-.toc{columns:2 320px;column-gap:28px;margin:16px 0 0;padding-left:26px}.toc li{padding:1px 0;break-inside:avoid}.l-crit::marker{color:#b3261e;font-weight:700}.l-warn::marker{color:#8a5300;font-weight:700}
+.toc{columns:2 320px;column-gap:28px;margin:16px 0 0;padding-left:26px}.toc li{margin:0;padding:2px 0;break-inside:avoid}.l-crit::marker{color:#b3261e;font-weight:700}.l-warn::marker{color:#8a5300;font-weight:700}
 .seen{margin:0 0 8px;padding:0;list-style:none}li,td{overflow-wrap:anywhere;word-wrap:break-word}ol{margin:4px 0;padding-left:22px}ol li{margin:4px 0}
 code{font:13px/1.5 Consolas,"Cascadia Mono",monospace;background:#eef1f4;padding:1px 5px;border-radius:3px;-webkit-user-select:all;user-select:all}.after{color:#8a5300}.src{font-size:13px}
 table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid #e3e7eb;vertical-align:top}th{font-weight:600;color:#56606b;font-size:13px}
