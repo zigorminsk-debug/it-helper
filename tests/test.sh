@@ -166,7 +166,7 @@ for k in "${!CAUSED_BY[@]}" $(printf '%s ' "${CAUSED_BY[@]}"); do (( checked++ )
 if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     unset -f timeout read_mdstat read_klog; root=$PWD; export DEBIAN_FRONTEND=noninteractive
     mkdir -p /tmp/lab /mnt/{full,inodes,ro,nfs} /srv/share; cd /tmp/lab || exit
-    apt-get install -y -qq mdadm lvm2 thin-provisioning-tools nfs-kernel-server zfsutils-linux nginx faketime >/dev/null 2>&1
+    { apt-get update -qq; apt-get install -y -qq mdadm lvm2 thin-provisioning-tools nfs-kernel-server zfsutils-linux nginx faketime; } >/dev/null 2>&1 || fail 'не установились пакеты, часть поломок не создать'
     disk() { truncate -s "$2" "$1"; losetup -f --show "$1"; }
     a=$(disk raid1 200M); b=$(disk raid2 200M); expect='raid space inodes fs svc-down svc-crash cert cert-old deleted-open fstab oom container nfs'
     { mdadm --create /dev/md127 --run --level=1 --raid-devices=2 --metadata=1.2 "$a" "$b"; mdadm --wait /dev/md127; mdadm --manage /dev/md127 --fail "$b"; } 2>/dev/null
@@ -183,10 +183,10 @@ if [[ ${CI-} && $EUID == 0 && -d /run/systemd/system ]]; then
     cert web 40 www.test.local; printf '%s\n' 'server {' 'listen 443 ssl;' 'server_name www.test.local;' "  ssl_certificate $PWD/web.pem;" "  ssl_certificate_key $PWD/web.key;" '}' > /etc/nginx/conf.d/lab.conf
     systemctl stop nginx apache2 2>/dev/null; nginx; cert web 90 www.test.local
     docker run -d --restart=always --name loop alpine sh -c 'exit 1' >/dev/null 2>&1
-    fallocate -l 1200M deleted; sleep 900 3<deleted & rm deleted
+    fallocate -l 1200M deleted; sleep 900 3<deleted & sleep 1; rm deleted   # сначала программа должна открыть файл
     echo 'UUID=00000000-0000-0000-0000-000000000000 /data ext4 defaults 0 2' >> /etc/fstab
     echo '<3>Out of memory: Killed process 4242 (mysqld) total-vm:1kB' > /dev/kmsg
-    echo '/srv/share 127.0.0.1(rw,no_root_squash)' >> /etc/exports; exportfs -ra; mount -t nfs -o vers=4,hard 127.0.0.1:/srv/share /mnt/nfs && ls /mnt/nfs && iptables -I INPUT -p tcp --dport 2049 -j DROP
+    echo '/srv/share 127.0.0.1(rw,no_root_squash)' >> /etc/exports; exportfs -ra 2>/dev/null; for i in 1 2 3 4 5; do mount -t nfs -o vers=4,hard 127.0.0.1:/srv/share /mnt/nfs && break; sleep 2; done; ls /mnt/nfs; iptables -I INPUT -p tcp --dport 2049 -j DROP
     sleep 4; bash "$root/diag.sh" --json --seconds 3 > out.json; code=$?
     for k in $expect; do
         (( checked++ )); if [[ $k == zfs ]] && grep -q 'Пул ZFS повреждён' out.json || grep -q "\"Key\":\"$k\"" out.json; then echo "  ок    поломка $k"; else fail "поломка $k не найдена"; fi

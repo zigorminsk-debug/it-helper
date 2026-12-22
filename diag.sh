@@ -239,7 +239,11 @@ check_smart() {
 }
 
 # Утилиты RAID-контроллеров: storcli и perccli (Broadcom, Dell, Lenovo), ssacli (HPE). nolog — не писать журнал в текущую папку.
-raid_tools() { local t; for t in storcli64 perccli64 /opt/MegaRAID/storcli/storcli64 /opt/MegaRAID/perccli/perccli64 ssacli hpssacli; do have "$t" && echo "$t"; done; }
+raid_tools() {
+    local n t
+    for n in storcli perccli; do for t in "${n}64" "$n" "/opt/MegaRAID/$n/${n}64"; do have "$t" && { echo "$t"; break; }; done; done
+    for t in ssacli hpssacli; do have "$t" && { echo "$t"; break; }; done
+}
 ask_raid() {
     if [[ $1 == *ssacli ]]; then timeout 60 "$1" ctrl all show config; timeout 60 "$1" ctrl all show status
     else timeout 60 "$1" /call show nolog; timeout 120 "$1" /call/eall/sall show all nolog; fi 2>/dev/null
