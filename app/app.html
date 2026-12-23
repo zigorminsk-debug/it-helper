@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta charset="utf-8">
+<title>IT Helper</title>
+<!--
+Страница программы. Показывает её встроенный браузер Windows с движком Internet Explorer 11: сценарии пишем на ES5
+(без let, стрелочных функций, find, includes, fetch), стили без переменных, grid, sticky и details, flex: 1 1 0% — с процентом.
+Всё, что пришло с проверенных машин, попадает на страницу только через el() и rich(), то есть текстом: innerHTML не использовать.
+window.external — это класс Bridge из app.cs.
+-->
+<style>
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; font: 15px/1.5 "Segoe UI", Tahoma, sans-serif; color: #1d2125; background: #fff; }
+header { display: flex; flex: 0 0 auto; align-items: center; padding: 5px 24px; border-bottom: 1px solid #d9dee3; background: #f5f7f9; }
+#brand { flex: 0 0 auto; padding: 4px 0; border: 0; background: none; color: #1d2125; font-weight: 600; font-size: 16px; }
+#brand:hover { color: #0b5cad; }
+#actions { flex: 1 1 0%; min-height: 41px; text-align: right; }   /* в узком окне кнопки переходят на вторую строку */
+#build { flex: 0 0 auto; margin-left: 20px; font-size: 13px; white-space: nowrap; }
+#scroll { flex: 1 1 auto; overflow: auto; outline: 0; }
+main { display: block; max-width: 880px; margin: 0 auto; padding: 28px 24px 64px; }
+h1 { margin: 0 0 4px; font-size: 27px; line-height: 1.2; font-weight: 600; word-wrap: break-word; }
+h2 { margin: 36px 0 8px; font-size: 19px; line-height: 1.3; font-weight: 600; }
+h1 + h2, h2.top { margin-top: 0; }
+h3 { margin: 0 0 6px; font-size: 18px; line-height: 1.35; font-weight: 600; }
+p { margin: 6px 0; }
+a { color: #0b5cad; }
+.sub { color: #56606b; }
+.good { color: #1c6b36; }
+.bad { color: #b3261e; }
+
+button { padding: 6px 14px; border: 1px solid #b9c1c9; border-radius: 4px; background: #fff; color: #1d2125; font: inherit; cursor: pointer; }
+button:hover { border-color: #0b5cad; color: #0b5cad; }
+button.main { border-color: #0b5cad; background: #0b5cad; color: #fff; }
+button.main:hover { background: #084a8c; border-color: #084a8c; color: #fff; }
+button.link { padding: 0; border: 0; background: none; color: #0b5cad; text-align: left; }
+button.link:hover { text-decoration: underline; }
+button:focus, a:focus, input:focus, textarea:focus { outline: 2px solid transparent; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #0b5cad; }
+header button.act { margin: 3px 0 3px 8px; font-size: 14px; }
+input, textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid #b9c1c9; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+textarea { height: 156px; overflow: auto; resize: vertical; font: 14px/1.5 Consolas, monospace; }
+label { display: block; margin: 0 0 12px; font-weight: 600; }
+label input, label textarea { display: block; margin-top: 4px; font-weight: 400; }
+.cols { display: flex; margin: 12px 0; }
+.cols > div { flex: 1 1 0%; min-width: 0; }
+.cols > div + div { margin-left: 24px; }
+.days { width: 64px; margin: 0 2px; text-align: center; }
+.warnbar { margin: 0 0 24px; padding: 10px 14px; border-left: 4px solid #8a5300; background: #fbf4ea; }
+
+.tag { display: inline-block; margin-right: 6px; padding: 1px 9px; border-radius: 3px; color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tag.crit { background: #b3261e; }
+.tag.warn { background: #8a5300; }
+.tag.info { background: #56606b; }
+.new { display: block; margin-top: 4px; color: #0b5cad; font-size: 13px; font-weight: 600; }
+
+table { width: 100%; margin: 8px 0; border-collapse: collapse; }
+th, td { padding: 7px 14px 7px 0; border-bottom: 1px solid #e3e7eb; text-align: left; vertical-align: top; word-wrap: break-word; }
+th { color: #56606b; font-size: 13px; font-weight: 600; }
+.num { text-align: right; white-space: nowrap; }
+.history td:first-child { width: 1%; padding-right: 32px; white-space: nowrap; color: #56606b; }
+.history td:last-child { white-space: nowrap; text-align: right; padding-right: 0; }
+
+.toc { margin: 18px 0 0; padding: 0; list-style: none; }
+.toc li { padding: 2px 0 2px 14px; border-left: 4px solid #56606b; }
+.toc .crit { border-color: #b3261e; }
+.toc .warn { border-color: #c98a2b; }
+.f { display: flex; padding: 20px 0; border-top: 1px solid #d9dee3; }
+.f { margin-top: 20px; }
+.f + .f { margin-top: 0; }
+.f > div:first-child { flex: 0 0 116px; }
+.f > div:last-child { flex: 1 1 0%; min-width: 0; word-wrap: break-word; }
+.seen { margin: 0 0 8px; padding: 0; list-style: none; }
+.after { color: #8a5300; }
+ol { margin: 4px 0; padding-left: 24px; }
+ol li { margin: 4px 0; }
+code { padding: 1px 5px; border-radius: 3px; background: #eef1f4; font: 13px/1.5 Consolas, monospace; cursor: pointer; }
+code:hover { background: #d8e6f5; }
+.changes { margin: 16px 0 0; padding: 10px 14px; border-left: 4px solid #1c6b36; background: #eef6f0; }
+.fold { border-top: 1px solid #d9dee3; }
+.fold > button { width: 100%; padding: 10px 0; font-weight: 600; }
+.fold > div { padding: 0 0 14px; }
+.track { height: 6px; margin: 18px 0; border-radius: 3px; background: #e3e7eb; overflow: hidden; }
+.track div { height: 6px; background: #0b5cad; }
+#toast { position: fixed; left: 50%; bottom: 24px; margin-left: -170px; width: 316px; padding: 9px 12px; border-radius: 4px; background: #1d2125; color: #fff; text-align: center; }
+@media print { header { display: none; } body, #scroll { display: block; overflow: visible; } }
+</style>
+</head>
+<body>
+<header>
+  <button id="brand" title="К началу">IT Helper</button>
+  <div id="actions"></div>
+  <a id="build" href="https://github.com/zigorminsk-debug/it-helper/releases"></a>
+</header>
+<div id="scroll" tabindex="-1"><main id="main"></main></div>
+<script>
+'use strict';
+var api = window.external, page = document.getElementById('main'), actions = document.getElementById('actions'), scroller = document.getElementById('scroll');
+var LEVELS = ['crit', 'warn', 'info'], NAMES = { crit: 'Срочно', warn: 'Важно', info: 'К сведению' };
+var form = { names: '', user: '', password: '', days: '14' };   // живёт, пока открыто окно, на диск не пишется
+var run = null, elevated = true;
+
+/* ── Построение страницы ── */
+
+function el(tag, props) {   // el('p', { className: 'sub' }, 'текст', элемент, [ещё])
+  var e = document.createElement(tag), k, i;
+  for (k in props) if (props.hasOwnProperty(k)) e[k] = props[k];
+  for (i = 2; i < arguments.length; i++) add(e, arguments[i]);
+  return e;
+}
+function add(e, child) {
+  if (child === null || child === undefined || child === '' || child === false) return;
+  if (child instanceof Array) child.forEach(function (c) { add(e, c); });
+  else e.appendChild(child.nodeType ? child : document.createTextNode(String(child)));
+}
+function rich(text) {   // команды стоят в обратных кавычках
+  return String(text).split('`').map(function (part, i) { return i % 2 ? el('code', { title: 'Нажмите, чтобы скопировать' }, part) : part; });
+}
+function button(text, action, className, id) { return el('button', { type: 'button', className: className || '', id: id || '', onclick: action }, text); }
+function link(url, text) { return /^https?:\/\//.test(url) ? el('a', { href: url }, text) : null; }
+function show(buttons, content) {
+  actions.textContent = ''; add(actions, buttons);
+  page.textContent = ''; add(page, content);
+  scroller.scrollTop = 0; scroller.focus();   // чтобы сразу работали стрелки и PageDown
+}
+function fold(title, content) {
+  var body = el('div', null, content), b;
+  body.style.display = 'none';
+  b = button('▸ ' + title, function () { var open = body.style.display === 'none'; body.style.display = open ? '' : 'none'; b.firstChild.nodeValue = (open ? '▾ ' : '▸ ') + title; }, 'link');
+  return el('div', { className: 'fold' }, b, body);
+}
+function table(head, rows, numeric, className) {   // numeric — номера столбцов с числами
+  function cells(tag, row) { return el('tr', null, row.map(function (c, i) { return el(tag, { className: numeric && numeric.indexOf(i) >= 0 ? 'num' : '' }, c); })); }
+  return el('table', { className: className || '' }, head && cells('th', head), rows.map(function (r) { return cells('td', r); }));
+}
+function toast(text) {
+  var old = document.getElementById('toast'), t = el('div', { id: 'toast' }, text);
+  if (old) old.parentNode.removeChild(old);
+  document.body.appendChild(t);
+  setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 1200 + 50 * text.length);
+}
+function copy(text, done) { api.Copy(text); toast(done || 'Скопировано'); }
+
+/* ── Данные ── */
+
+function list(x) {   // PowerShell 5.1 иногда отдаёт массив как { value: [...], Count: n }, а одиночный элемент — без массива
+  if (x === null || x === undefined) return [];
+  if (x instanceof Array) return x;
+  return x.value instanceof Array ? x.value : [x];
+}
+function count(findings) { var n = { crit: 0, warn: 0, info: 0 }; list(findings).forEach(function (f) { n[f.Level]++; }); return n; }
+function tags(n) {
+  var t = LEVELS.filter(function (l) { return n[l]; }).map(function (l) { return el('span', { className: 'tag ' + l }, NAMES[l] + ': ' + n[l]); });
+  return t.length ? t : el('b', { className: 'good' }, 'Сбоев не найдено');
+}
+function keyOf(r) { return String(r.Target || r.Host).toLowerCase(); }
+function unreachable(r) { return (list(r.Findings)[0] || {}).Key === 'offline'; }
+function same(f) { return f.Key + '|' + f.Title.replace(/\d+/g, '#'); }   // «через 5 дн.» и «через 4 дн.» — одна проблема
+function two(n) { return (n < 10 ? '0' : '') + n; }
+function stamp(id) { var m = /^(\d+)-(\d+)-(\d+)_(\d\d)(\d\d)(\d\d)/.exec(id); return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); }   // имя проверки — это время её начала
+function when(id) { var d = stamp(id), today = new Date().toDateString() === d.toDateString(); return (today ? 'сегодня' : two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear()) + ' в ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
+function machines(n) { return n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'машина' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'машины' : 'машин'); }
+function history() {   // на проверку строка; испорченную сбоем питания пропускаем, чтобы не мешала остальным
+  return (api.List() || '').split('\n').map(function (t) { try { return JSON.parse(t); } catch (e) { return null; } }).filter(function (h) { return h && h.hosts; }).sort(function (a, b) { return a.id < b.id ? 1 : -1; });
+}
+function before(head, key) {   // с чем сравнивать: после ремонта — с той проверкой, по которой чинили, иначе — с прошлой за такой же срок
+  return history().filter(function (h) { return h.hosts[key] && (head.after ? h.id === head.after : h.id < head.id && !h.after && h.days === head.days); })[0];
+}
+
+/* ── Начало ── */
+
+function home(message, all) {   // all — показать всю историю
+  var days, names, user, password, old = history(), shown = old.slice(0, all ? old.length : 12);
+  function keep() { form.days = days.value; form.names = names.value; form.user = user.value; form.password = password.value; }
+  function local() { keep(); start([], null); }
+  function fleet() {
+    keep();
+    var all = names.value.split(/[\s,;]+/).filter(function (n, i, a) { return n && a.indexOf(n) === i; });
+    var wrong = all.filter(function (n) { return !/^[a-zа-яё0-9][a-zа-яё0-9._:@\-]*$/i.test(n); });
+    if (!all.length) { names.focus(); return; }
+    if (wrong.length) { home('Не похоже на имя машины: ' + wrong.join(', ')); return; }
+    start(all, null);
+  }
+  show(null, [
+    elevated ? null : el('div', { className: 'warnbar' }, 'Программа запущена без прав администратора: SMART, часть журналов и служб она не увидит. ', button('Перезапустить с правами', function () { api.Elevate(); }, 'link')),
+    message ? el('div', { className: 'warnbar', id: 'message' }, message) : null,
+    el('h2', { className: 'top' }, 'Этот компьютер'),
+    el('p', null, el('b', null, api.Host), '. Проверка займёт около минуты. Программа только читает и ничего не меняет.'),
+    el('p', null, button('Проверить этот компьютер', local, 'main', 'local')),
+    el('h2', null, 'Машины в сети'),
+    el('div', { className: 'cols' },
+      el('div', null, el('label', null, 'Имена или адреса, каждый с новой строки', names = el('textarea', { id: 'names', value: form.names, spellcheck: false })),
+        el('p', { className: 'sub' }, 'Windows: ', el('b', null, 'SRV1'), '. Linux: ', el('b', null, 'root@web1'), ', вход по ключу SSH.')),
+      el('div', null, el('label', null, 'Администратор машин Windows', user = el('input', { id: 'user', value: form.user, spellcheck: false })),
+        el('label', null, 'Пароль', password = el('input', { id: 'password', type: 'password', value: form.password })),
+        el('p', { className: 'sub' }, 'Оставьте пустым, если ваша учётная запись там администратор. Пароль не сохраняется.'))),
+    el('p', null, button('Проверить машины', fleet, 'main', 'fleet')),
+    el('h2', null, 'Срок'),
+    el('p', null, 'Читать журналы событий за ', days = el('input', { id: 'days', className: 'days', value: form.days }), ' дней.'),
+    old.length ? [el('h2', { id: 'history' }, 'Прошлые проверки'), table(null, shown.map(function (h) { return [when(h.id), button(h.title, function () { open(h.id); }, 'link'), tags(h.n)]; }), null, 'history'),
+      shown.length < old.length ? button('Показать все: ' + old.length, function () { keep(); home('', true); document.getElementById('history').scrollIntoView(); }, 'link') : null] : null
+  ]);
+  document.getElementById('local').focus();
+}
+
+/* ── Проверка ── */
+
+function start(names, after) {   // names пуст — этот компьютер; after — имя прошлой проверки, после которой чинили
+  var days = parseFloat(String(form.days).replace(',', '.')), limit = days > 0 && days <= 365 ? days : 14;
+  if (after) limit = Math.min(limit, Math.max((new Date() - stamp(after)) / 864e5, 1 / 1440));
+  run = { names: names, after: after, days: limit, results: [], found: {}, steps: 0, part: 0, began: new Date() };
+  try {
+    run.id = api.Run(names.filter(function (n) { return n.indexOf('@') < 0; }).join(','), names.filter(function (n) { return n.indexOf('@') >= 0; }).join(','), form.user, form.password, limit.toFixed(5));
+  } catch (e) { run = null; home('Проверка не запустилась: ' + e.message); return; }
+  run.step = el('span', null, names.length ? 'Готово: 0 из ' + names.length : 'Запускаю'); run.clock = el('span', null, '0'); run.fill = el('div'); run.fill.style.width = '2%'; run.list = el('ul', { className: 'toc', id: 'found' }); run.rows = {};
+  show([button('Остановить', function () { run.stopped = true; api.Stop(); }, 'act', 'stop')], [
+    el('h1', null, names.length > 1 ? 'Проверяю: ' + machines(names.length) : 'Проверяю ' + (names[0] || api.Host)),
+    el('p', { className: 'sub' }, run.step, ' · ', run.clock, ' с'),
+    el('div', { className: 'track' }, run.fill),
+    names.length ? table(null, names.map(function (n) { return [n, run.rows[n.toLowerCase()] = el('span', { className: 'sub' }, 'проверяется')]; })) : run.list
+  ]);
+  run.timer = setInterval(function () {
+    var seconds = (new Date() - run.began) / 1000;
+    run.clock.textContent = Math.round(seconds);
+    if (run.steps === 1) progress(seconds / 40);   // первая проверка 10 секунд измеряет нагрузку, это четверть всего времени
+  }, 500);
+}
+function progress(part) { run.part = Math.max(run.part, part); run.fill.style.width = Math.min(97, Math.round(100 * run.part)) + '%'; }
+
+function engineLine(text) {   // вызывает программа: очередная строка из diag.ps1 -Live
+  var m = JSON.parse(text), row, id;
+  if (!run) return;
+  if (m.Step) { run.step.textContent = m.Step; if (++run.steps > 1) progress(0.25 + 0.75 * run.steps / 40); }   // на разных машинах от 34 до 46 проверок
+  if (m.Found) {
+    id = '|' + m.Found;
+    if (!run.found[id]) { run.found[id] = true; run.list.appendChild(el('li', { className: m.Level }, m.Found)); }
+  }
+  if (m.Error) run.error = m.Error === 'CLM' ? 'PowerShell на этом компьютере ограничен политикой (AppLocker или App Control). Запустите программу от имени администратора. Не помогло: разрешите в политике файл diag.ps1 по хешу, он лежит в it-helper-scripts.zip.' : m.Error;
+  if (m.Result) {
+    run.results.push(m);
+    row = run.rows[keyOf(m.Result)];
+    if (row) { row.textContent = ''; row.className = ''; add(row, tags(count(m.Result.Findings))); }
+    if (run.names.length) { run.step.textContent = 'Готово: ' + run.results.length + ' из ' + run.names.length; progress(run.results.length / run.names.length); }
+  }
+}
+function engineEnd(error) {   // вызывает программа: diag.ps1 закончил, error — что он написал об ошибках
+  var r = run, one, view, head;
+  if (!r) return;
+  run = null; clearInterval(r.timer);
+  if (!r.results.length) { home(r.stopped ? 'Проверка остановлена.' : 'Проверка не удалась. ' + (r.error || (error || '').replace(/\s+\+ CategoryInfo[\s\S]*/, '') || 'Причина неизвестна.')); return; }
+  one = r.results[0].Result;
+  head = { id: r.id, title: r.results.length > 1 ? machines(r.results.length) + ': ' + r.results.map(function (x) { return x.Result.Target || x.Result.Host; }).join(', ') : one.Target || one.Host, after: r.after, days: r.days, names: r.names, n: { crit: 0, warn: 0, info: 0 }, hosts: {} };
+  r.results.forEach(function (x) {
+    var n = count(x.Result.Findings);
+    LEVELS.forEach(function (l) { head.n[l] += n[l]; });
+    if (!unreachable(x.Result)) head.hosts[keyOf(x.Result)] = list(x.Result.Findings).map(function (f) { return [same(f), f.Title]; });
+  });
+  view = { head: head, results: r.results };
+  if (r.stopped) toast('Проверка остановлена');
+  else try { api.Keep(r.id, JSON.stringify(head)); view.saved = true; } catch (e) { view.lost = e.message; }
+  result(view);
+}
+function open(id) {
+  var head = history().filter(function (h) { return h.id === id; })[0];
+  var results = api.Read(id).split('\n').filter(function (l) { return l; }).map(function (l) { return JSON.parse(l); }).filter(function (m) { return m.Result; });
+  result({ head: head, results: results, saved: true });
+}
+
+/* ── Итог ── */
+
+function result(view) { if (view.results.length > 1) summary(view); else machine(view, 0); }
+function ticket(view, i) {
+  var all = i === undefined ? view.results : [view.results[i]];
+  return button('Скопировать для заявки', function () { copy(all.map(function (x) { return x.Ticket; }).join('\r\n\r\n\r\n'), 'Текст скопирован'); }, 'act', 'ticket');
+}
+function save(view) {
+  var id = view.head.id, name = 'diag-' + (view.results.length > 1 ? 'сводка' : view.results[0].Result.Host.replace(/[^\wа-яё.\-]/gi, '_')) + '-' + id.slice(0, 10) + '.html';
+  return view.saved ? button('Сохранить отчёт', function () { try { if (api.SaveReport(id, name)) toast('Отчёт сохранён'); } catch (e) { toast('Не сохранился: ' + e.message); } }, 'act', 'save') : null;
+}
+
+function lost(view) { return view.lost ? el('div', { className: 'warnbar' }, 'Проверка не записана в историю. ' + view.lost) : null; }
+
+function summary(view) {   // несколько машин
+  var rows = view.results.map(function (x, i) { return { i: i, r: x.Result, n: count(x.Result.Findings) }; });
+  var where = {}, repeated;
+  rows.sort(function (a, b) { return b.n.crit - a.n.crit || b.n.warn - a.n.warn || (a.r.Host < b.r.Host ? -1 : 1); });
+  rows.forEach(function (x) {
+    list(x.r.Findings).forEach(function (f) {
+      var k = same(f);
+      if (f.Level === 'info' || f.Key === 'offline') return;
+      if (!where[k]) where[k] = { title: f.Title.replace(/\d+(?= дн)|(: )\d+$/, function (m, colon) { return (colon || '') + '…'; }), on: [] };
+      if (where[k].on.indexOf(x.r.Host) < 0) where[k].on.push(x.r.Host);
+    });
+  });
+  repeated = Object.keys(where).map(function (k) { return where[k]; }).filter(function (w) { return w.on.length > 1; }).sort(function (a, b) { return b.on.length - a.on.length; });
+  show([button('Проверить снова', function () { start(view.head.names, null); }, 'act main', 'again'), ticket(view), save(view)], [
+    lost(view),
+    el('h1', null, 'Проверено: ' + machines(rows.length)),
+    el('p', { className: 'sub' }, when(view.head.id)),
+    repeated.length ? [el('h2', null, 'Повторяется на нескольких машинах'), el('p', { className: 'sub' }, 'Ищите общую причину: обновление, политика, DNS, коммутатор, хранилище.'),
+      table(['Проблема', 'Где'], repeated.map(function (w) { return [w.title, w.on.join(', ')]; }))] : null,
+    el('h2', null, 'Все машины'),
+    table(['Машина', 'Итог', 'С чего начать'], rows.map(function (x) { return [button(x.r.Target || x.r.Host, function () { machine(view, x.i); }, 'link'), tags(x.n), (list(x.r.Findings)[0] || {}).Title]; }))
+  ]);
+}
+
+function machine(view, i) {
+  var r = view.results[i].Result, found = list(r.Findings), key = keyOf(r), id = view.head.id, names = r.Target ? [r.Target] : [], offline = unreachable(r);
+  var old = view.saved && !offline ? before(view.head, key) : null, was = {}, now = {}, gone, fresh = 0, load = r.Load, linux = r.Target && r.Target.indexOf('@') >= 0;
+  if (old) old.hosts[key].forEach(function (f) { was[f[0]] = true; });
+  found.forEach(function (f) { now[same(f)] = true; });
+  gone = old ? old.hosts[key].filter(function (f) { return !now[f[0]]; }) : [];
+  function isNew(f) { return old && !was[same(f)]; }
+  found.forEach(function (f) { if (isNew(f)) fresh++; });
+
+  show([
+    button(offline ? 'Проверить снова' : 'Проверить после ремонта', function () { start(names, offline ? null : id); }, 'act main', 'again'), ticket(view, i), save(view),
+    button(linux ? 'Открыть SSH' : 'Открыть PowerShell', function () { api.OpenConsole(r.Target || '', form.user); }, 'act', 'console')
+  ], [
+    lost(view),
+    view.results.length > 1 ? el('p', null, button('← Все машины', function () { summary(view); }, 'link', 'back')) : null,
+    el('h1', null, r.Host),
+    el('p', { className: 'sub' }, r.OS, el('br'), 'Проверено ' + when(id) + (r.Took ? ' за ' + r.Took + ' с.' : '.'), view.head.after ? ' В журналах только новое, после проверки ' + when(view.head.after) + '.' : ''),
+    el('p', null, tags(count(found))),
+    old ? el('div', { className: 'changes', id: 'changes' }, 'По сравнению с прошлой проверкой (' + when(old.id) + '): ' + ([gone.length ? 'больше не видно: ' + gone.length : '', fresh ? 'появилось: ' + fresh : ''].filter(String).join(', ') || 'без изменений') + '.',
+      gone.map(function (f) { return el('div', null, '✓ ' + f[1]); }),
+      gone.length && list(r.Skipped).length ? el('div', null, 'Часть проверок не прошла, смотрите «Не проверено»: проблема могла остаться.') : null) : null,
+    found.length > 5 ? el('ul', { className: 'toc' }, found.map(function (f) { return el('li', { className: f.Level }, button(f.Title, function () { document.getElementById('f' + f.N).scrollIntoView(); }, 'link')); })) : null,
+    found.map(function (f) {
+      return el('div', { className: 'f', id: 'f' + f.N },
+        el('div', null, el('span', { className: 'tag ' + f.Level }, NAMES[f.Level]), isNew(f) ? el('span', { className: 'new' }, 'новое') : null),
+        el('div', null, el('h3', null, f.Title),
+          el('ul', { className: 'seen' }, list(f.Seen).map(function (s) { return el('li', null, s); })),
+          f.After ? el('p', { className: 'after' }, 'Возможно, это следствие. Сначала исправьте «' + f.After + '».') : null,
+          el('p', null, rich(f.Why)),
+          el('ol', null, list(f.Fix).map(function (s) { return el('li', null, rich(s)); })),
+          f.Url ? el('p', { className: 'sub' }, link(f.Url, 'Источник')) : null));
+    }),
+    list(r.Skipped).length ? [el('h2', null, 'Не проверено'), el('ul', null, list(r.Skipped).map(function (s) { return el('li', null, rich(s)); }))] : null,
+    offline ? null : el('h2', null, 'Подробности'),
+    list(r.Other).length ? fold('Другие частые ошибки в журналах', [el('p', { className: 'sub' }, 'Базе они не знакомы. Посмотрите сами или найдите в сети.'),
+      table(['Источник', 'Раз', 'Последний', 'Текст'], list(r.Other).map(function (o) { return [link('https://www.google.com/search?q=' + encodeURIComponent(o.Id ? o.Source + ' event id ' + o.Id : o.Source + ' ' + o.Text), o.Source + (o.Id ? ' ' + o.Id : '')), o.Count, o.Last, o.Text]; }), [1])]) : null,
+    load ? fold('Нагрузка: процессор ' + load.Cpu + '% за ' + load.Seconds + ' с', [list(load.Disks).map(function (d) { return el('p', null, d); }),
+      table(['Программа', 'Процессор, %', 'Память', 'Ввод-вывод'], list(load.Apps).map(function (a) { return [a.Name + (a.Count > 1 ? ' ×' + a.Count : ''), String(a.Cpu).replace('.', ','), a.Ram, a.Io]; }), [1, 2, 3])]) : null,
+    list(r.Facts).length ? fold('О компьютере', table(null, list(r.Facts).map(function (f) { return [el('span', { className: 'sub' }, f.Name), f.Value]; }))) : null,
+    list(r.Ok).length ? fold('В порядке: ' + list(r.Ok).length, el('ul', null, list(r.Ok).map(function (s) { return el('li', null, s); }))) : null
+  ]);
+}
+
+/* ── Запуск ── */
+
+document.onclick = function (e) {
+  if (e.target.tagName === 'CODE') copy(e.target.textContent, 'Команда скопирована');
+  if (e.target.tagName === 'A') { e.preventDefault(); api.OpenLink(e.target.href); }   // сам встроенный браузер по ссылкам не ходит
+};
+document.onkeydown = function (e) { if (e.keyCode === 116 || e.ctrlKey && [76, 78, 79, 82, 87].indexOf(e.keyCode) >= 0) { e.preventDefault(); return false; } };   // F5, Ctrl+L, N, O, R, W сбросили бы страницу
+document.oncontextmenu = function (e) { return /^(INPUT|TEXTAREA)$/.test(e.target.tagName) || String(window.getSelection()) !== ''; };   // в остальных местах в меню есть «Обновить»
+window.onerror = function (text, file, line) { page.textContent = 'Ошибка в программе: ' + text + ', строка ' + line; };
+document.getElementById('brand').onclick = function () { if (!run) home(); };
+function ready() { elevated = api.Elevated; document.getElementById('build').textContent = api.Build ? 'Сборка ' + api.Build : 'Без номера'; home(); return true; }   // вызывает программа, когда страница загрузилась
+</script>
+</body>
+</html>
