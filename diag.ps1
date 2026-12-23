@@ -90,7 +90,8 @@ major;name;end;esu
 
 $Impacts = @{ 'Remote Code Execution' = 'удалённый запуск кода'; 'Elevation of Privilege' = 'повышение прав'; 'Information Disclosure' = 'утечка данных'; 'Security Feature Bypass' = 'обход защиты'; 'Spoofing' = 'подмена'; 'Denial of Service' = 'отказ в обслуживании'; 'Tampering' = 'изменение данных' }
 
-# Чужие программы, на которые уже нападали: с какой версии дыра закрыта. Несколько версий — по одной на ветку. kev — «производитель:продукт» в каталоге CISA.
+# Чужие программы, на которые уже нападали: с какой версии дыра закрыта. Несколько версий — по одной на ветку, «9.0.116-9.0.117» — дыра появилась в первой и закрыта во второй.
+# Разные дыры одной программы — отдельные строки. kev — «производитель:продукт» в каталоге CISA.
 # Появится там запись новее $TablesChecked — отчёт скажет о ней сам, но версию впишите сюда: её называет services.nvd.nist.gov.
 $AppFixes = @'
 name;match;fixed;cve;kev;url
@@ -100,22 +101,43 @@ Adobe Acrobat;^Adobe (Acrobat|Reader);24.001.30362 26.001.21411;CVE-2026-34621;^
 WinRAR;^WinRAR;7.13;CVE-2025-8088;WinRAR;https://www.rarlab.com/download.htm
 7-Zip;^7-Zip;24.09;CVE-2025-0411;7-Zip;https://www.7-zip.org/
 Notepad++;^Notepad\+\+;8.8.9;CVE-2025-15556;Notepad\+\+;https://notepad-plus-plus.org/downloads/
-TrueConf;^TrueConf(?!.*Server);8.5.3.884;CVE-2026-3502;TrueConf;https://trueconf.ru/downloads/windows.html
+TrueConf;^TrueConf(?!.*Server);8.5.3.884;CVE-2026-3502;^TrueConf:Client;https://trueconf.ru/downloads/windows.html
+TrueConf Server;^TrueConf Server;5.3.9 5.4.9 5.5.5;CVE-2026-72530;^TrueConf:Server;https://trueconf.com/blog/news/security-fixes-updates-and-advisories
 VMware Tools;^VMware Tools;12.5.4 13.0.5;CVE-2025-41244;VMware.*Tools;https://packages.vmware.com/tools/releases/latest/windows/
 VMware Workstation;^VMware Workstation;17.6.3;CVE-2025-22224;VMware.*Workstation;https://support.broadcom.com/
 Veeam Backup & Replication;^Veeam Backup & Replication;12.2.0.334;CVE-2024-40711;^Veeam:.*Backup;https://www.veeam.com/download-version.html
+Veeam Service Provider Console;^Veeam (Service Provider|Availability) Console(?!.*Agent);9.3.0.35057;CVE-2026-58073;^Veeam:Service Provider;https://www.veeam.com/kb4893
+NAKIVO Backup & Replication;^NAKIVO Backup & Replication;11.0.0.88174;CVE-2024-48248;NAKIVO;https://helpcenter.nakivo.com/Release-Notes/Content/Release-Notes.htm
+ScreenConnect;^ScreenConnect Client;26.6.5.9742;CVE-2026-84869;ScreenConnect;https://www.connectwise.com/company/trust/security-bulletins/2026-09-08-screenconnect-bulletin
+Trend Micro Apex One;^Trend Micro Apex One;14.0.17079;CVE-2026-34926;^Trend Micro:Apex One;https://success.trendmicro.com/en-US/solution/KA-0023430
 PaperCut;^PaperCut (NG|MF);24.1.10 25.0.13 26.0.5;CVE-2026-81578;PaperCut;https://www.papercut.com/kb/Main/security-bulletin-27-aug-2026-urgent-security-advisory/
 Apache HTTP Server;^Apache HTTP Server$;2.4.60;CVE-2024-38474;^Apache:HTTP Server;https://www.apachelounge.com/download/
 PHP;^PHP$;8.2.35 8.3.36 8.4.27 8.5.12;CVE-2026-109618;^PHP Group:PHP;https://windows.php.net/download/
+Apache Tomcat;^Apache Tomcat;9.0.99 10.1.35 11.0.3;CVE-2025-24813;^Apache:Tomcat;https://tomcat.apache.org/security.html
+Apache Tomcat;^Apache Tomcat;9.0.116-9.0.117 10.1.53-10.1.54 11.0.20-11.0.21;CVE-2026-34486;^Apache:Tomcat;https://tomcat.apache.org/security.html
+Serv-U;^Serv-U;15.5.4.109;CVE-2026-28318;Serv-U;https://www.solarwinds.com/trust-center/security-advisories/cve-2026-28318
+Wing FTP Server;^Wing FTP Server;7.4.4;CVE-2025-47812;Wing FTP;https://www.wftpserver.com/serverhistory.htm
+SmarterMail;^SmarterMail;100.0.9511;CVE-2026-24423;SmarterMail;https://www.smartertools.com/smartermail/release-notes/current
+MDaemon;^MDaemon(?! Connector);24.5.1;CVE-2024-11182;^MDaemon:;https://mdaemon.com/pages/downloads-critical-updates
+MongoDB;^MongoDB \d;4.4.30 5.0.32 6.0.27 7.0.28 8.0.17 8.2.3;CVE-2025-14847;^MongoDB:;https://jira.mongodb.org/browse/SERVER-115508
+SQL Server;^SQL Server;12.0.5000-12.0.5223.6 12.0.5400-12.0.5659.1 12.0.6000-12.0.6108.1 12.0.6200-12.0.6293.0 13.0.4001-13.0.4259.0 13.0.4400-13.0.4604.0 13.0.5026-13.0.5101.9 13.0.5149-13.0.5366.0 14.0.1000-14.0.2027.2 14.0.3006-14.0.3192.2;CVE-2019-1068;^Microsoft:SQL Server;https://msrc.microsoft.com/update-guide/vulnerability/CVE-2019-1068
+FortiClient EMS;^FortiClient (Endpoint Management Server|EMS);7.0.1-7.0.11 7.2.0-7.2.3;CVE-2023-48788;FortiClient EMS;https://www.fortiguard.com/psirt/FG-IR-24-007
+FortiClient EMS;^FortiClient (Endpoint Management Server|EMS);7.4.4-7.4.7;CVE-2026-21643, CVE-2026-35616;FortiClient EMS;https://www.fortiguard.com/psirt/FG-IR-26-099
+Configuration Manager;^Configuration Manager$;5.0.9106;CVE-2024-43468;^Microsoft:Configuration Manager;https://learn.microsoft.com/intune/configmgr/core/servers/manage/updates
+WPS Office;^WPS Office;12.2.0.13110-12.2.0.17115;CVE-2024-7262;WPS Office;https://www.wps.com/download/
+DAEMON Tools Lite;^DAEMON Tools Lite;12.5.0.2421-12.6;CVE-2026-8398;Daemon Tools;https://blog.daemon-tools.cc/post/security-incident
+ASUS Live Update;^ASUS Live Update;3.6.6;CVE-2025-59374;^ASUS:Live Update;https://www.asus.com/support/faq/1018727/
 '@ | ConvertFrom-Csv -Delimiter ';'
 
-$OfficeEnd = @{ '2016' = '2025-10-14'; '2019' = '2025-10-14'; '2021' = '2026-10-13' }
+$OfficeEnd = @{ '2007' = '2017-10-10'; '2010' = '2020-10-13'; '2013' = '2023-04-11'; '2016' = '2025-10-14'; '2019' = '2025-10-14'; '2021' = '2026-10-13' }
 
 # Правила по журналам событий.
 #   key  связывает причины со следствиями и одинаковые проблемы на разных машинах
 #   ev   источник = номера событий; '*' — любой источник, подходящий под match
 #   who  чем различать повторы, {0} — первое поле события; min — сколько повторов считать проблемой
 #   id   показать номер и текст: у одного правила разные события значат разное
+#   bad  только предупреждения и ошибки: под тем же номером Windows сообщает и о том, что всё в порядке
+#   here только о внутренних дисках, которые есть сейчас: диск, пропавший насовсем, обычно флешка или образ, который подключала программа копирования
 #   put  какие имена вписать в команды вместо слов заглавными: слово = номер поля события или образец, по которому имя ищут в полях.
 #        ДОМЕН и DNS-СЕРВЕР подставляются сами. Не нашлось имени — слово остаётся
 $Rules = @(
@@ -135,6 +157,15 @@ $Rules = @(
              'ПК: в плане электропитания отключите «PCI Express → Управление питанием состояния связи».',
              'iSCSI и SAN: проверьте пути `mpclaim -s -d`, потери в сети хранения и загрузку массива.',
              'Не увеличивайте TimeOutValue в реестре без указания производителя хранилища.'
+       url = $MSStorage }
+
+    @{ key = 'disk-timeout'; level = 'warn'; log = 'System'; ev = @{ disk = 157 }; who = '{0}'; here = $true
+       title = 'Диск отключался на ходу'
+       why = 'Диск пропал из системы без команды и потом вернулся. Обычно это плохой контакт, кабель, питание, корзина или прошивка диска.'
+       fix = 'Сделайте копию данных: в следующий раз диск может не вернуться.',
+             'Проверьте кабели данных и питания, переставьте диск в другой слот или порт.',
+             'Обновите прошивку диска и драйвер контроллера.',
+             'Время совпадает с резервным копированием, а ошибок диска нет: так программа копирования отпускает диск с копиями, это не поломка.'
        url = $MSStorage }
 
     @{ key = 'disk-timeout'; level = 'warn'; log = 'System'; ev = @{ disk = 11, 51 }; who = '{0}'; min = 3
@@ -160,6 +191,14 @@ $Rules = @(
              'Проверка без остановки: `chkdsk ТОМ /scan`.',
              'Нужен ремонт: выделите окно и выполните `chkdsk ТОМ /spotfix`, не помогло — `chkdsk ТОМ /f`. Том в это время недоступен.',
              'Повторяется на исправном диске: проверьте память командой `mdsched`.'
+       url = $MSStorage }
+
+    @{ key = 'ntfs'; level = 'crit'; log = 'System'; ev = @{ 'Microsoft-Windows-Ntfs' = 98 }; bad = $true; id = $true; who = 'том {0}'; put = @{ 'ТОМ' = '^[A-Z]:(?=\\?$)' }
+       title = 'Том ждёт проверки'
+       why = 'Windows нашла в файловой системе повреждения, которые на ходу не исправить: том надо отключить и проверить.'
+       fix = 'Сначала проверьте сам диск и сделайте копию данных.',
+             'Быстрый ремонт, секунды: `chkdsk ТОМ /spotfix`. Windows просит полную проверку (Full Chkdsk): выделите время и выполните `chkdsk ТОМ /f`. Системный том проверится при перезагрузке.',
+             'После проверки том снова просит её: ищите причину в диске, кабеле или памяти.'
        url = $MSStorage }
 
     @{ key = 'hw-fatal'; level = 'crit'; log = 'System'; ev = @{ 'Microsoft-Windows-WHEA-Logger' = 1, 18 }
@@ -241,6 +280,25 @@ $Rules = @(
              'Не находятся только внешние имена: проверьте на своём DNS серверы пересылки.'
        url = $MSDns }
 
+    @{ key = 'smb-net'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Connectivity'; ev = @{ 'Microsoft-Windows-SMBClient' = 30803 }; who = 'сервер {3}'; min = 20; put = @{ 'СЕРВЕР' = 3 }
+       title = 'Сервер с общими папками не отвечает'
+       why = 'Компьютер много раз пытался открыть сетевую папку или принтер, но связи не было. Дело в сети или порте 445, а не в паролях и правах.'
+       fix = 'Проверьте порт: `Test-NetConnection СЕРВЕР -Port 445`. Закрыт: включите сервер, проверьте его брандмауэр и VPN.',
+             'Сервера больше нет: уберите сетевые диски и принтеры, которые на него ссылаются. Из-за них Проводник и окна «Открыть» подолгу ждут.',
+             'Папки открываются, а ошибки идут: у сервера несколько сетевых карт, и Windows пробует все. Уберите из DNS адреса, которые отсюда недоступны.',
+             'Ноутбук: вне офиса такие ошибки обычны.'
+       url = "$MS/windows-client/networking/cannot-access-shared-folder-file-explorer" }
+
+    @{ key = 'smb-net'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Connectivity'; ev = @{ 'Microsoft-Windows-SMBClient' = 30804 }; who = 'сервер {3}'; min = 50; put = @{ 'СЕРВЕР' = 3 }
+       title = 'Связь с сетевыми папками обрывается'
+       why = 'Соединение с сервером рвётся посреди работы: программы зависают, а базы, открытые по сети, портятся.'
+       fix = 'Посмотрите, теряются ли пакеты: `ping -n 100 СЕРВЕР`.',
+             'Проверьте кабель, розетку и порт коммутатора. Ноутбук подключите кабелем вместо Wi-Fi.',
+             'Отключите сетевой карте энергосбережение и обновите её драйвер.',
+             'Рвётся у всех сразу: проверьте журнал, нагрузку и сетевую карту сервера и коммутатор.',
+             'Базу 1С, которую открывают по сети, переведите на сервер 1С.'
+       url = "$MS/windows-client/networking/cannot-access-shared-folder-file-explorer" }
+
     @{ key = 'smb-guest'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Security'; ev = @{ 'Microsoft-Windows-SMBClient' = 31017 }; who = '{3}'; put = @{ 'СЕРВЕР' = 3 }
        title = 'Windows не пускает на сетевую папку без пароля'
        why = 'Гостевой вход в SMB запрещён, а с Windows 11 24H2 и Server 2025 обязательна ещё и подпись. Старые NAS и МФУ этого не умеют.'
@@ -256,6 +314,14 @@ $Rules = @(
              'В настройках сети должны быть только внутренние DNS-серверы.',
              'Только при загрузке: включите политику «Всегда ожидать сеть при запуске и входе в систему».'
        url = $MSDns }
+
+    @{ key = 'trust-dc'; level = 'warn'; log = 'System'; ev = @{ NETLOGON = 3210 }; who = '{1}'; put = @{ 'ДОМЕН' = 0 }
+       title = 'Контроллер домена не признал этот компьютер'
+       why = 'Пароль компьютера не подошёл контроллеру. Для людей это «не удалось установить доверительные отношения» при входе и отказы в доступе.'
+       fix = 'Проверьте, работает ли доверие сейчас: `nltest /sc_verify:ДОМЕН`.',
+             'Отказывает только один контроллер: проверьте на нём время и репликацию Active Directory, `repadmin /replsummary`.',
+             'Повторяется после починки: ищите в сети второй компьютер с тем же именем или машину, которую вернули из снимка.'
+       url = "$MS/windows-server/windows-security/broken-trust-relationship-domain-joined-device-its-domain-secure-channel-issues" }
 
     @{ key = 'gpo'; level = 'warn'; log = 'System'; ev = @{ 'Microsoft-Windows-GroupPolicy' = 1006, 1030, 1053, 1054, 1055, 1058, 1129 }; min = 3; id = $true
        title = 'Групповые политики не применяются'
@@ -428,15 +494,16 @@ $CausedBy = @{
     'app-crash' = 'ram-bad', 'commit'; 'svc-crash' = 'ram-bad', 'commit'; 'vss-writer' = 'disk', 'raid', 'slow-disk'
     'sql-disk' = 'disk', 'raid', 'disk-timeout'; 'sql-slow' = 'disk', 'raid', 'raid-cache', 'disk-timeout', 'slow-disk'
     'dns-client' = 'no-net', 'dns', 'loss'; 'dns' = 'no-net'; 'time' = 'no-net', 'dns'; 'trust' = 'no-net', 'dns', 'time'
-    'netlogon' = 'no-net', 'dns', 'time', 'loss'; 'gpo' = 'no-net', 'dns', 'time', 'trust', 'netlogon'
+    'netlogon' = 'no-net', 'dns', 'time', 'loss'; 'trust-dc' = 'trust', 'time'; 'smb-net' = 'no-net', 'dns', 'loss'; 'gpo' = 'no-net', 'dns', 'time', 'trust', 'netlogon'
     'net-profile' = 'dns', 'trust'; 'ad-repl' = 'dns', 'time'
 }
 # При одинаковой срочности сначала идёт то, что грозит данным, затем то, от чего зависит остальное.
 $First = 'disk', 'raid', 'ntfs', 'sql-disk', 'virus', 'hw-fatal', 'ram-bad', 'no-net', 'dns'
 
-$RaidStates = @{   # сокращения storcli и perccli
+$RaidStates = @{   # сокращения storcli и perccli; полные слова — от storcli2 и perccli2
     Dgrd = 'работает без одного из дисков'; Pdgd = 'часть дисков отказала'; OfLn = 'отключён, данные недоступны'; Failed = 'отказал'; UBad = 'неисправен'
     Msng = 'пропал'; Rbld = 'идёт перестройка'; Cpybck = 'копируется на замену'
+    Offline = 'отключён'; Missing = 'пропал'; Bad = 'неисправен'; Rebuild = 'идёт перестройка'; Replace = 'копируется на замену'; Unusable = 'контроллер не может его использовать'; Various = 'части диска в разном состоянии'
 }
 
 $StopCodes = @{
@@ -583,18 +650,20 @@ function Read-Raid([string[]]$Lines, [string]$Tool) {
     # Вывод storcli, perccli и ssacli. crit — отказ, warn — скоро отказ или перестройка, cache — батарея и кэш, ok — исправный том, led — команда, которая подсветит диск.
     $vol = [ordered]@{}; $out = [ordered]@{}; $led = [ordered]@{}; $busy = @{}; $drive = ''; $card = ''
     foreach ($l in $Lines) {
-        if ($l -cmatch '^\s*((\d+)/\d+)\s+(\S+)\s+([A-Za-z]+)\s.*?([\d.]+ [KMGTP]B)') { $vol["том $($Matches[1]), $($Matches[3]), $($Matches[5]): $($Matches[4])"] = $Matches[4], $Matches[2] }
+        if ($l -cmatch '^\s*((\d+)/\d+)\s+(\S+)\s+([A-Za-z]+)\s.*?([\d.]+ [KMGTP]i?B)') { $vol["том $($Matches[1]), $($Matches[3]), $($Matches[5]): $($Matches[4])"] = $Matches[4], $Matches[2] }
         elseif ($l -match '^Controller = (\d+)') { $card = $Matches[1] }
         elseif ($l -match ' in Slot (\d+)') { $card = $Matches[1] }
-        elseif ($l -cmatch '^\s*(\d*):(\d+)\s+\d+\s+(Failed|UBad|Offln|Msng|Rbld|Cpybck)\s+(\S+)\s+([\d.]+ [KMGTP]B)') {
-            $null, $box, $slot, $state, $group, $size = $Matches[0..5]; $moving = $state -in 'Rbld', 'Cpybck'; $at = "/c$(if ($card) { $card } else { 'all' })$(if ($box) { "/e$box" })/s$slot"
+        elseif ($l -cmatch '^\s*(\d*)-?:(\d+)\s+\d+\s+(?:[A-Za-z]+\s+)?(Failed|UBad|Offln|Msng|Rbld|Cpybck|Bad|Offline|Missing|Rebuild|Replace|Unusable|Various)\s+(\S+)\s+([\d.]+ [KMGTP]i?B)') {   # у storcli2 состояний два: «Conf Online»
+            $null, $box, $slot, $state, $group, $size = $Matches[0..5]; $moving = $state -in 'Rbld', 'Cpybck', 'Rebuild', 'Replace'; $at = "/c$(if ($card) { $card } else { 'all' })$(if ($box) { "/e$box" })/s$slot"
             $busy[$group] = $moving -or $busy[$group]
-            $out["диск $(if ($card) { $at } else { "${box}:$slot" }), ${size}: $state, $($RaidStates[($state -replace 'Offln', 'OfLn')] -replace ',.*')"] = if ($moving) { 'warn' } else { 'crit' }
-            if (-not $moving -and $state -ne 'Msng') { $led["$Tool $at start locate"] = $true }
+            $out["диск $(if ($card) { $at } else { "${box}:$slot" }), ${size}: $state, $($RaidStates[($state -replace 'Offln', 'OfLn')] -replace ',.*')"] = if ($moving -or $state -in 'Unusable', 'Various') { 'warn' } else { 'crit' }
+            if (-not $moving -and $state -notin 'Msng', 'Missing') { $led["$Tool $at start locate"] = $true }
         }
-        elseif ($l -match '^Drive (/c\S+) State') { $drive = $Matches[1] }
+        elseif ($l -cmatch '^\s*(\d+)\s+\d+\s+(\d+)\s.*\sDRIVE\s.*\b(Msng|Missing)\b.*?([\d.]+ [KMGTP]i?B)') { $out["диск $($Matches[2]) группы $($Matches[1]), $($Matches[4]): $($Matches[3]), пропал"] = 'crit' }   # вынутый диск виден только в составе группы
+        elseif ($l -match '^Drive (/c\S+) ') { $drive = $Matches[1] }
         elseif ($l -match 'Predictive Failure Count = [1-9]|alert flagged by drive = Yes') { $out["диск $drive предсказывает свой отказ"] = 'warn'; $led["$Tool $drive start locate"] = $true }
         elseif ($l -cmatch '^\s*(CV[A-Z]*\d+|[A-Za-z]*BBU\d*)\s+([A-Za-z]\S*)' -and $Matches[2] -notmatch '^(Optimal|Optl|Learn|Charg)') { $out["батарея $($Matches[1]): $($Matches[2])"] = 'cache' }
+        elseif ($l -cmatch '^\s*(Battery|Super\S*)\s+\S+\s+\d+\s+-?\d+\s+([A-Za-z].*?)\s*$' -and $Matches[2] -notmatch '^(Optimal|Learn|Charg)') { $out["батарея $($Matches[1]): $($Matches[2])"] = 'cache' }
         elseif ($l -match '^\s*(logical|physical)drive ((\S+).*)$') {
             $disk = $Matches[1] -eq 'physical'; $id = $Matches[3]; $text = "$(if ($disk) { 'диск' } else { 'том' }) $($Matches[2])"   # следующее -match заменит $Matches
             $out[$text] = if ($l -match 'Predictive|Recovering|Rebuild') { 'warn' } elseif ($l -match 'Failed|Interim Recovery') { 'crit' } else { 'ok' }
@@ -762,6 +831,14 @@ function Get-Threats {
     $share = foreach ($r in & $ask affectedProduct "productFamily eq 'Microsoft Office' and $ids" | Where-Object product -match 'SharePoint.*(2016|2019|Subscription)') {
         $k = @($r.kbArticles); if ("$($k[0].fixedBuildNumber)" -match '^16(\.\d+){3}$') { [ordered]@{ P = $r.product; F = "$($k[0].fixedBuildNumber)"; K = ($k | ForEach-Object { "KB$($_.articleName)" }) -join ', '; D = & $day $r.releaseDate; C = @($r.cveNumber) } }
     }
+    $guard = foreach ($r in & $ask affectedProduct "productFamily eq 'System Center' and $ids" | Where-Object product -match 'Malware Protection Engine|Antimalware Platform|^Windows Defender$') {   # 1.1.… — ядро, 4.18.… — сама программа
+        foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '^\d+(\.\d+){3}$') { [ordered]@{ V = "$($k.fixedBuildNumber)"; D = & $day $r.releaseDate; C = @($r.cveNumber) } } }
+    }
+    $sql = @(try {   # SQL Server: последнее обновление безопасности каждой версии. Версий и ветвей восемь, поэтому берём свежие уязвимости и смотрим, чем их закрыли в каждой
+        $late = @((& $ask affectedProduct "productFamily eq 'SQL Server' and $(& $after 200)" '&$orderby=releaseDate desc&$top=15').cveNumber | Select-Object -Unique | Select-Object -First 8)
+        $rows = @(if ($late) { & $ask affectedProduct "cveNumber in ('$($late -join "','")')" }) | ForEach-Object { $r = $_; foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '^1[4-9](\.\d+){3}$') { [pscustomobject]@{ V = [version]"$($k.fixedBuildNumber)"; K = "KB$($k.articleName)"; D = & $day $r.releaseDate } } } }
+        $rows | Group-Object { "$($_.V.Major) $($_.V.Build -ge 3000)" } | ForEach-Object { $x = @($_.Group | Sort-Object V)[-1]; [ordered]@{ V = "$($x.V)"; K = $x.K; D = $x.D } }
+    } catch { })
     $edge = @(foreach ($c in @(($kev | Where-Object product -like '*Chromium*').cveID)) {   # Edge из Chromium: первая безопасная версия каждого канала. В каталог попадают и старые дыры, поэтому берём ту, что закрыта последней
         , @(& $ask affectedProduct "productFamily eq 'Browser' and cveNumber eq '$c'" | ForEach-Object { $r = $_; foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '^\d+(\.\d+){3}$') { [ordered]@{ V = "$($k.fixedBuildNumber)"; C = $c; D = & $day $r.releaseDate } } } })
     }) | Where-Object { $_ } | Sort-Object { ($_ | ForEach-Object { [version]$_.V } | Measure-Object -Maximum).Maximum } | Select-Object -Last 1
@@ -771,7 +848,7 @@ function Get-Threats {
         }
     } catch { })
     $new = @(foreach ($a in $AppFixes) { foreach ($k in $kev | Where-Object { [datetime]$_.dateAdded -gt $TablesChecked -and "$($_.vendorProject):$($_.product)" -match $a.kev }) { [ordered]@{ N = $a.name; C = $k.cveID; D = $k.dateAdded } } })
-    [ordered]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail); Share = @($share); Edge = @($edge); Office = $office; New = $new } | ConvertTo-Json -Depth 6 -Compress
+    [ordered]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail); Share = @($share); Edge = @($edge); Office = $office; Guard = @($guard); Sql = $sql; New = $new } | ConvertTo-Json -Depth 6 -Compress
 }
 
 function Get-Table {   # свежая таблица, а без интернета — та, что лежит в программе. Fresh — таблица сегодняшняя, Why — почему нет
@@ -788,8 +865,18 @@ function Set-Table([string]$Script, [string]$Table) {   # вписать таб�
 
 function Get-Safe([string]$Have, [string]$Fixed) {
     # С какой версии программа безопасна. У веток она своя, «128.3.1 131.0.2»: берём самую похожую на ту, что стоит, а если такой нет — последнюю.
-    $p = @($Have -split '[^\d]+' | Where-Object { $_ } | ForEach-Object { [long]$_ })
-    $Fixed -split '\s+' | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt $p.Count -and [long]$x -eq $p[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
+    # «9.0.116-9.0.117» касается только версий от первой до второй. Стоит другая — пусто.
+    $p = @($Have -split '[^\d]+' | Where-Object { $_ } | ForEach-Object { [long]$_ }); $all = $Fixed -split '\s+'
+    if ($Fixed -match '-') { $v = [version]"$($p[0]).$([long]$p[1]).$([long]$p[2]).$([long]$p[3])"; foreach ($r in $all) { $from, $to = $r -split '-'; if ($v -ge [version]$from -and $v -lt [version]$to) { return $to } }; return }
+    $all | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt $p.Count -and [long]$x -eq $p[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
+}
+
+function Get-TomcatVersion([string]$Folder) {   # номер версии Tomcat записан только внутри его библиотеки, это обычный zip
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead("$Folder\lib\catalina.jar")
+        try { $r = New-Object IO.StreamReader $z.GetEntry('org/apache/catalina/util/ServerInfo.properties').Open(); $text = $r.ReadToEnd(); $r.Dispose() } finally { $z.Dispose() }
+        if ($text -match 'server\.number=(\d+\.\d+\.\d+)') { $Matches[1] }
+    } catch { }
 }
 
 function Get-Support {   # строка из $WindowsEnd для этой Windows: до какого дня заплатки выходят для всех и до какого продаётся продление
@@ -809,7 +896,7 @@ function Get-Exposure($T) {
         $fix = @($by | Where-Object { $_.Hot -eq [int]($rev -in $hot) })[0]; if (-not $fix) { $fix = $by[0] }
         [pscustomobject]@{ Id = $id; Name = $c.T; Score = $c.S; Day = $c.D; Open = -not $shut; By = $fix.K; Odd = & $odd $fix.D; Note = "$(if ($c.T -match 'Internet Information Services' -and -not $iis) { 'IIS здесь не установлен' })" }
     }
-    $out = [ordered]@{ Date = $T.Date; System = "$base.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; End = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Apps = @() }
+    $out = [ordered]@{ Date = $T.Date; System = "$base.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; End = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Defender = $null; Sql = @(); Apps = @() }
     if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$base.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U } }
     $end = Get-Support; if ($end -and $last -and $last.D -gt $end.end) { $out.End = [ordered]@{ Day = $end.end; Paid = [bool]$end.esu -or $base -lt 22000 } }   # заплатка вышла уже после конца поддержки: без продления ESU Windows её откатит
 
@@ -836,17 +923,36 @@ function Get-Exposure($T) {
         $out.SharePoint = [ordered]@{ Have = "$v"; Need = $own[-1].F; Kb = $own[-1].K; Day = $own[-1].D; Open = [bool]$late; Cve = @($late | ForEach-Object C | Select-Object -Unique) }
     }
 
-    $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'; $gone = @{}
+    $m = try { Get-MpComputerStatus -ErrorAction Stop } catch { $null }
+    if ($m.AMServiceEnabled -and $m.AMEngineVersion -match '^1\.' -and $m.AMProductVersion -match '^4\.') {   # стоит другой антивирус — Defender выключен
+        $late = @($T.Guard | Where-Object { [version]$_.V -gt [version]$(if ($_.V -like '1.*') { $m.AMEngineVersion } else { $m.AMProductVersion }) } | Sort-Object { [version]$_.V })
+        $need = foreach ($k in '4.*', '1.*') { $x = @($T.Guard | Where-Object V -like $k | Sort-Object { [version]$_.V })[-1]; if ($x) { "$(if ($k -eq '1.*') { 'ядро ' })$($x.V)" } }
+        $out.Defender = [ordered]@{ Have = "$($m.AMProductVersion), ядро $($m.AMEngineVersion)"; Need = $need -join ', '; Open = [bool]$late; Engine = [bool]($late.V -like '1.*'); Platform = [bool]($late.V -like '4.*'); Cve = @($late | ForEach-Object C | Select-Object -Unique) }
+    }
+
+    $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'
     $have = @(Get-ItemProperty (@("HKLM:\SOFTWARE\$u", "HKLM:\SOFTWARE\WOW6432Node\$u") + @(Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object PSChildName -match '^S-1-5-21-[\d-]+$' | ForEach-Object { "Registry::$($_.Name)\SOFTWARE\$u" })) -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayVersion } | ForEach-Object { [pscustomobject]@{ Name = "$($_.DisplayName)"; Version = "$($_.DisplayVersion)" } })
-    foreach ($s in Get-CimInstance Win32_Service | Where-Object PathName -match '\\httpd\.exe') { if ($s.PathName -match '^"?(.+?\\httpd\.exe)') { $f = Get-Item -LiteralPath $Matches[1] -ErrorAction SilentlyContinue; if ($f) { $have += [pscustomobject]@{ Name = 'Apache HTTP Server'; Version = "$($f.VersionInfo.ProductVersion)" } } } }
+    $live = @(foreach ($s in Get-CimInstance Win32_Service | Where-Object PathName -match '\\(httpd|tomcat\d+|Serv-U)\.exe') {   # версия самих файлов: запись об установке после обновления файлами остаётся старой
+        if ($s.PathName -notmatch '^"?(.+?\\(?:httpd|tomcat\d+|Serv-U)\.exe)') { continue }; $f = Get-Item -LiteralPath $Matches[1] -ErrorAction SilentlyContinue; if (-not $f) { continue }
+        if ($f.Name -like 'tomcat*') { $v = Get-TomcatVersion (Split-Path $f.DirectoryName); if ($v) { [pscustomobject]@{ Name = 'Apache Tomcat'; Version = $v } } }
+        else { [pscustomobject]@{ Name = $(if ($f.Name -eq 'httpd.exe') { 'Apache HTTP Server' } else { 'Serv-U' }); Version = "$($f.VersionInfo.ProductVersion)" -replace ',\s*', '.' } }
+    })
+    foreach ($n in $live.Name | Select-Object -Unique) { $have = @($have | Where-Object Name -notlike "$n*") }; $have += $live
     $php = @("$env:SystemDrive\php*\php.exe", "$env:SystemDrive\xampp\php\php.exe", "$env:ProgramFiles\PHP\*\php.exe", "${env:ProgramFiles(x86)}\PHP\*\php.exe") + @(Get-Content "$env:windir\System32\inetsrv\config\applicationHost.config" -ErrorAction SilentlyContinue | Select-String 'fullPath="([^"]+)\\php-cgi\.exe"' -AllMatches | ForEach-Object Matches | ForEach-Object { "$([Environment]::ExpandEnvironmentVariables($_.Groups[1].Value))\php.exe" })
+    $sccm = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\SMS\Setup' -ErrorAction SilentlyContinue).'Full Version'; if ($sccm) { $have += [pscustomobject]@{ Name = 'Configuration Manager'; Version = "$([version]$sccm)" } }
     foreach ($f in Get-Item $php -ErrorAction SilentlyContinue | Sort-Object FullName -Unique) { $have += [pscustomobject]@{ Name = 'PHP'; Version = "$($f.VersionInfo.ProductVersion)" } }
+    $key = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server'; $sql = Get-ItemProperty "$key\Instance Names\SQL" -ErrorAction SilentlyContinue
+    $out.Sql = @(foreach ($i in $sql.PSObject.Properties | Where-Object Name -notlike 'PS*') {
+        $p = Get-ItemProperty -LiteralPath "$key\$($i.Value)\Setup" -ErrorAction SilentlyContinue; if ("$($p.PatchLevel) $($p.Version)" -notmatch '\d+(\.\d+){2,3}') { continue }; $v = [version]$Matches[0]
+        $n = "SQL Server $(@($SqlEnd | Where-Object major -eq $v.Major)[0].name)$(if ($i.Name -ne 'MSSQLSERVER') { ", экземпляр $($i.Name)" })"; $have += [pscustomobject]@{ Name = $n; Version = "$v" }
+        $r = @($T.Sql | Where-Object { $x = [version]$_.V; $x.Major -eq $v.Major -and ($x.Build -ge 3000) -eq ($v.Build -ge 3000) })[0]   # у каждой версии две ветви: только заплатки (GDR) и накопительные обновления (CU)
+        if ($r) { [ordered]@{ Name = $n; Have = "$v"; Need = $r.V; Kb = $r.K; Day = $r.D; Late = $v -lt [version]$r.V } }
+    })
     $list = @($AppFixes | Select-Object name, match, fixed, cve, url); if ($T.Edge) { $list += [pscustomobject]@{ name = 'Microsoft Edge'; match = '^Microsoft Edge$'; fixed = $T.Edge.V -join ' '; cve = @($T.Edge)[0].C; url = 'https://www.microsoft.com/edge/business/download' } }
-    $out.Apps = @(foreach ($a in $list) {
-        foreach ($h in $have | Where-Object { $_.Name -match $a.match -and -not $gone["$($_.Name)|$($_.Version)"] }) {
-            $gone["$($h.Name)|$($h.Version)"] = 1; $late = @($T.New | Where-Object N -eq $a.name)
-            $need = Get-Safe $h.Version $a.fixed; [ordered]@{ Name = $h.Name; Have = $h.Version; Need = $need; Cve = $a.cve; Url = $a.url; Open = $h.Version -match '\d+(\.\d+){1,3}' -and [version]$Matches[0] -lt [version]$need; New = @($late | ForEach-Object C) }
-        }
+    $out.Apps = @(foreach ($h in $have | Sort-Object Name, Version -Unique) {
+        $rows = @($list | Where-Object { $h.Name -match $_.match }); if (-not $rows -or $h.Version -notmatch '\d+(\.\d+){1,3}') { continue }; $v = [version]$Matches[0]
+        $bad = @($rows | Where-Object { $x = Get-Safe $h.Version $_.fixed; $x -and $v -lt [version]$x } | Sort-Object { [version](Get-Safe $h.Version $_.fixed) }); $show = @(if ($bad) { $bad } else { $rows[0] }); $a = $show[-1]
+        [ordered]@{ Name = $h.Name; Have = $h.Version; Need = "$(Get-Safe $h.Version $a.fixed)"; Cve = @($show.cve) -join ', '; Url = $a.url; Open = [bool]$bad; New = @($T.New | Where-Object N -in $rows.name | ForEach-Object C | Select-Object -Unique) }
     })
 
     $c2r = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue
@@ -978,8 +1084,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         }
     }
 
-    $raidCli = @(Get-Command storcli64, storcli, perccli64, perccli, ssacli, hpssacli -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) +
-        @(Get-Item "$env:ProgramFiles\Smart Storage Administrator\ssacli\bin\ssacli.exe", "$env:ProgramFiles\hp\hpssacli\bin\hpssacli.exe", "$env:SystemDrive\Program Files*\*\storcli64.exe", "$env:SystemDrive\Program Files*\*\perccli64.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
+    $raidCli = @(Get-Command storcli64, storcli, perccli64, perccli, storcli2, perccli2, ssacli, hpssacli -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) +
+        @(Get-Item "$env:ProgramFiles\Smart Storage Administrator\ssacli\bin\ssacli.exe", "$env:ProgramFiles\hp\hpssacli\bin\hpssacli.exe", "$env:SystemDrive\Program Files*\*\storcli64.exe", "$env:SystemDrive\Program Files*\*\perccli64.exe", "$env:SystemDrive\Program Files*\*\storcli2.exe", "$env:SystemDrive\Program Files*\*\perccli2.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
         Group-Object { (Split-Path $_ -Leaf) -replace '(64)?\.\w+$' } | ForEach-Object { $_.Group[0] }   # одна утилита под разными именами
     $poolDisk = { param($d) "диск $(@($d.FriendlyName, $(if ("$($d.SerialNumber)".Trim()) { "серийный номер $("$($d.SerialNumber)".Trim())" })) -ne $null -join ', ')" }   # у дисков пула номеров в системе нет
     Check 'RAID' {
@@ -1000,9 +1106,11 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Found @{ key = 'raid'; level = 'warn'; title = 'Из пула Storage Spaces пропал диск'; seen = $lost | ForEach-Object { & $poolDisk $_ }; url = 'https://learn.microsoft.com/en-us/windows-server/storage/storage-spaces/storage-spaces-states'
                 why = 'Данные пока целы, но запасного диска больше нет.'; fix = 'Проверьте кабель, питание и полку. В кластере S2D включите все узлы.', 'Диск не вернулся: замените его.' }
         }
-        $p = @(foreach ($exe in $raidCli) {   # nolog: не писать журнал в текущую папку
-            $name = (Split-Path $exe -Leaf) -replace '\.\w+$'
-            Read-Raid -Tool $(if (Get-Command $name -ErrorAction SilentlyContinue) { $name } else { "& '$exe'" }) $(if ($exe -match 'ssacli') { cmd /c "`"$exe`" ctrl all show config 2>nul & `"$exe`" ctrl all show status 2>nul" } else { cmd /c "`"$exe`" /call show nolog 2>nul & `"$exe`" /call/eall/sall show all nolog 2>nul" })
+        $seen = $false; $p = @(foreach ($exe in $raidCli) {   # nolog: не писать журнал в текущую папку. storcli2 такого слова не знает, поэтому зовём из временной
+            $name = (Split-Path $exe -Leaf) -replace '\.\w+$'; $q = if ($name -like '*2') { '2>nul' } else { 'nolog 2>nul' }; Push-Location $env:TEMP
+            $text = @(if ($exe -match 'ssacli') { cmd /c "`"$exe`" ctrl all show config 2>nul & `"$exe`" ctrl all show status 2>nul" } else { cmd /c "`"$exe`" /call show $q & `"$exe`" /call/eall/sall show all $q & `"$exe`" /call/sall show all $q" })   # последнее — диски без корзины
+            Pop-Location; if ($text -match '^\s*(PD LIST|physicaldrive)') { $seen = $true }
+            Read-Raid -Tool $(if (Get-Command $name -ErrorAction SilentlyContinue) { $name } else { "& '$exe'" }) $text
         })
         $bad = @($p | Where-Object Level -eq 'crit'); $soon = @($p | Where-Object Level -eq 'warn'); $cache = @($p | Where-Object Level -eq 'cache')
         $led = @($p | Where-Object Level -eq 'led' | Select-Object -First 5 | ForEach-Object { "``$($_.Text)``" }); $led = if ($led) { "Подсветите диск, чтобы не вынуть соседний: $($led -join ', ')." }
@@ -1019,9 +1127,9 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Found @{ key = 'raid-cache'; level = 'warn'; title = 'Неисправны батарея или кэш RAID-контроллера'; seen = $cache.Text; url = 'https://phabricator.wikimedia.org/T202051'
                 why = 'Без батареи контроллер отключает кэш и пишет сразу на диски. Базы и виртуальные машины начинают тормозить.'; fix = 'Закажите батарею или модуль конденсаторов для этой модели контроллера.', 'Не включайте кэш записи принудительно: при отключении питания данные пропадут.' }
         }
-        if ($p -or $spaces) { return }
+        if ($p -or $spaces -or $seen) { return }
         if (-not $isVM -and (Get-Disk | Where-Object { "$($_.BusType)" -eq 'RAID' -or $_.FriendlyName -match 'PERC|LOGICAL VOLUME|RAID|AVAGO|\bMR9' })) {
-            $skipped.Add("RAID: Windows не видит дисков за контроллером. $(if ($isPC) { 'Проверьте массив в Intel Rapid Storage или утилите производителя.' } else { 'Установите `storcli64`, `perccli64` или `ssacli`, либо проверьте iDRAC или iLO.' })"); return
+            $skipped.Add("RAID: Windows не видит дисков за контроллером. $(if ($isPC) { 'Проверьте массив в Intel Rapid Storage или утилите производителя.' } else { 'Установите `storcli64`, `perccli64` или `ssacli` (для MegaRAID 9600 и PERC 12 — `storcli2` или `perccli2`), либо проверьте iDRAC или iLO.' })"); return
         }
         $NA
     }
@@ -1377,8 +1485,12 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             }
         }
         $ids = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue).ProductReleaseIds)"
+        if ($ids -notmatch '20\d\d') {   # обычная установка из дистрибутива, без самообновления
+            $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'
+            $ids = "$(@(Get-ItemProperty "HKLM:\SOFTWARE\$u", "HKLM:\SOFTWARE\WOW6432Node\$u" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^Microsoft Office .*\b(2007|2010|2013|2016)$' -and -not $_.SystemComponent } | ForEach-Object DisplayName | Sort-Object { $_ -replace '^.*(\d{4})$', '$1' })[0])"
+        }
         if ($ids -match '(20\d\d)' -and $OfficeEnd[$Matches[1]] -and [datetime]$OfficeEnd[$Matches[1]] -lt $now) {
-            Found @{ key = 'eol-office'; level = 'info'; url = 'https://endoflife.date/office'; title = "Office $($Matches[1]): поддержка закончилась"; seen = "$ids, поддержка до $(Day $OfficeEnd[$Matches[1]])"; why = 'Новые уязвимости в документах и почте не закрываются.'; fix = 'Перейдите на Office LTSC 2024 или Microsoft 365.' }
+            Found @{ key = 'eol-office'; level = $(if ([datetime]$OfficeEnd[$Matches[1]] -lt $now.AddYears(-2)) { 'warn' } else { 'info' }); url = 'https://endoflife.date/office'; title = "Office $($Matches[1]): поддержка закончилась"; seen = "$ids, поддержка до $(Day $OfficeEnd[$Matches[1]])"; why = 'Новые уязвимости в документах и почте не закрываются.'; fix = 'Перейдите на Office LTSC 2024 или Microsoft 365.' }
         }
     }
 
@@ -1420,6 +1532,17 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
 
     Check 'Программы с известными уязвимостями' {
         $x = $state.open; if (-not $x) { throw 'нет таблицы уязвимостей' }; $bad = @($x.Apps | Where-Object Open); $new = @($x.Apps | Where-Object { -not $_.Open -and $_.New })
+        foreach ($s in $x.Sql | Where-Object Late) {
+            Found @{ key = 'sql-patch'; level = 'info'; title = "$($s.Name): не установлено обновление безопасности"; url = 'https://learn.microsoft.com/en-us/troubleshoot/sql/releases/download-and-install-latest-updates'
+                seen = "Версия $($s.Have), с последним обновлением $($s.Need), $($s.Kb) от $(Day $s.Day)"; why = 'Обновления Windows сервер баз не трогают. Атак через эти уязвимости пока нет, но вход в SQL Server обычно открыт всей сети.'
+                fix = 'Сделайте копию баз, включая системные.', "Поставьте $($s.Kb) в нерабочее время: служба SQL Server перезапустится. Кластер и группы доступности обновляйте по одному узлу.", 'Базы 1С после обновления проверять не нужно: формат баз не меняется.' }
+        }
+        if ($x.Defender.Open) {
+            Found @{ key = 'cve-defender'; level = 'warn'; title = 'Защитник Windows: не закрыта уязвимость, которой уже пользуются'; url = "https://msrc.microsoft.com/update-guide/vulnerability/$(@($x.Defender.Cve)[-1])"
+                seen = "Стоит $($x.Defender.Have), безопасно с $($x.Defender.Need)", ($x.Defender.Cve -join ', '); why = 'Антивирус работает с правами системы: через его ошибку программа без прав становится администратором.'
+                fix = $(if ($x.Defender.Engine) { 'Обновите ядро и базы: `Update-MpSignature`.' }), $(if ($x.Defender.Platform) { 'Обновите саму программу: Параметры → Центр обновления Windows, «Обновление платформы защиты от вредоносных программ» (KB4052623).' }),
+                    'Не обновляется: проверьте WSUS (нужны «Определения» для Microsoft Defender Antivirus) и доступ в интернет.' }
+        }
         if ($bad) {
             Found @{ key = 'cve-app'; level = 'warn'; title = "Программы с уязвимостями, которыми уже пользуются: $($bad.Count)"; url = $bad[0].Url; seen = $bad | ForEach-Object { "$($_.Name) $($_.Have): $($_.Cve), безопасна с $($_.Need)" }
                 why = 'Через них заражают компьютер: присланным файлом или чужим сайтом, а серверные программы — прямо по сети.'; fix = @($bad | ForEach-Object { "$($_.Name): поставьте новую версию, $($_.Url)" }) + 'Программа не нужна: удалите её.' }
@@ -1432,6 +1555,32 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($o.Since -and ($now - [datetime]$o.Since).Days -gt 30) {
             Found @{ key = 'cve-office'; level = 'warn'; title = "Office не обновлялся: пропущены выпуски с $(Day $o.Since)"; url = 'https://learn.microsoft.com/en-us/officeupdates/microsoft365-apps-security-updates'; seen = "$($o.Name), стоит $($o.Have), последняя сборка $($o.Last)"
                 why = 'Вирусы приходят в документах и письмах, а дыры в Office закрывают каждый месяц.'; fix = 'Обновите: в Word «Файл» → «Учётная запись» → «Параметры обновления» → «Обновить».', 'Для всех пользователей компьютера: `& "$env:CommonProgramFiles\microsoft shared\ClickToRun\OfficeC2RClient.exe" /update user displaylevel=false forceappshutdown=true`. Открытые документы закроются.' }
+        }
+    }
+
+    Check 'Известные ошибки обновлений' {   # пока только Windows 11: 24H2–26H2 (сборки 26100–26300) и 26H1 (28000)
+        $n = [int]$os.BuildNumber; if (-not $isPC -or $n -lt 26100) { return $NA }; $new = $n -ge 28000
+        $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\CertificateServicesClient\' -TaskName KeyPreGenTask -ErrorAction SilentlyContinue
+        if ($t) {
+            $code = '0x{0:x8}' -f [long]($t | Get-ScheduledTaskInfo).LastTaskResult; $log = 'Microsoft-Windows-TaskScheduler/Operational'
+            $many = @(if ($log -in $logs) { Get-Events $log "*[System[(EventID=324 or EventID=203) and TimeCreated[timediff(@SystemTime) <= 86400000]]]" 500 | Where-Object { $_.Properties[0].Value -like '*KeyPreGenTask' } }).Count
+            if ("$($t.State)" -ne 'Disabled' -and ($code -in '0x80090010', '0x80090030' -or $many -ge 50)) {
+                $tpm = try { [bool](Get-CimInstance Win32_Tpm -Namespace root\cimv2\Security\MicrosoftTpm -ErrorAction Stop) } catch { $null }
+                Found @{ key = 'tpm-task'; level = 'warn'; title = 'Windows тормозит из-за задания KeyPreGenTask'; seen = "Последний ответ задания $code$(if ($many) { ", сбоев и повторов за сутки $(if ($many -ge 500) { 'больше 500' } else { $many })" })", $(if ($null -ne $tpm) { "TPM: $(if ($tpm) { 'есть' } else { 'нет' })" })
+                    url = "https://support.microsoft.com/help/$(if ($new) { '5132059' } else { '5132061' })"
+                    why = 'После ноябрьского обновления 2026 года Windows 11 без TPM 2.0 или с чужим виртуальным TPM без конца повторяет это задание: процессор занят, вход долгий, окна не отвечают.'
+                    fix = 'Включите TPM 2.0 в BIOS (Intel PTT, AMD fTPM), а виртуальной машине добавьте виртуальный TPM. Проверка: `Get-Tpm`. Не очищайте TPM: пропадут ключи Windows Hello.',
+                        "TPM включить нельзя: попросите у поддержки Microsoft политику отката «$(if ($new) { 'KB5132265 261203_15271' } else { 'KB5132057 261203_15272' }) Known Issue Rollback», задайте ей «Отключено» и перезагрузите.",
+                        'Работать невозможно: отключите само задание, `schtasks /change /tn "\Microsoft\Windows\CertificateServicesClient\KeyPreGenTask" /disable`. Потом верните: без него перестаёт работать гибридное подключение к Entra ID.' }
+            }
+        }
+        $f = Get-Item "$env:windir\System32\drivers\PxHlpa64.sys" -ErrorAction SilentlyContinue; $v = if ($f) { New-Object version $f.VersionInfo.FileMajorPart, $f.VersionInfo.FileMinorPart, $f.VersionInfo.FileBuildPart }
+        $ubr = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+        if ($v -and $v -lt [version]'3.1.17' -and $ubr -lt $(if ($new) { 3779 } else { 10248 }) -and $(try { (Get-CimInstance Win32_DeviceGuard -Namespace root\Microsoft\Windows\DeviceGuard -ErrorAction Stop).VirtualizationBasedSecurityStatus -ne 0 } catch { $true })) {   # без защиты на основе виртуализации драйвер не мешает
+            Found @{ key = 'pxhlp'; level = 'warn'; title = 'После обновления Windows может не загрузиться'; seen = "$($f.FullName), версия $v"; url = "https://support.microsoft.com/help/$(if ($new) { '5135564' } else { '5135566' })"
+                why = 'Старый драйвер записи дисков (Photoshop Elements 9, прежние Roxio, Corel, Sonic) несовместим с обновлениями от 28.10 до 07.12.2026.'
+                fix = "Ставьте сразу $(if ($new) { 'KB5135564' } else { 'KB5135566' }) или более новое: в нём ошибка исправлена.", 'Программа записи дисков не нужна: удалите её и перезагрузите.',
+                    'Компьютер уже не загружается: в среде восстановления выберите «Поиск и устранение неисправностей → Дополнительные параметры → Быстрое восстановление компьютера» или в командной строке переименуйте файл `PxHlpa64.sys` в папке `Windows\System32\drivers`.' }
         }
     }
 
@@ -1679,6 +1828,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                     if ($which[$id]) { $known[$id] = $true }
                 }
                 foreach ($r in $which[$id]) {
+                    if ($r.bad -and $e.Level -notin 1, 2, 3) { continue }
                     $who = if ($r.who) { try { $r.who -f @($e.Properties | ForEach-Object { "$($_.Value)".Trim() }) } catch { '' } } elseif ($r.id) { "событие $($e.Id)" } else { '' }
                     if (-not $hits[$r.title]) { $hits[$r.title] = @{} }
                     if (-not $hits[$r.title][$who]) { $hits[$r.title][$who] = [pscustomobject]@{ Who = $who; Count = 0; Last = $e } }
@@ -1687,15 +1837,15 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             }
             foreach ($r in $g.Group | Where-Object { $hits[$_.title] }) {
                 $external = $true
-                $shown = @($hits[$r.title].Values | Where-Object { $_.Count -ge [math]::Max(1, [int]$r.min) } | Sort-Object Count -Descending | Select-Object -First 5)
+                $shown = @($hits[$r.title].Values | Where-Object { $_.Count -ge [math]::Max(1, [int]$r.min) -and (-not $r.here -or ($_.Who -match 'Harddisk(\d+)' -and $diskName[[int]$Matches[1]] -and -not $removable[[int]$Matches[1]])) } | Sort-Object Count -Descending | Select-Object -First 5)
                 $seen = @(foreach ($h in $shown) {
                     $label = $h.Who; $from = " ($($h.Last.ProviderName), событие $($h.Last.Id))"
                     if ($label -match 'Harddisk(\d+)') {
                         $n = [int]$Matches[1]; $label = if ($diskName[$n]) { $diskName[$n] } else { "диск $n (сейчас не подключён)" }
                         if ($diskName[$n] -and -not $removable[$n]) { $external = $false }
                     } else { $external = $false }
-                    if ($r.id -or -not $label) { $label = (@($label, (Get-EventText $h.Last)) | Where-Object { $_ }) -join ': '; $from = '' }
-                    "${label}$(if ($label -notmatch '[.…]$') { ':' }) $(Often $h.Count $h.Last.TimeCreated)$from"
+                    if ($r.id -or -not $label) { $label = (@($label, (Get-EventText $h.Last)) | Where-Object { $_ }) -join ': ' -replace '::', ':'; $from = '' }
+                    "${label}$(if ($label -notmatch '[.:…]$') { ':' }) $(Often $h.Count $h.Last.TimeCreated)$from"
                 })
                 if (-not $seen) { continue }
                 if ($r.put) {   # имена для команд — из этих же событий

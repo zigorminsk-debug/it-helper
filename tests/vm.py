@@ -30,8 +30,12 @@ def sh(*args, **more):
 class Machine:
     all = {}
 
-    def __init__(self, name, disk, memory='4G', cpus=2, more=()):
-        self.name, self.disk, self.memory, self.cpus, self.more = name, disk, memory, cpus, list(more)
+    def __init__(self, name, disk, memory='4G', cpus=2, net=''):
+        """net: main — к этой машине подключат соседнюю, next — она и есть соседняя. Сеть у них одна, как от одного коммутатора."""
+        self.name, self.disk, self.memory, self.cpus = name, disk, memory, cpus
+        self.net = {'': ['-netdev', 'user,id=n0'], 'next': ['-netdev', 'socket,id=n0,connect=127.0.0.1:9001'], 'main': [
+            '-netdev', 'user,id=u0', '-netdev', 'hubport,id=h0,hubid=0,netdev=u0', '-netdev', 'socket,id=s0,listen=127.0.0.1:9001',
+            '-netdev', 'hubport,id=h1,hubid=0,netdev=s0', '-netdev', 'hubport,id=n0,hubid=0']}[net]
         self.job, self.out, self.code, self.hello = '', [], None, threading.Event()
         self.files = WORK / 'files' / name
         self.files.mkdir(parents=True, exist_ok=True)
@@ -45,8 +49,8 @@ class Machine:
             '-cpu', 'host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-synic,hv-stimer,hv-time,hv-frequencies',
             '-smbios', f'type=1,serial={self.name}', '-rtc', 'base=utc,driftfix=slew', '-vga', 'std', '-display', 'none', '-usb', '-device', 'usb-tablet',
             '-drive', f'file={self.disk},if=none,id=d0,cache=unsafe,discard=unmap,detect-zeroes=unmap', '-device', 'ide-hd,drive=d0,bus=ide.0,rotation_rate=1',
-            '-netdev', 'user,id=n0', '-device', f'e1000e,netdev=n0,mac=52:54:00:00:00:{len(Machine.all):02x}',
-            '-qmp', f'unix:{self.control},server=on,wait=off', *self.more, *more], stdout=sys.stdout, stderr=sys.stdout)
+            *self.net, '-device', f'e1000e,netdev=n0,mac=52:54:00:00:00:{len(Machine.all):02x}',
+            '-qmp', f'unix:{self.control},server=on,wait=off', *more], stdout=sys.stdout, stderr=sys.stdout)
         return self
 
     def qmp(self, command, **arguments):
@@ -86,7 +90,9 @@ class Machine:
         self.hello.clear()
         until = time.time() + minutes * 60
         while time.time() < until:
-            if restart and self.hello.wait(1) or self.code is not None:
+            if self.hello.wait(1) if restart else self.code is not None:
+                break
+            if restart and self.code:   # до перезагрузки не дошло
                 break
             if self.process.poll() is not None:
                 raise SystemExit(f'{self.name}: qemu закончил с кодом {self.process.returncode}')
@@ -164,7 +170,7 @@ def install(system, name='PC1', memory='8G', cpus=4):
     m = Machine(f'{system}-setup', disk, memory, cpus)
     m.start('-boot', 'order=c,once=d', '-drive', f'file={iso},if=none,id=c0,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c0,bus=ide.1',
             '-drive', f'file={WORK}/{system}-answers.iso,if=none,id=c1,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c1,bus=ide.2')
-    m.ready(45)
+    m.ready(75)
     return m
 
 

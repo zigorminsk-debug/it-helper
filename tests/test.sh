@@ -130,12 +130,21 @@ VD=Optl CV=Optimal PD=Onln  PF=0; want 'storcli: исправен' check_raid ''
 VD=Dgrd CV=Optimal PD=Offln PF=0; want 'storcli: выпал диск' check_raid 'crit:raid' 'storcli64 /c0/e252/s1 start locate'
 VD=Optl CV=Failed  PD=Onln  PF=3; want 'storcli: диск предсказывает отказ, батарея мертва' check_raid 'warn:raid warn:raid-cache' 'storcli64 /c0/e252/s1 start locate'
 VD=Dgrd CV=Optimal PD=Rbld  PF=0; want 'storcli: перестройка' check_raid 'warn:raid'
+storcli2() { [[ $1 == /call ]] || return 0; printf '%s\n' 'Controller = 0' 'TOPOLOGY :' "$TOPO" 'VD LIST :' 'DG/VD TYPE   State Access CurrentCache DefaultCache      Size Name' "0/2   RAID1  $VD   RW     NR,WB        NR,WB      558.406 GiB sys" 'PD LIST :' \
+    'EID:Slt PID State Status  DG        Size Intf Med SED_Type SeSz Model            Sp LU/NS Count Alt-EID' '326:14  297 Conf  Online   0 558.406 GiB SAS  HDD -        512B ST600MM0009      U            1 -' "326:15  298 $PD   0 558.406 GiB SAS  HDD -        512B ST600MM0009      U            1 -" \
+    'Type    SubType Voltage(mV) Temperature(C) Status' "Battery None           3896             27 $CV" 'Drive /c0/e326/s15 :' 'LU/NS 0/- Properties for Drive /c0/e326/s15  :' "Predictive Failure Count = $PF" 'Last Predictive Failure Event Sequence Number = 17'; }
+RAID_TOOLS=storcli2 TOPO=' 0 0    1   326:15   298 DRIVE  Conf  Online  N  558.406 GiB dflt N       -'
+VD=Optl CV=Optimal PD='Conf  Online ' PF=0; want 'storcli2: исправен' check_raid ''
+VD=Dgrd CV=Optimal PD='UConf Bad    ' PF=0; want 'storcli2: диск неисправен' check_raid 'crit:raid' 'storcli2 /c0/e326/s15 start locate'
+VD=Dgrd CV=Optimal PD='Conf  Rebuild' PF=0; want 'storcli2: перестройка' check_raid 'warn:raid'
+VD=Optl CV=Failed  PD='Conf  Online ' PF=4; want 'storcli2: диск предсказывает отказ, батарея мертва' check_raid 'warn:raid warn:raid-cache' 'storcli2 /c0/e326/s15 start locate'
+TOPO=' 0 0    1   -        -   DRIVE  Conf  Missing -  558.406 GiB -    -       -'; VD=Dgrd CV=Optimal PD='JBOD  Good   ' PF=0; want 'storcli2: диск вынут' check_raid 'crit:raid'
 ssacli() { if [[ $* == *config ]]; then printf '%s\n' 'Smart Array P440ar in Slot 3 (Embedded)' "      logicaldrive 1 (931.5 GB, RAID 1, $LD)" '      physicaldrive 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)' "      physicaldrive 1I:1:2 (port 1I:box 1:bay 2, SATA HDD, 1 TB, $PD)" '      physicaldrive 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)'; else printf '   %s\n' 'Controller Status: OK' "Cache Status: $CV" 'Battery/Capacitor Status: OK'; fi; }
 RAID_TOOLS=ssacli
 LD=OK PD=OK CV=OK; want 'ssacli: исправен' check_raid ''
 LD='Interim Recovery Mode' PD=Failed CV=OK; want 'ssacli: выпал диск' check_raid 'crit:raid' 'ssacli ctrl slot=3 pd 1I:1:2 modify led=on'
 LD=OK PD='Predictive Failure' CV='Temporarily Disabled'; want 'ssacli: диск предсказывает отказ, кэш отключён' check_raid 'warn:raid warn:raid-cache'
-RAID_TOOLS=''; unset -f storcli64 ssacli pd
+RAID_TOOLS=''; unset -f storcli64 storcli2 ssacli pd
 
 find() { :; }; du() { echo "1	x"; }
 df() { printf 'Filesystem Type 1-blocks Used Available Capacity Mounted on\n%s\n' "$DF"; }

@@ -425,6 +425,7 @@ function said(j) {   // что ответил инструмент — над с
 var TOOLS = [   // имена — из $Tools в tools.ps1; warn — вопрос перед запуском, input — что вписать
   ['Сеть', [
     { id: 'net-host', title: 'Проверить адрес', note: 'Имя в DNS, ping, открытые порты, срок сертификата. Для сервера, принтера, сайта.', input: 'Имя, адрес или имя:порт' },
+    { id: 'net-share', title: 'Проверить сетевую папку', note: 'Почему не открывается: 0x80070035, 0xc000a000, «нет доступа», не тот пароль.', input: 'Папка, например \\\\srv1\\docs' },
     { id: 'net-flush', title: 'Обновить кэш имён и адресов', note: 'Сайт или сервер переехал, а компьютер помнит старый адрес.', warn: 'Windows забудет найденные адреса и узнает их заново. Соединения не прервутся.' },
     { id: 'time-sync', title: 'Сверить часы', note: 'Часы ушли: не пускает домен, не работают сайты и ЭЦП.', warn: 'Служба времени запустится и поставит точное время. Если часы сильно ушли, оно изменится сразу.' },
     { id: 'gp-update', title: 'Применить групповые политики', note: 'Сразу, не дожидаясь перезагрузки.', warn: 'Применятся все политики компьютера и того, кто за ним работает. Займёт до минуты.' },
@@ -561,9 +562,14 @@ function patches(j) {
     x.Exchange.Have, x.Exchange.Kb || '', link('https://learn.microsoft.com/exchange/new-features/build-numbers-and-release-dates', 'Обновления Exchange')]);
   if (x.SharePoint) rows.push([[el('b', null, 'SharePoint'), x.SharePoint.Open ? state('crit', 'открыты ' + list(x.SharePoint.Cve).join(', ')) : state('ok', 'всё закрыто')], x.SharePoint.Have, [x.SharePoint.Need, el('div', { className: 'sub' }, x.SharePoint.Kb)], link('https://learn.microsoft.com/officeupdates/sharepoint-updates', 'Обновления SharePoint')]);
   if (x.Office) rows.push([[el('b', null, x.Office.Name), x.Office.Since ? state('warn', 'пропущены выпуски с ' + day(x.Office.Since)) : state('ok', 'обновлён')], x.Office.Have, x.Office.Last, x.Office.Since ? button('Обновить', function () { ask('Обновить Office?', 'Откроется окно его обновления. Word, Excel и Outlook оно попросит закрыть.', 'Обновить', function () { tool('office-update', null, 'Обновляю Office', patches); }); }, '', 'office-update') : null]);
+  if (x.Defender) rows.push([[el('b', null, 'Защитник Windows'), x.Defender.Open ? state('crit', 'открыта ' + list(x.Defender.Cve).join(', ')) : state('ok', 'всё закрыто')], x.Defender.Have, x.Defender.Need,
+    x.Defender.Open ? button('Обновить', function () { tool('defender-update', null, 'Обновляю Защитник', function (r) { updates(r); }); }, 'main', 'defender-update') : null]);
+  list(x.Sql).forEach(function (s) {
+    rows.push([[el('b', null, s.Name), s.Late ? state('warn', 'есть обновление безопасности') : state('ok', 'обновлён')], s.Have, [s.Need, el('div', { className: 'sub' }, s.Kb + ' от ' + day(s.Day))], s.Late ? [link(CATALOG + s.Kb, 'Каталог'), ' · ', link('https://support.microsoft.com/help/' + s.Kb.slice(2), 'описание')] : null]);
+  });
   list(x.Apps).forEach(function (a) {
     if (a.Open || list(a.New).length) rows.push([[el('b', null, a.Name), a.Open ? state('crit', 'открыта ' + a.Cve) : state('warn', 'новая уязвимость ' + list(a.New).join(', '))], a.Have, a.Open ? a.Need : 'последней версии', link(a.Url, 'Сайт программы')]);
-    else fine.push(a.Name.indexOf(a.Have) < 0 ? a.Name + ' ' + a.Have : a.Name);
+    else if (a.Name.indexOf('SQL Server') !== 0) fine.push(a.Name.indexOf(a.Have) < 0 ? a.Name + ' ' + a.Have : a.Name);
   });
 
   offers = offer && list(offer.List); pick = picker((offers || []).map(function (u) { return { name: u.Id, on: u.On }; }));

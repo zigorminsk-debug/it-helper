@@ -341,6 +341,11 @@ $Tools = @{
         if ($all) { Say "$kb уже стоит." } elseif ($code -in 0, 3010) { Say "$kb поставлено. Перезагрузите компьютер: до перезагрузки защиты нет." } elseif ($x -in '0x80240017', '0x800f081e') { throw "$kb к этой Windows не подходит: оно для другой версии, или уже стоит более новое." } else { throw "$kb не поставилось, $(Get-Code $code)" }
         Send @{ Data = @{ Restart = -not $all } }
     }
+    'defender-update' = {
+        Step 'Обновляю базы и ядро Защитника'; Update-MpSignature -ErrorAction Stop; $m = Get-MpComputerStatus
+        Say "Ядро $($m.AMEngineVersion), программа $($m.AMProductVersion), базы от $('{0:dd.MM.yyyy HH:mm}' -f $m.AntivirusSignatureLastUpdated)."
+        Say 'Сама программа обновляется через Центр обновления Windows: «Обновление платформы защиты от вредоносных программ», KB4052623.'
+    }
     'office-update' = {
         $f = "$env:CommonProgramFiles\microsoft shared\ClickToRun\OfficeC2RClient.exe"; if (-not (Test-Path $f)) { throw 'Программы обновления Office на этом компьютере нет.' }
         Start-Process $f '/update user displaylevel=true forceappshutdown=false'; Say 'Office обновляется, ход виден в его окне. Он попросит закрыть Word, Excel и Outlook.'
@@ -456,6 +461,21 @@ $Tools = @{
 
 # ═══ СЕТЬ, РЕМОНТ, СВЕДЕНИЯ ═══ Пишут на экран строками.
 
+function Get-ShareAdvice([string]$Hex, [string]$Server) {   # почему не открылась сетевая папка. Hex — код ошибки восемью цифрами
+    switch -regex ($Hex) {
+        '^(c000|c007|d000)a000$' { "Сервер не подписывает SMB, а эта Windows без подписи не работает: так с Windows 11 24H2 и Server 2025. Включите на сервере подпись SMB и вход по паролю, обновите прошивку NAS. Временно, пока сервер не исправлен: Set-SmbClientConfiguration -RequireSecuritySignature `$false. Это ослабит защиту всех сетевых папок компьютера."; break }
+        '^(c05d|c05f)000[0-9]$|^800704f8$' { 'Сервер пускает только гостем, а Windows гостевой вход запрещает. Заведите на сервере пользователя с паролем и подключайтесь под ним. Разрешать гостевой вход не стоит: так можно подсунуть чужой сервер.'; break }
+        '^80070035$' { 'Порт открыт, а договориться не вышло. Обычно сервер умеет только SMB 1 или пускает только гостем: включите на нём SMB 2 или 3 и заведите пользователя с паролем.'; break }
+        '^8007(0043|0003)$' { 'Такой папки на сервере нет, или её имя написано иначе.'; break }
+        '^80070005$' { 'Сервер узнал вас, но прав нет. Права нужны и на общий доступ, и на саму папку (вкладка «Безопасность»). После добавления в группу выйдите из Windows и войдите снова.'; break }
+        '^8007(052e|0056|0520)$' { 'Имя или пароль не подошли. Проверьте сохранённые пароли: rundll32 keymgr.dll,KRShowKeyMgr. Старый пароль для этого сервера удалите.'; break }
+        '^800704c3$' { "С этим сервером уже есть соединение под другим именем. Закройте его: net use \\$Server\IPC`$ /delete, затем net use, чтобы увидеть остальные."; break }
+        '^8007(0533|0775|0532|0773|0701)$' { 'Учётная запись отключена, заблокирована, просрочена или должна сменить пароль.'; break }
+        '^80070574$' { "Имя сервера не совпало с его учётной записью в домене. Обычно так бывает, когда серверу дали второе имя в DNS: проверьте setspn -Q cifs/$Server."; break }
+        '^8007(0040|003b|0079|04c9|04cf|04d0)$' { 'Сервер оборвал связь или не ответил вовремя. Проверьте кабель, VPN, антивирус с проверкой сети и журнал самого сервера.'; break }
+    }
+}
+
 $Tools += @{
     'net-host' = {   # Name — имя, адрес, ссылка или имя:порт
         $h = "$($a.Name)".Trim() -replace '^\w+://' -replace '/.*$'; $own = if ($h -match '^([^:]+):(\d{1,5})$') { $h = $Matches[1]; [int]$Matches[2] }
@@ -480,6 +500,33 @@ $Tools += @{
             } catch { if ($p -eq 443) { Say "Сертификат на порту ${p} не прочитан: $(Get-Reason $_)" } }
         }
         if (-not $ms -and -not $open) { Step 'Ищу, где обрывается путь'; $null = Invoke-Program tracert.exe "-d -w 700 -h 12 $($ip[0])" }
+    }
+    'net-share' = {   # Name — \\сервер\папка
+        $p = "$($a.Name)".Trim().Trim('"').TrimEnd('\') -replace '^(smb|file):' -replace '/', '\' -replace '^\\{2,}', '\\'
+        if ($p -notmatch '^\\\\([^\\]+)\\[^\\]') { throw 'Впишите путь целиком: \\сервер\папка.' }; $h = $Matches[1]
+        Step "Ищу $h в DNS"
+        $ip = try { @([Net.Dns]::GetHostAddresses($h) | Sort-Object { "$($_.AddressFamily)" -ne 'InterNetwork' }) } catch { Say "DNS: имени $h нет. $(Get-Reason $_)"; Say 'Проверьте имя. Если сервер новый или сменил адрес, выполните «Обновить кэш имён и адресов».'; return }
+        Say "DNS: $($ip -join ', ')"
+        Step 'Проверяю порт общих папок, 445'
+        if (Get-DeadPorts @("$($ip[0]):445") 4000) {
+            Say 'Порт 445 закрыт: до общих папок этого сервера связи нет. Windows пишет об этом «Не найден сетевой путь», 0x80070035.'
+            if (-not (Get-DeadPorts @("$($ip[0]):139") 3000)) { Say 'Открыт только порт 139: устройство старое и умеет лишь SMB 1. Обновите его прошивку или замените: через SMB 1 расходятся шифровальщики.' }
+            else { Say 'Проверьте, включён ли сервер, открыт ли порт 445 в его брандмауэре, общая ли там сеть («Частная» или доменная) и нужен ли VPN.' }
+            return
+        }
+        Say 'Порт 445 открыт.'; Step "Открываю $p"
+        $who = "$env:USERDOMAIN\$env:USERNAME"
+        try {
+            $n = @([IO.Directory]::EnumerateFileSystemEntries($p) | Select-Object -First 1001).Count; Say "Папка открывается от имени $who. Внутри: $(if ($n -gt 1000) { 'больше 1000' } else { $n })."
+        } catch {
+            $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $code = '{0:x8}' -f $x.HResult
+            Say "Папка не открылась от имени ${who}: $("$($x.Message)".Trim()) Код 0x$code."; $why = Get-ShareAdvice $code $h; if ($why) { Say $why }
+            if ($code -eq '80070043') { Say 'Что сервер раздаёт:'; $null = Invoke-Program net.exe "view \\$h /all" }
+        }
+        foreach ($c in @(Get-SmbConnection -ServerName $h -ErrorAction SilentlyContinue | Sort-Object UserName, Dialect -Unique)) {
+            Say "Соединение: SMB $($c.Dialect), вход как $($c.UserName)$(if ($null -ne $c.Signed) { ", подпись $(if ($c.Signed) { 'есть' } else { 'нет' })" })$(if ($null -ne $c.Encrypted) { ", шифрование $(if ($c.Encrypted) { 'есть' } else { 'нет' })" })"
+            if ("$($c.Dialect)" -like '1.*') { Say 'SMB 1 устарел и опасен: включите на сервере SMB 2 или 3.' }
+        }
     }
     'net-flush' = {
         Step 'Очищаю кэш имён и адресов'

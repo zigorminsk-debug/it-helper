@@ -1,0 +1,7 @@
+while not globals().get('domain'): time.sleep(5)
+pc.run(script('domain', 'pc-dns'), 30)
+pc.run(script('domain', 'pc-time'), 30)
+pc.run(script('domain', 'pc-lock'), 10); dc.run(script('domain', 'dc-unlock'), 10); pc.run(script('domain', 'pc-lock'), 10); dc.run(script('domain', 'dc-lock'), 20)
+pc.run(script('domain', 'pc-smb'), 30)
+dc.run(script('domain', 'dc-trust'), 10); pc.run(script('domain', 'pc-trust'), 30)
+dc.run(script('domain', 'dc-sysvol'), 30)

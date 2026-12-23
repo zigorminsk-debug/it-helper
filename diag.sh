@@ -268,29 +268,35 @@ check_smart() {
 raid_tools() {
     local n t
     for n in storcli perccli; do for t in "${n}64" "$n" "/opt/MegaRAID/$n/${n}64"; do have "$t" && { echo "$t"; break; }; done; done
+    for n in storcli2 perccli2; do for t in "$n" "/opt/MegaRAID/$n/$n"; do have "$t" && { echo "$t"; break; }; done; done
     for t in ssacli hpssacli; do have "$t" && { echo "$t"; break; }; done
 }
 ask_raid() {
     if [[ $1 == *ssacli ]]; then timeout 60 "$1" ctrl all show config; timeout 60 "$1" ctrl all show status
-    else timeout 60 "$1" /call show nolog; timeout 120 "$1" /call/eall/sall show all nolog; fi 2>/dev/null
+    elif [[ $1 == *2 ]]; then (cd /tmp && timeout 60 "$1" /call show; timeout 120 "$1" /call/eall/sall show all; timeout 60 "$1" /call/sall show all)   # слова nolog он не знает и пишет журнал в текущую папку
+    else timeout 60 "$1" /call show nolog; timeout 120 "$1" /call/eall/sall show all nolog; timeout 60 "$1" /call/sall show all nolog; fi 2>/dev/null   # последнее — диски без корзины
 }
 # Из вывода утилиты оставляет «уровень|текст»: crit — отказ, warn — скоро отказ или перестройка, cache — батарея и кэш, ok — исправный том,
 # led — команда, которая подсветит диск.
 parse_raid() {
     awk -v tool="$1" 'BEGIN { t["Dgrd"] = "работает без одного из дисков"; t["Pdgd"] = "часть дисков отказала"; t["OfLn"] = "отключён, данные недоступны"
-            t["Failed"] = "отказал"; t["UBad"] = "неисправен"; t["Offln"] = "отключён"; t["Msng"] = "пропал"; t["Rbld"] = "идёт перестройка"; t["Cpybck"] = "копируется на замену" }
+            t["Failed"] = "отказал"; t["UBad"] = "неисправен"; t["Offln"] = "отключён"; t["Msng"] = "пропал"; t["Rbld"] = "идёт перестройка"; t["Cpybck"] = "копируется на замену"
+            t["Offline"] = "отключён"; t["Missing"] = "пропал"; t["Bad"] = "неисправен"; t["Rebuild"] = "идёт перестройка"; t["Replace"] = "копируется на замену"; t["Unusable"] = "контроллер не может его использовать"; t["Various"] = "части диска в разном состоянии" }
         function say(level, text) { if (!told[text]++) out = out level "|" text "\n" }
-        function volume(   i) { for (i = 4; i < NF; i++) if ($(i + 1) ~ /^[MGTP]B$/) return $i " " $(i + 1) }
+        function volume(   i) { for (i = 4; i < NF; i++) if ($(i + 1) ~ /^[KMGTP]i?B$/) return $i " " $(i + 1) }
         { sub(/\r$/, "") }
         /^Controller = [0-9]/ { card = $3 }
         match($0, / in Slot [0-9]+/) { card = substr($0, RSTART + 9, RLENGTH - 9) }
         /^ *[0-9]+\/[0-9]+ +[^ ]+ +[A-Za-z]+ / { vd[++n] = "том " $1 ", " $2 ", " volume() ": " $3; state[n] = $3; split($1, group, "/"); dg[n] = group[1]; next }
-        /^ *[0-9]*:[0-9]+ +[0-9]+ +[A-Za-z]+ / && $3 in t { moving = $3 ~ /^(Rbld|Cpybck)$/; if (moving) busy[$4] = 1
+        /^ *[0-9]*-?:[0-9]+ +[0-9]+ +[A-Za-z]+ / { sub(/-:/, ":"); if (!($3 in t) && $4 in t) { $3 = ""; $0 = $0 } }   # у storcli2 состояний два: «Conf Online»
+        /^ *[0-9]*:[0-9]+ +[0-9]+ +[A-Za-z]+ / && $3 in t { moving = $3 ~ /^(Rbld|Cpybck|Rebuild|Replace)$/; if (moving) busy[$4] = 1
             split($1, place, ":"); at = "/c" (card == "" ? "all" : card) (place[1] == "" ? "" : "/e" place[1]) "/s" place[2]
-            say(moving ? "warn" : "crit", "диск " (card == "" ? $1 : at) ", " volume() ": " $3 ", " t[$3]); if (!moving && $3 != "Msng") say("led", tool " " at " start locate"); next }
-        /^Drive \/c.* State/ { drive = $2 }
+            say(moving || $3 ~ /^(Unusable|Various)$/ ? "warn" : "crit", "диск " (card == "" ? $1 : at) ", " volume() ": " $3 ", " t[$3]); if (!moving && $3 !~ /^(Msng|Missing)$/) say("led", tool " " at " start locate"); next }
+        /^ *[0-9]+ +[0-9]+ +[0-9]+ .* DRIVE .*(Msng|Missing)/ { say("crit", "диск " $3 " группы " $1 ", " volume() ": " ($0 ~ /Msng/ ? "Msng" : "Missing") ", пропал"); next }   # вынутый диск виден только в составе группы
+        /^Drive \/c[^ ]* / { drive = $2 }
         /Predictive Failure Count = [1-9]|alert flagged by drive = Yes/ { say("warn", "диск " drive " предсказывает свой отказ"); say("led", tool " " drive " start locate") }
         /^ *(CV[A-Z]*[0-9]+|[A-Za-z]*BBU[0-9]*) +[A-Za-z]/ && $2 !~ /^(Optimal|Optl|Learn|Charg)/ { say("cache", "батарея " $1 ": " $2) }
+        /^ *(Battery|Super[^ ]*) +[^ ]+ +[0-9]+ +-?[0-9]+ +[A-Za-z]/ && $5 !~ /^(Optimal|Learn|Charg)/ { say("cache", "батарея " $1 ": " $5) }
         /^ *(logicaldrive|physicaldrive) / { sub(/^ */, ""); sub(/^logicaldrive/, "том"); sub(/^physicaldrive/, "диск")
             say(/Predictive|Recovering|Rebuild/ ? "warn" : /Failed|Interim Recovery/ ? "crit" : "ok", $0)
             if ($1 == "диск" && /Predictive|Failed/) say("led", tool " ctrl slot=" (card == "" ? 0 : card) " pd " $2 " modify led=on") }

@@ -1,12 +1,12 @@
 name: Проба
-on: push
+on: { push: { paths: ['.github/probe/start'] } }
 permissions: { contents: read, checks: write }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { system: [server-2022-ru, server-2019-ru, server-2016-ru, windows-10] } }
+    strategy: { fail-fast: false, matrix: { include: [{ name: domain, systems: 'server-2022-ru=DC1 windows-10=PC1' }] } }
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    env: { GH_TOKEN: '${{ github.token }}', SYSTEM: '${{ matrix.system }}' }
+    timeout-minutes: 358
+    env: { GH_TOKEN: '${{ github.token }}', PROBE: '${{ matrix.name }}', SYSTEMS: '${{ matrix.systems }}', HOURS: '5.4' }
     steps:
       - uses: actions/checkout@v7
       - name: KVM и место на диске
@@ -15,11 +15,8 @@ jobs:
           df -h / /mnt; free -g; lscpu | grep -E 'Model name|^CPU\(s\)|Hypervisor'
           free() { df --output=avail -BG "$1" | tail -1 | tr -dc 0-9; }
           dir=/mnt/vm; (( $(free /) > $(free /mnt) )) && dir=/opt/vm
-          (( $(free "${dir%/vm}") > 60 )) || { sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup; df -h / /mnt; (( $(free /) > $(free /mnt) )) && dir=/opt/vm; }
+          (( $(free "${dir%/vm}") > 90 )) || { sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup; df -h / /mnt; (( $(free /) > $(free /mnt) )) && dir=/opt/vm; }
           sudo mkdir -p "$dir"; sudo chown "$USER" "$dir"; echo "VM_DIR=$dir" >> "$GITHUB_ENV"; echo "Папка $dir"
           sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage > /dev/null; qemu-system-x86_64 --version
       - name: Проба
         run: python3 .github/probe/run.py
-      - name: Выложить
-        if: always()
-        run: python3 .github/probe/post.py > /dev/null

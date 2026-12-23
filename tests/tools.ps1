@@ -101,21 +101,25 @@ $sp = "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16"; $null
 Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion("15.2.2562.20")] public class E1 { public static void Main() {} }' -OutputAssembly C:\ex\bin\ExSetup.exe -OutputType ConsoleApplication
 Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion("16.0.10417.20128")] public class S1 { }' -OutputAssembly "$sp\ISAPI\Microsoft.SharePoint.dll"
 $office = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'; $null = New-Item $office -Force; Set-ItemProperty $office VersionToReport '16.0.20326.20100'; Set-ItemProperty $office UpdateChannel 'http://officecdn.microsoft.com/pr/492350f6-3a01-4f97-b9c0-c7c6ddf67d60'
-$apps = @('WinRAR 7.10 (64-bit)', '7.10.0', '7.13'), @('Mozilla Firefox ESR (x64 ru)', '128.2.0', '128.3.1'), @('Notepad++ (64-bit x64)', '8.8.9', ''), @('Adobe Acrobat Reader - Russian', '24.001.30300', '24.001.30362'), @('Microsoft Visual C++ 2015-2022', '14.1', '')
+$apps = @('WinRAR 7.10 (64-bit)', '7.10.0', '7.13'), @('Mozilla Firefox ESR (x64 ru)', '128.2.0', '128.3.1'), @('Notepad++ (64-bit x64)', '8.8.9', ''), @('Adobe Acrobat Reader - Russian', '24.001.30300', '24.001.30362'), @('Microsoft Visual C++ 2015-2022', '14.1', ''), @('MongoDB 7.0.14 2008R2Plus SSL (64 bit)', '7.0.14', '7.0.28'), @('Serv-U 15.5.1', '15.5.1.150', '15.5.4.109')
 foreach ($o in $apps) { $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])"; $null = New-Item $k -Force; Set-ItemProperty $k DisplayName $o[0]; Set-ItemProperty $k DisplayVersion $o[1] }
+$ms = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server'; $null = New-Item "$ms\Instance Names\SQL", "$ms\MSSQL16.BUH\Setup" -Force; Set-ItemProperty "$ms\Instance Names\SQL" BUH 'MSSQL16.BUH'; Set-ItemProperty "$ms\MSSQL16.BUH\Setup" PatchLevel '16.0.4105.2'
 Use updates; $x = $data.Open; Set-ItemProperty $cv UBR $ubr -Type DWord; $cve = @($x.Cve | Where-Object Open); "        открыто: $($cve.Id -join ', ')"
 Want 'открытые уязвимости Windows и внеплановая заплатка' ($cve.Count -gt 5 -and ($cve | Where-Object Odd) -and $cve[0].By -match '^KB' -and -not $x.Last.Have) "$($x | ConvertTo-Json -Depth 3 -Compress)"
 Want 'Exchange и SharePoint' ($x.Exchange.Open -and $x.Exchange.Kb -and $x.SharePoint.Open -and $x.SharePoint.Need -like '16.0.10417.*' -and @($x.SharePoint.Cve).Count) "$($x.Exchange, $x.SharePoint | ConvertTo-Json -Depth 3 -Compress)"
 Want 'программы' (-not ($apps | Where-Object { $o = $_; $r = $x.Apps | Where-Object Name -eq $o[0]; if ($o[2]) { -not $r.Open -or $r.Need -ne $o[2] } else { $r.Open } }) -and $x.Office.Since) "$($x.Apps, $x.Office | ConvertTo-Json -Depth 3 -Compress)"
+$sql = $x.Sql | Where-Object Name -eq 'SQL Server 2022, экземпляр BUH'; Want 'SQL Server' ($sql.Late -and $sql.Need -match '^16\.0\.4\d{3}\.\d+$' -and $sql.Kb -match '^KB\d+$') "$($x.Sql | ConvertTo-Json -Compress)"
+$mp = try { Get-MpComputerStatus -ErrorAction Stop } catch { $null }; "        Защитник: $($x.Defender | ConvertTo-Json -Compress)"; Want 'Защитник' (-not $mp.AMServiceEnabled -or $mp.AMProductVersion -notmatch '^4\.' -or ($x.Defender.Have -match '^4\.\d.*ядро 1\.\d' -and $x.Defender.Need -match '4\.18\.\d+\.\d+.*ядро 1\.1\.\d+\.\d+')) "$($mp.AMServiceEnabled) $($mp.AMProductVersion) $($x.Defender | ConvertTo-Json -Compress)"
 # Windows 10 без продления ESU: заплатки для неё выходят, но не ставятся
 $was = Get-ItemProperty $cv; Set-ItemProperty $cv CurrentBuildNumber '19045'; Set-ItemProperty $cv InstallationType 'Client'; Set-ItemProperty $cv EditionID 'Professional'; Set-ItemProperty $cv UBR 6456 -Type DWord
 try { Use updates } finally { foreach ($n in 'CurrentBuildNumber', 'InstallationType', 'EditionID') { Set-ItemProperty $cv $n $was.$n }; Set-ItemProperty $cv UBR $ubr -Type DWord }
 Want 'Windows 10 без продления' ($data.Open.Known -and $data.Open.End.Paid -and $data.Open.End.Day -eq '2025-10-14' -and -not $data.Open.Last.Have -and -not $bad) "$($data.Open.End, $data.Open.Last | ConvertTo-Json -Compress) $bad"
-Remove-Item C:\ex, $sp, $setup, $office -Recurse -Force; foreach ($o in $apps) { Remove-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])" }
+Remove-Item C:\ex, $sp, $setup, $office, "$ms\MSSQL16.BUH" -Recurse -Force; Remove-ItemProperty "$ms\Instance Names\SQL" BUH; foreach ($o in $apps) { Remove-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])" }
 
 Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue; Use 'updates-find'; Want 'отключённая служба обновления' ($data.Off -and -not $bad) "$said $bad"
 Use 'updates-find' @{ Enable = $true }; $data.List | ForEach-Object { "        $($_.Title) | $($_.Size) | драйвер: $($_.Driver) | отмечено: $($_.On)" }; Want 'поиск обновлений' ($null -ne $data.List -and -not $data.Off -and -not $bad) "$said $bad"
 $one = @($data.List | Where-Object { -not $_.Driver -and $_.Title -match 'KB4052623|KB2267602|KB890830' })[0]; if ($one) { Use 'updates-install' @{ Ids = @($one.Id) }; Want 'обновление поставлено' ($said -match 'Поставлено: ' -and @($data.Done).Count -eq 1) "$said $bad" }
+Use 'defender-update'; Want 'базы Защитника' ($said -match 'Ядро 1\.\d.*базы от \d\d\.\d\d\.20' -or -not $mp.AMServiceEnabled -or $bad -match '0x8') "$said $bad"
 Use 'updates-install' @{ Ids = @([guid]::NewGuid().ToString()) }; Want 'обновления больше нет' ($said -match 'больше не предлагает' -and -not $bad) "$said $bad"
 Use 'update-get' @{ Name = $net }; Want 'заплатка с сайта Microsoft' ($said -match '\.NET Framework' -and $said -match 'Скачано: ' -and $said -match 'уже стоит|поставлено' -and -not (Test-Path "$env:windir\Temp\it-csl-KB*")) "$said $bad"
 Use 'update-get' @{ Name = '5143583' }; Want 'заплатка для другой Windows' ($bad -match 'нет KB5143583 для этой Windows') "$said $bad"
@@ -143,6 +147,14 @@ Use 'net-host' @{ Name = 'https://github.com/zigorminsk-debug' }; Want 'сайт
 Use 'net-host' @{ Name = 'localhost:5985' }; Want 'порт' ($said -match 'Открыты порты: 5985 \(ваш порт\)|Порт 5985 закрыт') "$said $bad"
 Use 'net-host' @{ Name = 'nohost.invalid' }; Want 'имени нет в DNS' ($said -match 'имени nohost.invalid нет' -and $said -match 'Серверы DNS') "$said $bad"
 Use 'net-host' @{ Name = 'a b & calc' }; Want 'не имя' ($bad -match 'Впишите имя или адрес') "$said $bad"
+$null = New-Item C:\share -ItemType Directory -Force; Set-Content C:\share\1.txt x; $null = New-SmbShare -Name 'Склад 1' -Path C:\share -ReadAccess (New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value
+Use 'net-share' @{ Name = '//localhost/Склад 1/' }; Want 'сетевая папка' ($said -match 'Порт 445 открыт' -and $said -match 'Папка открывается от имени \S.*Внутри: 1\.' -and $said -match 'Соединение: SMB 3\.\S+, вход как \S') "$said $bad"
+Use 'net-share' @{ Name = '\\localhost\нет такой' }; Want 'сетевой папки нет' ($said -match 'Код 0x80070043' -and $said -match 'Такой папки на сервере нет' -and $said -match 'Склад 1') "$said $bad"
+$null = New-Item C:\share\closed -ItemType Directory; $null = icacls C:\share\closed /inheritance:r /grant '*S-1-5-18:F'; Use 'net-share' @{ Name = '\\localhost\Склад 1\closed' }; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
+Use 'net-share' @{ Name = '\\192.0.2.50\docs' }; Want 'до сервера нет связи' ($said -match 'Порт 445 закрыт' -and -not $bad) "$said $bad"
+Use 'net-share' @{ Name = '\\nohost.invalid\docs' }; Want 'сервера нет в DNS' ($said -match 'имени nohost.invalid нет' -and -not $bad) "$said $bad"
+Use 'net-share' @{ Name = 'docs' }; Want 'не путь' ($bad -match 'Впишите путь целиком') "$said $bad"
+$known = @(foreach ($c in -1073700864, 0x4F8, -1067646973, 53, 67, 5, 1326, 1219, 1331, 1396, 64) { Get-ShareAdvice ('{0:x8}' -f (0x80070000 -bor $c)) srv1 }); Want 'коды сетевых папок знакомы' ($known.Count -eq 11 -and $known[0] -match 'не подписывает SMB' -and $known[2] -match 'гостем') "$($known.Count): $($known -join ' / ')"
 Use 'net-flush'; Want 'кэш имён' ($said -match 'Готово' -and -not $bad) "$said $bad"
 Use 'time-sync'; Want 'часы' ($said.Trim() -and -not $bad) "$said $bad"
 Use 'gp-update'; Want 'групповые политики' ($said.Trim() -and -not $bad) "$said $bad"
