@@ -82,11 +82,16 @@ function Write-Typed([string]$Source, [int]$Id, [hashtable]$Set = @{}) {
     $e = $about[$Source].p.Events | Where-Object { ($_.Id -band 0xFFFF) -eq $Id -and $_.Template } | Sort-Object Version | Select-Object -Last 1
     $d = [regex]::Matches($about[$Source].t, 'value: (\d+)\s+version: (\d+)\s+opcode: (\d+)\s+channel: (\d+)\s+level: (\d+)\s+task: (\d+)\s+keywords: (0x[0-9a-fA-F]+)') | Where-Object { [uint32]$_.Groups[1].Value -eq [uint32]$e.Id -and $_.Groups[2].Value -eq "$($e.Version)" } | Select-Object -First 1
     if (-not $d) { throw "нет описания события, wevtutil ответил: $($about[$Source].t.Substring(0, [math]::Min(300, $about[$Source].t.Length)))" }
-    $i = 0
-    $fields = foreach ($f in ([xml]$e.Template).SelectNodes('//*[local-name()="data"]')) {
-        $v = $Set[$i++]; $n = if ($null -ne $v -and $v -isnot [string]) { [uint64]$v } else { [uint64]1 }; $b = [BitConverter]::GetBytes($n)
-        , [byte[]]$(switch -regex ($f.inType) {
-            'UnicodeString' { [Text.Encoding]::Unicode.GetBytes("$(if ($null -ne $v) { $v } else { $f.name })`0"); break } 'AnsiString' { [Text.Encoding]::ASCII.GetBytes("$($f.name)`0"); break }
+    $i = 0; $sizes = @{}   # длина строки бывает отдельным полем, тогда у самой строки нет нуля в конце
+    $list = @(foreach ($f in ([xml]$e.Template).SelectNodes('//*[local-name()="data"]')) {
+        $v = $Set[$i++]; $size = $f.GetAttribute('length')
+        if ($f.inType -match 'UnicodeString') { $v = "$(if ($null -ne $v) { $v } else { $f.name })"; if ($size) { $sizes[$size] = $v.Length } }
+        [pscustomobject]@{ Name = $f.name; Type = $f.inType; Value = $v; End = $(if (-not $size) { "`0" }) }
+    })
+    $fields = foreach ($f in $list) {
+        $v = if ($sizes.ContainsKey($f.Name)) { $sizes[$f.Name] } else { $f.Value }; $n = if ($null -ne $v -and $v -isnot [string]) { [uint64]$v } else { [uint64]1 }; $b = [BitConverter]::GetBytes($n)
+        , [byte[]]$(switch -regex ($f.Type) {
+            'UnicodeString' { [Text.Encoding]::Unicode.GetBytes("$v$($f.End)"); break } 'AnsiString' { [Text.Encoding]::ASCII.GetBytes("$($f.name)`0"); break }
             'Int8' { $b[0]; break } 'Int16' { $b[0..1]; break } 'Int32|Boolean|Float' { $b[0..3]; break } 'Int64|FILETIME|Pointer|Double' { $b; break }
             'GUID' { [guid]::NewGuid().ToByteArray(); break } 'SYSTEMTIME' { [byte[]]::new(16); break } 'SID' { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0; break } default { 1 }
         })
