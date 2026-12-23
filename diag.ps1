@@ -528,6 +528,8 @@ $StopCodes = @{
     0x133 = 'DPC_WATCHDOG_VIOLATION', 'драйвер хранилища или видео, прошивка SSD'
     0x139 = 'KERNEL_SECURITY_CHECK_FAILURE', 'драйвер или память'
     0x154 = 'UNEXPECTED_STORE_EXCEPTION', 'диск или память'
+    0xC0000218 = 'STATUS_CANNOT_LOAD_REGISTRY_FILE', 'повреждённый реестр или диск'
+    0xC000021A = 'STATUS_SYSTEM_PROCESS_TERMINATED', 'системные файлы, неудачное обновление или антивирус'
 }
 
 $DismFix = 'Почините хранилище компонентов: `DISM /Online /Cleanup-Image /RestoreHealth`, затем `sfc /scannow`, и поставьте обновление снова.'
@@ -618,6 +620,8 @@ function Get-Events([string]$Log, [string]$Query, [int]$Max = 20000) {
     try { $r = [Diagnostics.Eventing.Reader.EventLogReader]::new($q) } catch [Diagnostics.Eventing.Reader.EventLogNotFoundException] { return }
     try { for ($i = 0; $i -lt $Max; $i++) { $e = $r.ReadEvent(); if (-not $e) { break }; $e } } finally { $r.Dispose() }
 }
+
+function ConvertTo-Signed($Code) { $n = [long]$Code; if ($n -gt [int]::MaxValue) { [int]($n - 4294967296) } else { [int]$n } }   # ошибки вида 0xC000021A журнал и WMI отдают без знака, в [int] они не помещаются
 
 function Get-EventText($Event, [int]$Max = 260) {
     $t = "$($Event.FormatDescription())" -replace '\s+', ' '
@@ -930,9 +934,12 @@ function Get-Exposure($T) {
     $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
     $files = foreach ($f in 'Framework', 'Framework64', 'FrameworkArm64') { Get-ChildItem "$env:windir\Microsoft.NET\$f\v4.0.30319" -Filter *.dll -ErrorAction SilentlyContinue | Where-Object Name -match '^(System|webengine4|clr|mscor)' | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -in 6, 7, 8) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } }
     $files = $files | Sort-Object | Select-Object -Last 1
-    $full = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release; $kind = if ($full -ge 533320) { '4.8.1' } elseif ($full -ge 528040) { '4.8' } else { '4.7.2' }
-    $rows = @($T.Net | Where-Object { $_.P -match "^$name`$" -and ($_.N -eq $kind -or ($kind -eq '4.7.2' -and $_.N -match '4\.7')) -and $files -and $_.V -eq "$($files.Major).$($files.Minor)" } | Sort-Object U)
-    if ($rows) { $r = $rows[-1]; $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $r.K; Day = $r.D; Open = $files.Build -lt $r.U; Cve = @($rows | Where-Object { $files.Build -lt $_.U } | ForEach-Object C | Select-Object -Unique) } }
+    $full = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release; $kind = if ($full -ge 533320) { '4.8.1' } elseif ($full -ge 528040) { '4.8' } elseif ($full -ge 461808) { '4.7.2' } elseif ($full -ge 461308) { '4.7.1' } elseif ($full -ge 460798) { '4.7' } else { '4.6.2' }
+    $rows = @($T.Net | Where-Object { $_.P -match "^$name`$" -and $kind -in ($_.N -split '/') -and $files -and [version]"$($_.V).0" -ge [version]"$($files.Major).$($files.Minor).0" } | Sort-Object U)
+    if ($rows) {   # у Server 2016 с .NET до 4.7.2 исправление лежит в самом накопительном обновлении Windows: тогда нужно последнее из них
+        $r = $rows[-1]; $late = @($rows | Where-Object { $files -lt [version]"$($_.V).$($_.U)" })
+        $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $(if ($r.K -in $mine.K) { $last.K } else { $r.K }); Day = $r.D; Open = [bool]$late; Cve = @($late | ForEach-Object C | Select-Object -Unique) }
+    }
 
     $ex = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup' -ErrorAction SilentlyContinue
     if ($ex) {
@@ -1208,8 +1215,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $stops = @($all | Where-Object { $_.Properties[0].Value }); $power = @($all | Where-Object { -not $_.Properties[0].Value })
         if (-not $all) { $power = @(Get-Events 'System' "*[System[Provider[@Name='EventLog'] and EventID=6008 and $since]]") }
         if ($stops) {
-            $codes = @($stops | Group-Object { [int]$_.Properties[0].Value } | Sort-Object Count -Descending | ForEach-Object {
-                [pscustomobject]@{ Hex = '0x{0:X}' -f [int]$_.Name; Info = $StopCodes[[int]$_.Name]; Count = $_.Count; Last = $_.Group[0].TimeCreated } })
+            $codes = @($stops | Group-Object { [long]$_.Properties[0].Value } | Sort-Object Count -Descending | ForEach-Object {
+                [pscustomobject]@{ Hex = '0x{0:X}' -f [long]$_.Name; Info = $StopCodes[(ConvertTo-Signed $_.Name)]; Count = $_.Count; Last = $_.Group[0].TimeCreated } })
             $dump = Get-ChildItem "$env:SystemRoot\Minidump\*.dmp", "$env:SystemRoot\MEMORY.DMP" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
             Found @{ key = 'bsod'; level = $(if ($stops.Count -ge 3) { 'crit' } else { 'warn' }); title = 'Синий экран'; url = $MSCrash
                 seen = $codes | ForEach-Object { "$($_.Hex) $(if ($_.Info) { $_.Info[0] }): $(Often $_.Count $_.Last)" }
@@ -1409,10 +1416,10 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             if (-not $failed -and $s.DelayedAutoStart) { continue }
             $e = if ($last[$s.DisplayName]) { $last[$s.DisplayName] } else { $last[$s.Name] }
             $code = if ($e.Id -eq 7038) { 1069 } elseif ($e.Id -eq 7001) { 1068 } elseif ($e.Id -eq 7009) { 1053 } elseif ($e.Id -in 7031, 7034) { 1067 }
-                elseif ($e -and "$($e.Properties[1].Value)" -match '%%(\d+)') { [int]$Matches[1] } else { [int]$s.ExitCode }
+                elseif ($e -and "$($e.Properties[1].Value)" -match '%%(\d+)') { ConvertTo-Signed $Matches[1] } else { ConvertTo-Signed $s.ExitCode }
             Found @{ key = 'svc-down'; level = $(if ($s.Name -match $KeyServices) { 'crit' } elseif ($failed -or $e) { 'warn' } else { 'info' }); title = "Служба «$($s.DisplayName)» не работает"
                 seen = "Имя $($s.Name), запуск «Автоматически», сейчас остановлена$(if ($s.StartName -notmatch 'LocalSystem|NT AUTHORITY|NT SERVICE') { ", учётная запись $($s.StartName)" })",
-                    $(if ($e) { "$(When $e.TimeCreated), событие $($e.Id): $(Get-EventText $e)" } elseif ($failed) { "Код ошибки ${code}: $((New-Object ComponentModel.Win32Exception $code).Message)" } else { 'Ошибок нет: её остановили вручную или она завершилась сама' })
+                    $(if ($e) { "$(When $e.TimeCreated), событие $($e.Id): $(Get-EventText $e)" } elseif ($failed) { "Код ошибки $(if ($code -lt 0) { '0x{0:X8}' -f $code } else { $code }): $((New-Object ComponentModel.Win32Exception $code).Message)" } else { 'Ошибок нет: её остановили вручную или она завершилась сама' })
                 cause = $(if ($code -eq 112) { 'space-sys', 'space' } elseif ($code -in 8, 14, 1450, 1455) { 'commit' })
                 why = 'Служба должна запускаться сама, но сейчас остановлена.'
                 put = @{ 'СЛУЖБА' = $s.Name }
@@ -1632,11 +1639,14 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
 
     Check 'Активация Windows' {
         $l = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
+        $trial = "$($cv.EditionID)" -match 'Eval'; $full = if ($isPC) { 'Пробную Windows для ПК перевести в полную нельзя: переустановите её с обычного образа.' } elseif ($isDC) { 'Контроллер домена перевести из пробной версии в полную нельзя: поднимите новый на купленной Windows и передайте ему роли.' } else { "Переведите её в полную: ``DISM /Online /Set-Edition:$($cv.EditionID -replace 'Eval') /ProductKey:КЛЮЧ /AcceptEula``." }
         if ($l -and $l.LicenseStatus -ne 1) {
             Found @{ key = 'license'; level = 'warn'; title = 'Windows не активирована'; seen = "$($l.Name), причина 0x$('{0:X8}' -f $l.LicenseStatusReason)"
-                why = 'Ключ не подтверждён: не найден сервер KMS, сменилось железо или закончился пробный срок.'
-                fix = 'Подробности: `slmgr /dlv`. Повторить активацию: `slmgr /ato`.', 'KMS: проверьте запись `nslookup -type=srv _vlmcs._tcp` и порт 1688.',
-                    $(if ("$($cv.EditionID)" -match 'Eval') { "Пробная версия Server по окончании срока выключается каждый час. Переведите её в полную: ``DISM /Online /Set-Edition:$($cv.EditionID -replace 'Eval') /ProductKey:КЛЮЧ /AcceptEula``." }) }
+                why = "Ключ не подтверждён: не найден сервер KMS, сменилось железо или закончился пробный срок.$(if ($trial) { ' Пробная Windows после него выключается каждый час.' })"
+                fix = 'Подробности: `slmgr /dlv`. Повторить активацию: `slmgr /ato`.', $(if ($trial) { $full; if ((Get-CimInstance SoftwareLicensingService).RemainingWindowsReArmCount) { 'Выиграть время: `slmgr /rearm` и перезагрузка начинают пробный срок заново.' } } else { 'KMS: проверьте запись `nslookup -type=srv _vlmcs._tcp` и порт 1688.' }) }
+        } elseif ($trial) {
+            $left = [math]::Floor($l.GracePeriodRemaining / 1440)
+            Found @{ key = 'license'; level = $(if ($left -lt 60) { 'warn' } else { 'info' }); title = "Это пробная Windows, осталось $left дн."; seen = $l.Name; why = 'Когда срок выйдет, она начнёт выключаться каждый час.'; fix = $full }
         }
     }
 

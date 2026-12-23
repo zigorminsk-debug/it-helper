@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 
 function Step([string]$Name, [double]$Part) { Send $(if ($PSBoundParameters.ContainsKey('Part')) { @{ Step = $Name; Part = $Part } } else { @{ Step = $Name } }) }
 function Say([string]$Text) { Send @{ Text = $Text } }
-function Get-Reason($e) { $x = $e.Exception; while ($x -is [Management.Automation.MethodInvocationException] -and $x.InnerException) { $x = $x.InnerException }; "$($x.Message)".Trim() -replace '\s+', ' ' }   # без «Исключение при вызове…»
+function Get-Reason($e) { $x = $e.Exception; while (($x -is [Management.Automation.MethodInvocationException] -or $x -is [Security.Authentication.AuthenticationException]) -and $x.InnerException) { $x = $x.InnerException }; "$($x.Message)".Trim() -replace '\s+', ' ' }   # без «Исключение при вызове…»
 
 function Invoke-Program([string]$File, [string]$Arguments, [Text.Encoding]$Encoding = [Console]::OutputEncoding, [switch]$Quiet) {
     # Строки программы идут на экран по мере работы, проценты — в полосу. Возвращает код выхода.
@@ -207,8 +207,11 @@ $Lists = 'kuc', 'kuc1', 'kuc2', 'ruc', 'ruc2', 'ruc3', 'cas_ruc', 'cas_ruc2', 'c
 $EdgeKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; $SiteFile = "$env:ProgramData\it-csl-helper\ie-mode.xml"
 
 function Get-Hosts([string]$Need) { @($Portals | Where-Object { $Need -in ($_.need -split ' ') } | ForEach-Object { $_.host -replace ':.*' }) }
+function Get-ZoneList([string]$Hive) {   # где записаны надёжные узлы. На серверах включена усиленная безопасность Internet Explorer, и Windows берёт их из второго списка
+    $z = "$Hive\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap"; if ((Get-ItemProperty $z -ErrorAction SilentlyContinue).IEHarden -eq 1) { "$z\EscDomains" }; "$z\Domains"   # действует первый
+}
 function Test-Trusted([string]$Hive, [string]$Name) {   # адрес в зоне надёжных узлов этого пользователя
-    $p = $Name.Split('.'); $set = "$Hive\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains"
+    $p = $Name.Split('.'); $set = @(Get-ZoneList $Hive)[0]
     foreach ($i in 0..($p.Count - 2)) {
         $d = $p[$i..($p.Count - 1)] -join '.'; $k = Get-Item "$set\$d" -ErrorAction SilentlyContinue; if ($k -and 2 -in @($k.GetValueNames() | ForEach-Object { $k.GetValue($_) })) { return $true }
         if ($i) { $k = Get-Item "$set\$d\$($p[0..($i - 1)] -join '.')" -ErrorAction SilentlyContinue; if ($k -and 2 -in @($k.GetValueNames() | ForEach-Object { $k.GetValue($_) })) { return $true } }
@@ -363,7 +366,7 @@ $Tools = @{
     'portals' = { Send @{ Data = Get-Portals } }
     'portal-zone' = {   # настройки того, кто сидит за компьютером
         $s = "$((Get-Person).Hive)\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-        foreach ($h in Get-Hosts zone) { if (-not (Test-Trusted (Get-Person).Hive $h)) { $k = "$s\ZoneMap\Domains\$h"; if (-not (Test-Path $k)) { $null = New-Item $k -Force }; Set-ItemProperty -LiteralPath $k -Name '*' -Value 2 -Type DWord; Say "В надёжных узлах: $h" } }
+        foreach ($h in Get-Hosts zone) { if (-not (Test-Trusted (Get-Person).Hive $h)) { foreach ($z in Get-ZoneList (Get-Person).Hive) { $k = "$z\$h"; if (-not (Test-Path $k)) { $null = New-Item $k -Force }; Set-ItemProperty -LiteralPath $k -Name '*' -Value 2 -Type DWord }; Say "В надёжных узлах: $h" } }
         $k = "$s\Zones\2"; if (-not (Test-Path $k)) { $null = New-Item $k -Force }; $was = Get-ItemProperty $k; $f = if ($null -eq $was.Flags) { 71 } else { [int]$was.Flags }
         if ($f -band 4 -or $null -eq $was.Flags) { Set-ItemProperty $k Flags ($f -band -bnot 4) -Type DWord; Say 'Проверка https для надёжных узлов снята.' }
         $n = 0; foreach ($v in $ActiveX) { if ($null -eq $was.$v -or $was.$v -ne 0) { Set-ItemProperty $k $v 0 -Type DWord; $n++ } }; if ($n) { Say "Разрешены элементы ActiveX в надёжных узлах, пунктов: $n." }
@@ -503,8 +506,16 @@ $Tools += @{
         Say $(if ($open) { "Открыты порты: $(($open | ForEach-Object { "$_ ($($ports[[object]$_]))" }) -join ', ')" } elseif ($own) { "Порт $own закрыт: программа на той стороне не запущена или порт закрыл брандмауэр" } else { 'Открытых портов среди обычных нет' })
         foreach ($p in $open | Where-Object { $_ -eq 443 -or $_ -eq $own }) {
             try {
-                $c = New-Object Net.Sockets.TcpClient $h, $p; $s = New-Object Net.Security.SslStream $c.GetStream(), $false, ({ $true } -as [Net.Security.RemoteCertificateValidationCallback]); $s.ReadTimeout = $s.WriteTimeout = 5000; $s.AuthenticateAsClient($h)
-                $x = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $s.RemoteCertificate; $c.Close(); $left = [math]::Floor(($x.NotAfter - (Get-Date)).TotalDays)
+                $x = $bad = $null; $new = if ([Environment]::OSVersion.Version.Build -ge 20348) { 15360 } else { 3072 }   # TLS 1.2, а с Server 2022 и 1.3. Не указать — старые Windows предложат только TLS 1.0
+                foreach ($tls in $new, 960) {   # не вышло — TLS 1.0 и 1.1, их ещё просят старые устройства
+                    $c = New-Object Net.Sockets.TcpClient $h, $p
+                    try {
+                        $s = New-Object Net.Security.SslStream $c.GetStream(), $false, ({ $true } -as [Net.Security.RemoteCertificateValidationCallback]); $s.ReadTimeout = $s.WriteTimeout = 5000
+                        $s.AuthenticateAsClient($h, $null, [Security.Authentication.SslProtocols]$tls, $false); $x = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $s.RemoteCertificate; break
+                    } catch { if (-not $bad) { $bad = $_ } } finally { $c.Close() }
+                }
+                if (-not $x) { throw $bad }; if ($tls -eq 960) { Say "Порт $p умеет только старое шифрование, TLS 1.0 или 1.1: новые браузеры его не откроют." }
+                $left = [math]::Floor(($x.NotAfter - (Get-Date)).TotalDays)
                 Say "Сертификат на порту ${p}: $($x.GetNameInfo('SimpleName', $false)), выдал $($x.GetNameInfo('SimpleName', $true)), $(if ($left -lt 0) { "истёк $('{0:dd.MM.yyyy}' -f $x.NotAfter)" } else { "действует ещё $left дн., до $('{0:dd.MM.yyyy}' -f $x.NotAfter)" })"
             } catch { if ($p -eq 443) { Say "Сертификат на порту ${p} не прочитан: $(Get-Reason $_)" } }
         }

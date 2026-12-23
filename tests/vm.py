@@ -3,8 +3,8 @@
 
 Ставит Windows с пробного образа Microsoft без участия человека, снимает с неё чистые копии и в каждой запускает задание.
 Внутри машины задания выполняет vm.ps1: берёт их отсюда по HTTP и отдаёт всё, что они напечатали.
-Нужны KVM, qemu-system-x86, qemu-utils, genisoimage и 40 ГБ на диске."""
-import base64, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time
+Нужны KVM, qemu-system-x86, qemu-utils, genisoimage, 40 ГБ на диске, а для домена ещё sudo и dnsmasq-base."""
+import getpass, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(os.environ.get('VM_DIR', '/mnt/vm'))
@@ -27,19 +27,32 @@ def sh(*args, **more):
     return subprocess.run([str(a) for a in args], check=True, **more)
 
 
-class Machine:
-    all = {}
+def lan_port(number):
+    """Место в общей сети для ещё одной машины. Сеть — мост на хосте, адреса и имена раздаёт dnsmasq. Хост в ней 10.0.2.2, DNS 10.0.2.3, как в сети, которую qemu даёт одной машине.
+    Своя сеть qemu на двоих не годится: она отвечает и на чужие пакеты и рвёт машинам соединения между собой."""
+    if not pathlib.Path('/sys/class/net/vm0').exists():
+        for line in ('ip link add vm0 type bridge', 'ip addr add 10.0.2.2/24 dev vm0', 'ip addr add 10.0.2.3/24 dev vm0', 'ip link set vm0 up', 'sysctl -qw net.ipv4.ip_forward=1',
+                     'iptables -I FORWARD -i vm0 -j ACCEPT', 'iptables -I FORWARD -o vm0 -j ACCEPT', 'iptables -t nat -A POSTROUTING -s 10.0.2.0/24 ! -d 10.0.2.0/24 -j MASQUERADE',
+                     'dnsmasq --interface=vm0 --except-interface=lo --bind-interfaces --no-hosts --dhcp-range=10.0.2.16,10.0.2.99,12h --dhcp-option=3,10.0.2.2 --dhcp-option=6,10.0.2.3'):
+            sh('sudo', *line.split())
+    port = f'vm0-{number}'
+    sh('sudo', 'ip', 'tuntap', 'add', 'dev', port, 'mode', 'tap', 'user', getpass.getuser())
+    sh('sudo', 'ip', 'link', 'set', port, 'master', 'vm0', 'up')
+    return port
 
-    def __init__(self, name, disk, memory='4G', cpus=2, net=''):
-        """net: main — к этой машине подключат соседнюю, next — она и есть соседняя. Сеть у них одна, как от одного коммутатора."""
+
+class Machine:
+    all, made = {}, 0
+
+    def __init__(self, name, disk, memory='4G', cpus=2, lan=False):
         self.name, self.disk, self.memory, self.cpus = name, disk, memory, cpus
-        self.net = {'': ['-netdev', 'user,id=n0'], 'next': ['-netdev', 'socket,id=n0,connect=127.0.0.1:9001'], 'main': [
-            '-netdev', 'user,id=u0', '-netdev', 'hubport,id=h0,hubid=0,netdev=u0', '-netdev', 'socket,id=s0,listen=127.0.0.1:9001',
-            '-netdev', 'hubport,id=h1,hubid=0,netdev=s0', '-netdev', 'hubport,id=n0,hubid=0']}[net]
         self.job, self.out, self.code, self.hello = '', [], None, threading.Event()
         self.files = WORK / 'files' / name
         self.files.mkdir(parents=True, exist_ok=True)
         Machine.all[name] = self
+        Machine.made += 1
+        self.mac = f'52:54:00:00:00:{Machine.made:02x}'
+        self.net = f'tap,id=n0,ifname={lan_port(Machine.made)},script=no,downscript=no' if lan else 'user,id=n0'
 
     def start(self, *more):
         self.hello.clear()
@@ -49,7 +62,7 @@ class Machine:
             '-cpu', 'host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-synic,hv-stimer,hv-time,hv-frequencies',
             '-smbios', f'type=1,serial={self.name}', '-rtc', 'base=utc,driftfix=slew', '-vga', 'std', '-display', 'none', '-usb', '-device', 'usb-tablet',
             '-drive', f'file={self.disk},if=none,id=d0,cache=unsafe,discard=unmap,detect-zeroes=unmap', '-device', 'ide-hd,drive=d0,bus=ide.0,rotation_rate=1',
-            *self.net, '-device', f'e1000e,netdev=n0,mac=52:54:00:00:00:{len(Machine.all):02x}',
+            '-netdev', self.net, '-device', f'e1000e,netdev=n0,mac={self.mac}',
             '-qmp', f'unix:{self.control},server=on,wait=off', *more], stdout=sys.stdout, stderr=sys.stdout)
         return self
 

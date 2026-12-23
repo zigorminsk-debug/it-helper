@@ -39,6 +39,8 @@ Want 'имени нет: слово остаётся' ((Set-Names 'Запуст�
 
 '── Поломки'
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
+Add-Type -TypeDefinition 'public class S : System.ServiceProcess.ServiceBase { protected override void OnStart(string[] a) { ExitCode = unchecked((int)0x80004005); Stop(); } public static void Main() { Run(new S()); } }' -ReferencedAssemblies System.ServiceProcess -OutputAssembly C:\diagtest2.exe -OutputType ConsoleApplication
+$null = sc.exe create diagtest2 binPath= C:\diagtest2.exe start= auto DisplayName= 'Служба с кодом HRESULT'; $null = sc.exe start diagtest2   # код 0x80004005 в знаковое число не помещается
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserver"
 Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; try { Add-PrinterDriver -Name 'Generic / Text Only' } catch { }   # на ARM его нет, подойдёт любой другой
 foreach ($d in (Get-PrinterDriver).Name) { try { Add-Printer -Name 'Бухгалтерия' -DriverName $d -PortName testport; break } catch { } }
@@ -134,6 +136,7 @@ $fake = @($samples | Where-Object Why | ForEach-Object {   # что Windows не
 })
 $fake | Where-Object { $_ -is [string] }; $fake = @($fake | Where-Object { $_ -isnot [string] })
 Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 0x133; 6 = 0 }
+Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 3221226010; 6 = 0 }   # 0xC000021A
 Write-Typed 'Microsoft-Windows-Kernel-Power' 41 @{ 0 = 0; 6 = 0 }
 Write-Typed 'Microsoft-Windows-WindowsUpdateClient' 20 @{ 0 = 2148468767; 1 = 'Накопительное обновление (KB0000001)' }   # 0x800f081f
 Write-Classic 'Application' 'Microsoft-Windows-User Profiles Service' 1511 @()
@@ -148,6 +151,7 @@ $one = $raw | ConvertFrom-Json
 foreach ($r in $Rules | Where-Object { $_ -notin $fake.Rule }) { Want "$($r.key): $($r.title)" ($one.Findings.Title -contains $r.title) }
 foreach ($k in $expect.Keys) { Want "${k}: $($expect[$k])" ($one.Findings.Key -contains $k) }
 Want 'код выхода 2' ($code -eq 2) "$code"
+Want 'коды ошибок больше 0x7FFFFFFF' ("$($one.Findings.Seen)" -match '0xC000021A STATUS_SYSTEM_PROCESS' -and "$($one.Findings.Title)" -match 'Служба с кодом HRESULT') "$($one.Skipped -join '; ')"
 Want 'исправный том и отпущенный образ — не поломка' (-not ($one.Findings.Seen -match 'Q:|диск 77')) (($one.Findings.Seen -match 'Q:|диск 77') -join '; ')
 if (Get-VirtualDisk | Where-Object { "$($_.HealthStatus)" -ne 'Healthy' }) { Want 'raid: зеркало Storage Spaces без диска' ("$($one.Findings.Title)" -match 'Storage Spaces «Зеркало»') }
 Want 'пропавший диск не принят за исправный' (-not ($one.Findings.Seen | Where-Object { $_ -match '^диск \d.*Lost Communication' }))

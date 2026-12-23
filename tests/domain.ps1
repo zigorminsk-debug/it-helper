@@ -38,7 +38,8 @@ switch ($Part) {
 'dc-fresh' {   # только что поднятый контроллер
     foreach ($i in 1..60) { try { $null = Get-ADDomain; if (Get-SmbShare SYSVOL -ErrorAction SilentlyContinue) { break } } catch { }; Start-Sleep 5 }
     Set-DnsServerForwarder -IPAddress 10.0.2.3; Start-Sleep 60
-    Test-Here; Want 'исправный контроллер' (-not ($keys | Where-Object { $_ -in 'sysvol', 'ad-repl', 'dns', 'net-profile', 'trust', 'lockout' })) ($keys -join ', ')
+    Test-Here; Want 'исправный контроллер' (-not ($keys | Where-Object { $_ -in 'sysvol', 'ad-repl', 'dns', 'trust', 'lockout' })) ($keys -join ', ')
+    if ($keys -contains 'net-profile') { Invoke-Advice net-profile 'Restart-NetAdapter'; Start-Sleep 30; Test-Here; Want 'совет о профиле сети помогает' ($keys -notcontains 'net-profile') "$($r.Findings | Where-Object Key -eq 'net-profile' | ConvertTo-Json -Compress)" }
     Want 'проверки контроллера прошли' (@($r.Ok | Where-Object { $_ -in 'Репликация Active Directory', 'Папки SYSVOL и NETLOGON', 'Блокировки учётных записей', 'DNS' }).Count -eq 4) "$($r.Ok -join '; ') / $($r.Skipped -join '; ')"
     if ($keys -contains 'time') { Invoke-Advice time 'PDC'; Start-Sleep 20; w32tm.exe /resync /force | ForEach-Object { "          $_" }; Test-Here; Want 'совет о часах контроллера помогает' ($keys -notcontains 'time') "$(w32tm.exe /query /status)" }
     Set-ADDefaultDomainPasswordPolicy $zone -LockoutThreshold 3 -LockoutDuration 0:30 -LockoutObservationWindow 0:30; New-ADUser ivan -AccountPassword $pass -Enabled $true -PasswordNeverExpires $true
@@ -46,7 +47,11 @@ switch ($Part) {
     Use 'gp-update'; Want 'групповые политики' ($said.Trim() -and -not $bad) "$said $bad"
 }
 
-'pc-join' { Set-Dns $dc; Add-Computer -DomainName $zone -Credential $admin; Set-Logon CORP 'Администратор'; shutdown.exe /r /t 3 /f }
+'pc-join' {
+    Set-Dns $dc
+    try { Add-Computer -DomainName $zone -Credential $admin } catch { "        $_"; "        $(nltest.exe /dsgetdc:$zone)"; Get-Content "$env:windir\debug\NetSetup.LOG" -Tail 25 | ForEach-Object { "        $_" }; throw }
+    Set-Logon CORP 'Администратор'; shutdown.exe /r /t 3 /f
+}
 
 'pc-fresh' {
     Start-Sleep 60; Test-Here; Want 'исправный компьютер в домене' (-not ($keys | Where-Object { $_ -in 'dns', 'net-profile', 'trust', 'trust-dc', 'time' })) ($keys -join ', ')
