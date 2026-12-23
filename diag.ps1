@@ -2062,7 +2062,7 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
         $how = "--json --days $Days --seconds $Seconds"
         $run = '"if [ $(id -u) != 0 ] && sudo -n true 2>/dev/null; then sudo -n bash -s -- HOW; else bash -s -- HOW; fi"'.Replace('HOW', $how)
         $job = [pscustomobject]@{ Name = $s; Out = $o; Err = $e; Proc = $null; Why = '' }
-        try { $job.Proc = Start-Process ssh -ArgumentList '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', $s, $run -RedirectStandardInput $sh -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru -ErrorAction Stop }
+        try { $job.Proc = Start-Process ssh -ArgumentList '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new', $s, $run -RedirectStandardInput $sh -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru -ErrorAction Stop }
         catch { $job.Why = "$($_.Exception.Message)" }   # нет клиента ssh или он сразу закрылся
         $job
     })
@@ -2093,7 +2093,12 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
         if ($j.Proc -and -not $j.Proc.WaitForExit(300000)) { $j.Proc.Kill(); $j.Why = 'Проверка не закончилась за 5 минут' }
         $r = try { Get-Content -LiteralPath $j.Out -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
         $why = "$(Get-Content -LiteralPath $j.Err -Raw)".Trim(); if (-not $why) { $why = $j.Why }
-        if ($r.Host) { $r | Add-Member Target $j.Name; $r } else { New-Offline $j.Name 'Проверка по SSH не удалась', $why "Проверьте вход по ключу: ``ssh $($j.Name)``. Пароль скрипт не спрашивает.", 'На сервере нужен bash, для полной проверки — root или sudo без пароля.' }
+        if ($r.Host) { $r | Add-Member Target $j.Name; $r } else {
+            $fix = if ($why -match 'Host key verification failed') { "Ключ у этого сервера не тот, что раньше. Систему на нём переустановили: забудьте старый, ``ssh-keygen -R $($j.Name -replace '^.*@')``.", 'Не переустанавливали: под его адресом отвечает другая машина. Разберитесь, прежде чем входить.' }
+                elseif ($why -match 'Permission denied') { 'Сервер не принял ключ SSH, а пароль проверка не спрашивает. Нет ключа: создайте, `ssh-keygen -t ed25519`.', "Отдайте ключ серверу, пароль он спросит один раз: ``type `$env:USERPROFILE\.ssh\id_ed25519.pub | ssh $($j.Name) 'mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'``.", "Ключ берётся у того, кто запустил проверку: сейчас это $env:USERNAME." }
+                else { "Проверьте вход по ключу: ``ssh $($j.Name)``. Пароль проверка не спрашивает.", 'На сервере нужен bash, для полной проверки — root или sudo без пароля.' }
+            New-Offline $j.Name 'Проверка по SSH не удалась', "$(@($why -split '\r?\n' | Where-Object { $_ -match '[^@\s]' }) | Select-Object -Last 3)" $fix
+        }
         Remove-Item -LiteralPath $j.Out, $j.Err -ErrorAction SilentlyContinue
     }
 }

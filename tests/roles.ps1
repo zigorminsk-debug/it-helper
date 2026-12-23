@@ -74,9 +74,13 @@ switch ($Part) {
 'net-after' { Test-Here; Want 'после сброса и перезагрузки сеть работает' (-not ($keys | Where-Object { $_ -in 'no-net', 'dns' })) ($keys -join ', '); Use net-host @{ Name = 'github.com' }; Want 'интернет есть' ($said -match 'Сертификат на порту 443: ') "$said $bad" }
 
 'key' { $null = New-Item "$env:USERPROFILE\.ssh" -ItemType Directory -Force; if (-not (Test-Path "$env:USERPROFILE\.ssh\id_ed25519")) { cmd.exe /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$env:USERPROFILE\.ssh\id_ed25519`"" }; "ключ: $(Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub")" }
-{ $_ -like 'linux=*' } {   # настоящий Linux по SSH, как из программы. Первый вход: ключ сервера ещё не знаком
-    $to = $Part.Substring(6); $all = @("$(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(Split-Path $toolsFile)\diag.ps1" -Json -Seconds 2 -Linux $to)" | ConvertFrom-Json); $r = $all[0]
-    "        $($r.Host), $($r.OS), $($r.Took) с: $(($r.Findings | ForEach-Object { "[$($_.Level)] $($_.Title)" }) -join '; ')"; Want 'Linux проверен с Windows' ($r.OS -match 'Ubuntu' -and @($r.Ok).Count -gt 5 -and "$($r.Findings.Key)" -notmatch 'offline') (Show $r)
+{ $_ -like 'linux=*' } {   # настоящий Linux по SSH, как из программы. Сначала сервер незнаком, потом его ключ другой, потом не подходит наш
+    $to = $Part.Substring(6); $address = $to -replace '^.*@'; $known = "$env:USERPROFILE\.ssh\known_hosts"; Remove-Item $known -ErrorAction SilentlyContinue
+    function Test-Linux([string]$Name) { $script:r = @("$(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(Split-Path $toolsFile)\diag.ps1" -Json -Seconds 2 -Linux $Name)" | ConvertFrom-Json)[0]; "        $($r.Host), $($r.OS), $($r.Took) с: $(($r.Findings | ForEach-Object { "[$($_.Level)] $($_.Title) $(if ($_.Key -eq 'offline') { "$($_.Seen) $($_.Fix)" })" }) -join '; ')" }
+    Test-Linux $to; Want 'Linux проверен с Windows, хотя вход туда первый' ($r.OS -match 'Ubuntu' -and @($r.Ok).Count -gt 5 -and "$($r.Findings.Key)" -notmatch 'offline') (Show $r)
+    Set-Content $known "$address ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHutSdZtK93TC2NmCbtwHjkMGLERs0tIy0d0/hQnYZ60" -Encoding ASCII; Test-Linux $to; Want 'ключ сервера сменился' ("$($r.Findings.Fix)" -match "ssh-keygen -R $([regex]::Escape($address))") (Show $r)
+    Invoke-Advice offline 'ssh-keygen -R'; Test-Linux $to; Want 'команда из отчёта помогает' ($r.OS -match 'Ubuntu') (Show $r)
+    Test-Linux "nobody@$address"; Want 'сервер не принял ключ' ("$($r.Findings.Fix)" -match "ssh nobody@$([regex]::Escape($address)) 'mkdir") (Show $r)
 }
 
 default { throw "нет части $Part" }
