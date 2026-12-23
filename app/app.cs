@@ -223,7 +223,7 @@ public class Bridge
     public void OpenLink(string url)
     {
         Uri u;
-        if (Uri.TryCreate(url, UriKind.Absolute, out u) && (u.Scheme == "https" || u.Scheme == "http"))
+        if (Uri.TryCreate(url, UriKind.Absolute, out u) && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "ms-settings"))
             Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + u.AbsoluteUri + "\"");
     }
 

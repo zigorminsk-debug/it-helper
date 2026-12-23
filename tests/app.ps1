@@ -145,8 +145,19 @@ Part 'Печать' {
     Click 'rights-back'; $null = Wait-For 'обычные права' { Test-Part 'rights-all' } 60; Want 'обычные права вернулись' ("$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -notmatch ';;;WD')
     Click 'printers-drop'; Start-Sleep 1; Want 'без галочек ничего не удаляется' (-not (Test-Part 'ask'))
     Invoke-Page "[].forEach.call(document.querySelectorAll('.pick input'), function (b) { b.checked = b.title === 'Склад' || b.title === 'Архив'; })"; Click 'printers-drop'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'
-    $null = Wait-For 'итог удаления' { (Read-Page) -match 'далён принтер' } 60; $text = Read-Page; Shot '15-removed'
+    $null = Wait-For 'итог удаления' { (Test-Part 'said') -and (Read-Page) -match 'далён принтер' } 60; $text = Read-Page; Shot '15-removed'
     Want 'отмеченные принтеры удалены' ($text -match 'Удалён принтер «Склад»' -and $text -match 'Удалён принтер «Архив»' -and -not (Get-Printer | Where-Object Name -in 'Склад', 'Архив')) $text
+}
+Part 'Обновления' {
+    Click 'tab-updates'; $null = Wait-For 'сверка с уязвимостями' { (Read-Page) -match 'Чем закрыть' } 90; $text = Read-Page; Shot '19-updates'
+    Want 'сверка с уязвимостями' ($text -match 'Таблица уязвимостей от \d\d\.\d\d\.20\d\d' -and $text -match '(?m)^Windows' -and $text -match 'Закрытые: \d+' -and $text -notmatch 'Свежая таблица не скачалась|object|undefined|null') $text
+    Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Включить и найти|Найти снова' } 600; if ((Read-Page) -match 'Включить и найти') { Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Найти снова' } 600 }
+    $text = Read-Page; Shot '20-offer'; Want 'что предлагает Windows' ($text -match 'Найти снова' -and $text -notmatch 'object|undefined') $text
+}
+Part 'Госпорталы' {
+    Click 'tab-portals'; $null = Wait-For 'список порталов' { (Read-Page) -match 'Что проверено' } 120; $text = Read-Page; Shot '21-portals'
+    Want 'порталы и настройки' ($text -match 'ЭСЧФ' -and $text -match 'Не хватает: Криптопровайдер Avest CSP' -and $text -match 'Режим Internet Explorer в Edge' -and $text -notmatch 'object|undefined') $text
+    Click 'portal-zone'; $null = Wait-For 'настройка узлов' { Test-Part 'said' } 120; $text = Read-Page; Want 'надёжные узлы настроены' ($text -match 'В надёжных узлах: vat\.gov\.by' -and $text -match '(?s)Надёжные узлы и ActiveX.{0,200}настроены') $text
 }
 Part 'Инструменты' {
     Click 'tab-tools'; $null = Wait-For 'список инструментов' { Test-Part 'tool-net-host' }; Shot '16-tools'; $text = Read-Page
@@ -157,7 +168,7 @@ Part 'Инструменты' {
     Click 'copy'; Start-Sleep 1; Want 'ответ копируется' ([Windows.Forms.Clipboard]::GetText() -match 'имени nohost\.invalid нет')
     Click 'back'; Click 'tool-win-repair'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'; $null = Wait-For 'DISM' { Get-Child 'cleanup-image /restorehealth' } 60; Start-Sleep 2
     Want 'пока инструмент работает, других страниц нет' ([Page]::Call((Get-Part 'tab-print'), 'disabled'))
-    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) "процессов: $(@(Get-Child 'cleanup-image /restorehealth').Count), папок: $(@(Get-Item $garbage).Count), держит: $((Get-Process | Where-Object Path -like '*\it-csl-helper-*').Name). $(Read-Page)"
+    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) "процессов: $(@(Get-Child 'cleanup-image /restorehealth').Count), папок: $(@(Get-Item $garbage).Count), держит: $((Get-Process | Where-Object Path -like '*\it-csl-helper-*').Name), внутри: $((Get-ChildItem $garbage -Recurse -Force | Select-Object -First 6 | ForEach-Object { "$($_.FullName) $($_.Attributes) $((Get-Acl -LiteralPath $_.FullName).Sddl)" }) -join '; '). $(Read-Page)"
 }
 Part 'О программе' {
     Click 'tab-about'; $null = Wait-For 'страница' { (Read-Page) -match 'Разработчик' }; $text = Read-Page; Shot '18-about'; $about = (Get-Item $Exe).VersionInfo

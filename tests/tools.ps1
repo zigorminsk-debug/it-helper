@@ -102,6 +102,47 @@ Use print; $box = @($data.Packages | Where-Object Maker -eq 'CSL Test'); Want '�
 Use 'print-remove' @{ Packages = @($box[0].Inf, 'oem1.inf /force') }; Want 'файлы удалённого драйвера удалены' (-not (Get-WindowsDriver -Online | Where-Object ProviderName -eq 'CSL Test') -and -not @($data.Packages | Where-Object Maker -eq 'CSL Test')) "$said $bad"
 Stop-Process -Id $fake.Id -Force
 
+'── Обновления'
+$cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $ubr = (Get-ItemProperty $cv).UBR
+Use updates; $x = $data.Open; Want 'обновлённая Windows' ($data.Fresh -and $x.Known -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
+# Старая Windows, Exchange, SharePoint, Office и программы: настоящих на тестовой машине нет
+Set-ItemProperty $cv UBR 1000 -Type DWord; $setup = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup'; $null = New-Item $setup -Force; Set-ItemProperty $setup MsiInstallPath 'C:\ex'; $null = New-Item C:\ex\bin -ItemType Directory -Force
+$sp = "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16"; $null = New-Item "$sp\ISAPI" -ItemType Directory -Force
+Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion("15.2.2562.20")] public class E1 { public static void Main() {} }' -OutputAssembly C:\ex\bin\ExSetup.exe -OutputType ConsoleApplication
+Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion("16.0.10417.20128")] public class S1 { }' -OutputAssembly "$sp\ISAPI\Microsoft.SharePoint.dll"
+$office = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'; $null = New-Item $office -Force; Set-ItemProperty $office VersionToReport '16.0.20326.20100'; Set-ItemProperty $office UpdateChannel 'http://officecdn.microsoft.com/pr/492350f6-3a01-4f97-b9c0-c7c6ddf67d60'
+$apps = @('WinRAR 7.10 (64-bit)', '7.10.0', '7.13'), @('Mozilla Firefox ESR (x64 ru)', '128.2.0', '128.3.1'), @('Notepad++ (64-bit x64)', '8.8.9', ''), @('Adobe Acrobat Reader - Russian', '24.001.30300', '24.001.30362'), @('Microsoft Visual C++ 2015-2022', '14.1', '')
+foreach ($o in $apps) { $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])"; $null = New-Item $k -Force; Set-ItemProperty $k DisplayName $o[0]; Set-ItemProperty $k DisplayVersion $o[1] }
+Use updates; $x = $data.Open; Set-ItemProperty $cv UBR $ubr -Type DWord; $cve = @($x.Cve | Where-Object Open); "        открыто: $($cve.Id -join ', ')"
+Want 'открытые уязвимости Windows и внеплановая заплатка' ($cve.Count -gt 5 -and ($cve | Where-Object Odd) -and $cve[0].By -match '^KB' -and -not $x.Last.Have) "$($x | ConvertTo-Json -Depth 3 -Compress)"
+Want 'Exchange и SharePoint' ($x.Exchange.Open -and $x.Exchange.Kb -and $x.SharePoint.Open -and $x.SharePoint.Need -like '16.0.10417.*' -and @($x.SharePoint.Cve).Count) "$($x.Exchange, $x.SharePoint | ConvertTo-Json -Depth 3 -Compress)"
+Want 'программы' (-not ($apps | Where-Object { $o = $_; $r = $x.Apps | Where-Object Name -eq $o[0]; if ($o[2]) { -not $r.Open -or $r.Need -ne $o[2] } else { $r.Open } }) -and $x.Office.Since) "$($x.Apps, $x.Office | ConvertTo-Json -Depth 3 -Compress)"
+Remove-Item C:\ex, $sp, $setup, $office -Recurse -Force; foreach ($o in $apps) { Remove-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])" }
+
+Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue; Use 'updates-find'; Want 'отключённая служба обновления' ($data.Off -and -not $bad) "$said $bad"
+Use 'updates-find' @{ Enable = $true }; $data.List | ForEach-Object { "        $($_.Title) | $($_.Size) | драйвер: $($_.Driver) | отмечено: $($_.On)" }; Want 'поиск обновлений' ($null -ne $data.List -and -not $data.Off -and -not $bad) "$said $bad"
+$one = @($data.List | Where-Object { -not $_.Driver -and $_.Title -match 'KB4052623|KB2267602|KB890830' })[0]; if ($one) { Use 'updates-install' @{ Ids = @($one.Id) }; Want 'обновление поставлено' ($said -match 'Поставлено: ' -and @($data.Done).Count -eq 1) "$said $bad" }
+Use 'updates-install' @{ Ids = @([guid]::NewGuid().ToString()) }; Want 'обновления больше нет' ($said -match 'больше не предлагает' -and -not $bad) "$said $bad"
+Use 'update-get' @{ Name = $net }; Want 'заплатка с сайта Microsoft' ($said -match '\.NET Framework' -and $said -match 'Скачано: ' -and $said -match 'уже стоит|поставлено' -and -not (Test-Path "$env:windir\Temp\it-csl-KB*")) "$said $bad"
+Use 'update-get' @{ Name = '5143583' }; Want 'заплатка для другой Windows' ($bad -match 'нет KB5143583 для этой Windows') "$said $bad"
+Use 'update-get' @{ Name = 'KB1 & calc' }; Want 'не номер' ($bad -match 'Впишите номер') "$said $bad"
+
+'── Госпорталы'
+Use portals; $by = @{}; foreach ($c in $data.Checks) { $by[$c.Id] = $c; "        $($c.Id): $($c.Ok) | $($c.Text)" }; $data.List | ForEach-Object { "        $($_.Name) | отвечает: $($_.Link) | $($_.Need -join ' ')" }
+Want 'пустой компьютер' (@($data.List).Count -gt 15 -and -not ('csp', 'pcm', 'plugin', 'cert', 'crl', 'client', 'tunnel', 'zone', 'ie', 'time' | Where-Object { $by[$_].Ok -ne $false }) -and $by.hosts.Ok -and -not ($data.List.Need | Where-Object { -not $by[$_] })) "$said $bad"
+$u = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'; foreach ($o in @('03243FCB-0CF4-4C45-A4B3-6D91DE89CF53_is1', 'Avest CSP Bel', '6.3.0.842'), @('AvPCM_nces_is1', 'Персональный менеджер сертификатов', '4.0.6'), @('AvCMXWebP_is1', 'AvCMXWebP', '1.1.12')) { $null = New-Item "$u\$($o[0])" -Force; Set-ItemProperty "$u\$($o[0])" DisplayName $o[1]; Set-ItemProperty "$u\$($o[0])" DisplayVersion $o[2] }
+$ca = New-SelfSignedCertificate -Subject 'CN=Республиканский удостоверяющий центр ГосСУОК' -KeyUsage CertSign, CRLSign -CertStoreLocation Cert:\CurrentUser\My; $null = New-SelfSignedCertificate -Subject 'CN=Иванов Иван Иванович' -Signer $ca -NotAfter (Get-Date).AddDays(20) -CertStoreLocation Cert:\CurrentUser\My; Remove-Item "Cert:\CurrentUser\My\$($ca.Thumbprint)"
+Add-Content "$env:windir\System32\drivers\etc\hosts" "`r`n127.0.0.1 esiful.gov.by"; $null = tzutil /s 'Belarus Standard Time'
+$port = New-Object Net.Sockets.TcpListener ([Net.IPAddress]'127.0.0.1'), 8084; $port.Start(); Use portals; $port.Stop(); $by = @{}; foreach ($c in $data.Checks) { $by[$c.Id] = $c; "        $($c.Id): $($c.Ok) | $($c.Text)" }
+Want 'программы для ЭЦП и их версии' ($by.csp.Ok -and $by.csp.Text -match '6\.3\.0\.842' -and $by.pcm.Ok -eq $false -and $by.pcm.Text -match '4\.0\.6' -and $by.plugin.Ok -and $by.plugin.Text -match 'есть новее' -and $by.client.Ok) "$($data.Checks | ConvertTo-Json -Compress)"
+Want 'сертификат, пояс и hosts' ($by.cert.Ok -and $by.cert.Text -match 'Иванов.*осталось дней: \d+' -and $by.time.Ok -and $by.hosts.Ok -eq $false) "$($data.Checks | ConvertTo-Json -Compress)"
+Use 'portal-zone'; $by = @{}; foreach ($c in $data.Checks) { $by[$c.Id] = $c }; $zone = powershell -NoProfile -Command '[Security.Policy.Zone]::CreateFromUrl(''https://www.vat.gov.by/'').SecurityZone, [Security.Policy.Zone]::CreateFromUrl(''http://e-respondent.belstat.gov.by/'').SecurityZone, [Security.Policy.Zone]::CreateFromUrl(''https://example.com/'').SecurityZone'; Want 'надёжные узлы' ($by.zone.Ok -and "$zone" -eq 'Trusted Trusted Internet') "$zone $said $bad"
+Use 'portal-ie' @{ On = $true }; $by = @{}; foreach ($c in $data.Checks) { $by[$c.Id] = $c }; Want 'режим IE включён' ($by.ie.Ok -and $data.Mode) "$($by.ie | ConvertTo-Json -Compress) $said $bad"
+Use 'portal-ie' @{ On = $false }; $by = @{}; foreach ($c in $data.Checks) { $by[$c.Id] = $c }; Want 'режим IE убран' ($by.ie.Ok -eq $false -and -not $data.Mode -and -not (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -ErrorAction SilentlyContinue).InternetExplorerIntegrationSiteList) "$said $bad"
+$edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; if (-not (Test-Path $edge)) { $null = New-Item $edge -Force }; Set-ItemProperty $edge InternetExplorerIntegrationSiteList 'file:///C:/company.xml'; Use 'portal-ie' @{ On = $true }; Want 'список компании не тронут' ($bad -match 'задан политикой компании' -and (Get-ItemProperty $edge).InternetExplorerIntegrationSiteList -eq 'file:///C:/company.xml') "$said $bad"; Remove-ItemProperty $edge InternetExplorerIntegrationSiteList
+Use 'portal-lna'; Use 'portal-lna'; $i = Get-Item "$edge\LocalNetworkAccessAllowedForUrls"; $list = @($i.GetValueNames() | ForEach-Object { $i.GetValue($_) }); Want 'доступ к локальной сети' ('https://account.gov.by' -in $list -and @($list | Select-Object -Unique).Count -eq $list.Count) "$($list -join ' ') $said $bad"
+Use 'portal-crl'; $by = @{}; foreach ($c in $data.Checks) { $by[$c.Id] = $c }; Want 'списки отозванных сертификатов' ($bad -match 'nces\.by недоступен' -or ($said -match 'ruc\.crl импортирован, действует до' -and $by.crl.Ok)) "$($by.crl | ConvertTo-Json -Compress) $said $bad"
+
 '── Сеть'
 Use 'net-host' @{ Name = 'https://github.com/zigorminsk-debug' }; Want 'сайт' ($said -match 'DNS: \d' -and $said -match 'Открыты порты: .*443 \(сайт HTTPS\)' -and $said -match 'Сертификат на порту 443: .*действует ещё \d+ дн') "$said $bad"
 Use 'net-host' @{ Name = 'localhost:5985' }; Want 'порт' ($said -match 'Открыты порты: 5985 \(ваш порт\)|Порт 5985 закрыт') "$said $bad"

@@ -786,11 +786,10 @@ function Set-Table([string]$Script, [string]$Table) {   # вписать таб�
     $Script.Substring(0, $i + 1) + "`$Threats = '" + [regex]::Replace($Table, "[^\x20-\x7E]|'", { '\u{0:x4}' -f [int][char]$args[0].Value }) + "'" + $Script.Substring($j)
 }
 
-function Test-Fixed([string]$Have, [string]$Fixed) {
-    # У программы может быть несколько веток, и каждую закрывает своя версия: «128.3.1 131.0.2». Сравниваем с самой похожей, а если такой нет — с последней.
-    if ($Have -notmatch '\d+(\.\d+){1,3}') { return $true }; $v = [version]$Matches[0]; $p = $Matches[0] -split '\.' | ForEach-Object { [int]$_ }
-    $best = $Fixed -split '\s+' | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt @($p).Count -and [int]$x -eq @($p)[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
-    $v -ge [version]$best
+function Get-Safe([string]$Have, [string]$Fixed) {
+    # С какой версии программа безопасна. У веток она своя, «128.3.1 131.0.2»: берём самую похожую на ту, что стоит, а если такой нет — последнюю.
+    $p = @($Have -split '[^\d]+' | Where-Object { $_ } | ForEach-Object { [long]$_ })
+    $Fixed -split '\s+' | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt $p.Count -and [long]$x -eq $p[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
 }
 
 function Get-Exposure($T) {
@@ -810,7 +809,7 @@ function Get-Exposure($T) {
 
     # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
     $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
-    $files = Get-ChildItem "$env:windir\Microsoft.NET\Framework*\v4.0.30319\*" -Include 'System*.dll', 'webengine4.dll', 'clr*.dll', 'mscor*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -ge 6) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } | Sort-Object | Select-Object -Last 1
+    $files = Get-ChildItem "$env:windir\Microsoft.NET\Framework*\v4.0.30319\*" -Include 'System*.dll', 'webengine4.dll', 'clr*.dll', 'mscor*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -in 6, 7, 8) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } | Sort-Object | Select-Object -Last 1
     $full = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release; $kind = if ($full -ge 533320) { '4.8.1' } elseif ($full -ge 528040) { '4.8' } else { '4.7.2' }
     $rows = @($T.Net | Where-Object { $_.P -match "^$name`$" -and ($_.N -eq $kind -or ($kind -eq '4.7.2' -and $_.N -match '4\.7')) -and $files -and $_.V -eq "$($files.Major).$($files.Minor)" } | Sort-Object U)
     if ($rows) { $r = $rows[-1]; $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $r.K; Day = $r.D; Open = $files.Build -lt $r.U; Cve = @($rows | Where-Object { $files.Build -lt $_.U } | ForEach-Object C | Select-Object -Unique) } }
@@ -833,13 +832,13 @@ function Get-Exposure($T) {
     $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'; $gone = @{}
     $have = @(Get-ItemProperty (@("HKLM:\SOFTWARE\$u", "HKLM:\SOFTWARE\WOW6432Node\$u") + @(Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object PSChildName -match '^S-1-5-21-[\d-]+$' | ForEach-Object { "Registry::$($_.Name)\SOFTWARE\$u" })) -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayVersion } | ForEach-Object { [pscustomobject]@{ Name = "$($_.DisplayName)"; Version = "$($_.DisplayVersion)" } })
     foreach ($s in Get-CimInstance Win32_Service | Where-Object PathName -match '\\httpd\.exe') { if ($s.PathName -match '^"?(.+?\\httpd\.exe)') { $f = Get-Item -LiteralPath $Matches[1] -ErrorAction SilentlyContinue; if ($f) { $have += [pscustomobject]@{ Name = 'Apache HTTP Server'; Version = "$($f.VersionInfo.ProductVersion)" } } } }
-    $php = @("$env:SystemDrive\php*\php.exe", "$env:SystemDrive\xampp\php\php.exe", "$env:ProgramFiles\PHP\*\php.exe", "${env:ProgramFiles(x86)}\PHP\*\php.exe") + @(Select-String 'fullPath="([^"]+)\\php-cgi\.exe"' "$env:windir\System32\inetsrv\config\applicationHost.config" -AllMatches -ErrorAction SilentlyContinue | ForEach-Object Matches | ForEach-Object { "$([Environment]::ExpandEnvironmentVariables($_.Groups[1].Value))\php.exe" })
+    $php = @("$env:SystemDrive\php*\php.exe", "$env:SystemDrive\xampp\php\php.exe", "$env:ProgramFiles\PHP\*\php.exe", "${env:ProgramFiles(x86)}\PHP\*\php.exe") + @(Get-Content "$env:windir\System32\inetsrv\config\applicationHost.config" -ErrorAction SilentlyContinue | Select-String 'fullPath="([^"]+)\\php-cgi\.exe"' -AllMatches | ForEach-Object Matches | ForEach-Object { "$([Environment]::ExpandEnvironmentVariables($_.Groups[1].Value))\php.exe" })
     foreach ($f in Get-Item $php -ErrorAction SilentlyContinue | Sort-Object FullName -Unique) { $have += [pscustomobject]@{ Name = 'PHP'; Version = "$($f.VersionInfo.ProductVersion)" } }
     $list = @($AppFixes | Select-Object name, match, fixed, cve, url); if ($T.Edge) { $list += [pscustomobject]@{ name = 'Microsoft Edge'; match = '^Microsoft Edge$'; fixed = $T.Edge.V -join ' '; cve = @($T.Edge)[0].C; url = 'https://www.microsoft.com/edge/business/download' } }
     $out.Apps = @(foreach ($a in $list) {
         foreach ($h in $have | Where-Object { $_.Name -match $a.match -and -not $gone["$($_.Name)|$($_.Version)"] }) {
             $gone["$($h.Name)|$($h.Version)"] = 1; $late = @($T.New | Where-Object N -eq $a.name)
-            [ordered]@{ Name = $h.Name; Have = $h.Version; Need = $a.fixed -replace ' ', ' или '; Cve = $a.cve; Url = $a.url; Open = -not (Test-Fixed $h.Version $a.fixed); New = @($late | ForEach-Object C) }
+            $need = Get-Safe $h.Version $a.fixed; [ordered]@{ Name = $h.Name; Have = $h.Version; Need = $need; Cve = $a.cve; Url = $a.url; Open = $h.Version -match '\d+(\.\d+){1,3}' -and [version]$Matches[0] -lt [version]$need; New = @($late | ForEach-Object C) }
         }
     })
 
@@ -1381,7 +1380,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $x = $state.open = Get-Exposure $t.T; $web = [bool](Get-Service W3SVC -ErrorAction SilentlyContinue)
         if (-not $x.Known) { throw "для сборки $($os.BuildNumber) Microsoft заплаток не выпускает" }
         $open = @($x.Cve | Where-Object Open); $boot = 'Перезагрузите компьютер: до перезагрузки защиты нет.'
-        $get = { param($Kb) if ($state.wsus) { "Обновления идут через WSUS: одобрите $Kb там." }; "Windows его не предлагает: скачайте $Kb с сайта Microsoft, ссылка ниже. Там же видно, какой файл для этой Windows." }
+        $get = { param($Kb) if ($state.wsus) { "Обновления идут через WSUS: одобрите $Kb там." }; "Windows не предлагает $($Kb): вкладка «Обновления» в IT CSL Helper на этом компьютере скачает нужный файл с сайта Microsoft и поставит. Вручную то же самое — по ссылке ниже." }
         if ($open) {
             $hot = $open | Where-Object { -not $_.Note -and ($_.Odd -or [double]$_.Score -ge 9 -or [datetime]$_.Day -lt $now.AddDays(-30)) }   # срочно: Microsoft не стала ждать планового вторника, дыра опаснее 9 баллов или ей больше месяца
             Found @{ key = 'cve'; level = $(if ($hot) { 'crit' } else { 'warn' }); title = "Не закрыты уязвимости, которыми уже пользуются: $($open.Count)"; url = "https://www.catalog.update.microsoft.com/Search.aspx?q=$($x.Last.Kb)"
@@ -1398,7 +1397,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $n = $x.Exchange
         if ($n.Open) {
             Found @{ key = 'cve-exchange'; level = 'crit'; title = 'Exchange Server: не закрыты уязвимости, которыми уже пользуются'; url = 'https://learn.microsoft.com/en-us/exchange/new-features/build-numbers-and-release-dates'
-                seen = "Версия $($n.Have), заплатка $($n.Kb) от $(Day $n.Day)", ($n.Cve -join ', '); why = 'Почтовый сервер виден из интернета, и через него попадают во всю сеть.'; fix = "Поставьте $($n.Kb) из командной строки администратора.", 'После установки прогоните Exchange HealthChecker с сайта Microsoft: он назовёт оставшиеся шаги.' }
+                seen = "Версия $($n.Have), заплатка $($n.Kb) от $(Day $n.Day)", ($n.Cve -join ', '); why = 'Почтовый сервер виден из интернета, и через него попадают во всю сеть.'; fix = "Поставьте $($n.Kb) или более новое, из командной строки администратора.", 'После установки прогоните Exchange HealthChecker с сайта Microsoft: он назовёт оставшиеся шаги.' }
         }
         $s = $x.SharePoint
         if ($s.Open) {

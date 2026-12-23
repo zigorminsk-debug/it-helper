@@ -146,9 +146,237 @@ function Get-Print {
 
 function Restart-Spooler { Restart-Service Spooler -Force; $null = (Get-Service Spooler).WaitForStatus('Running', '0:0:20'); Start-Sleep 1 }
 
+# ═══ ОБНОВЛЕНИЯ ═══
+
+function Test-Restart { [bool](@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') | Where-Object { Test-Path $_ }) }
+function Get-Code([int]$Code) { $x = '0x{0:x8}' -f $Code; "ошибка $x. $($UpdateFix[$x])".Trim() }
+
+function Find-Updates([string]$From) {   # microsoft — спросить сайт Microsoft мимо сервера WSUS, иначе источник, который задан на компьютере
+    $s = New-Object -ComObject Microsoft.Update.Session; $s.ClientApplicationID = 'IT CSL Helper'; $q = $s.CreateUpdateSearcher(); if ($From -eq 'microsoft') { $q.ServerSelection = 2 }
+    try { $r = $q.Search('IsInstalled=0 and IsHidden=0') } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; throw "Windows не смогла найти обновления: $(Get-Code $e.HResult)" }
+    [pscustomobject]@{ Session = $s; List = @($r.Updates | ForEach-Object { $_ }) }
+}
+
+function Save-Web([string]$Url, [string]$File, [double]$From, [double]$Share) {   # From и Share — какую часть полосы занимает этот файл
+    $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = 60000; $q.UserAgent = 'it-csl-helper'; if ($q.Proxy) { $q.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
+    $r = $q.GetResponse(); $in = $r.GetResponseStream(); $out = [IO.File]::Create($File); $buffer = New-Object byte[] 1MB; $sum = 0; $last = -1
+    try { while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) { $out.Write($buffer, 0, $n); $sum += $n; $now = [int](100 * $sum / [math]::Max(1, $r.ContentLength)); if ($now -ne $last) { $last = $now; Send @{ Part = $From + $Share * $now / 100 } } } } finally { $out.Close(); $r.Close() }
+    if ($r.ContentLength -gt 0 -and $sum -ne $r.ContentLength) { throw "Файл скачался не весь: $(Format-Size $sum) из $(Format-Size $r.ContentLength)" }
+}
+
+function Find-Package([string]$Kb) {
+    # Каталог Центра обновления: файлы одного обновления для всех Windows сразу. Выбираем тот, что для этой.
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $cpu = switch -Regex ("$env:PROCESSOR_ARCHITEW6432 $env:PROCESSOR_ARCHITECTURE") { 'ARM64' { 'arm64'; break } '64' { 'x64'; break } default { 'x86' } }
+    $mine = if ("$($cv.InstallationType)" -eq 'Client') { "Windows 1\d,? version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })\b" } else { switch ([int]$cv.CurrentBuildNumber) { 20348 { 'operating system,? version 21H2' } 25398 { 'operating system,? version 23H2' } 26100 { 'operating system,? version 24H2' } 17763 { 'Windows Server 2019' } 14393 { 'Windows Server 2016' } 9600 { 'Windows Server 2012 R2' } default { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}).*$', '$1(?! R2)' } } }
+    $all = @([regex]::Matches((Get-Web "https://www.catalog.update.microsoft.com/Search.aspx?q=$Kb"), "(?s)id=.?([0-9a-f-]{36})_link.*?>\s*(.*?)\s*</a>") | ForEach-Object { [pscustomobject]@{ Id = $_.Groups[1].Value; Title = [Net.WebUtility]::HtmlDecode($_.Groups[2].Value) } })
+    if (-not $all) { throw "В Каталоге Центра обновления $Kb нет" }
+    $one = $all | Where-Object { $_.Title -match $mine -and $_.Title -match "\b$cpu\b" } | Select-Object -First 1
+    if (-not $one) { throw "В Каталоге нет $Kb для этой Windows. Есть: $(($all.Title | Select-Object -First 6) -join '; ')" }
+    $ask = '[{"size":0,"languages":"","uidInfo":"ID","updateID":"ID"}]' -replace 'ID', $one.Id; $page = Get-Web 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' "updateIDs=$([uri]::EscapeDataString($ask))"
+    $files = @([regex]::Matches($page, "\.url\s*=\s*'(https?://[\w.-]+\.(?:microsoft|windowsupdate)\.com/[^']+\.(?:msu|cab))'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    if (-not $files) { throw "Каталог не дал ссылок на файлы $Kb" }
+    [pscustomobject]@{ Title = $one.Title; Files = @($files | Where-Object { $_ -notmatch "$($Kb.Substring(2))" }) + @($files | Where-Object { $_ -match "$($Kb.Substring(2))" }) }   # нужное — последним: перед ним в списке бывает обязательное промежуточное
+}
+
+# ═══ ГОСПОРТАЛЫ ═══ Сначала программы и настройки, потом портал за порталом: чего не хватает именно ему. Кому что нужно, перечислено в need, сами проверки — в Get-Portals.
+
+$Portals = @'
+host;name;need
+lkfl.portal.nalog.gov.by;МНС, личный кабинет плательщика;client lna
+vat.gov.by;ЭСЧФ, счета-фактуры;plugin zone ie boot
+lk-portal2.ssf.gov.by;ФСЗН, личный кабинет;tunnel
+e-respondent.belstat.gov.by;Белстат, е-Респондент;plugin zone ie
+reporting.bgs.by:147;Белгосстрах, отчётность;bgs
+account.gov.by;Е-Паслуга, единый портал;client lna hosts
+egr.gov.by;ЕГР, регистрация бизнеса;client lna
+gsz.gov.by;Служба занятости;client lna
+cpd.by;Центр защиты персональных данных;client lna
+securities.minfin.gov.by;Минфин, ценные бумаги;client lna
+support.skno.by:1445;СКНО, кассовое оборудование;plugin zone ie
+ilegal.raschet.by;ЕРИП «Расчёт», кабинет организации;tunnel
+rvd.nbrb.by;Нацбанк, валютные договоры;tunnel
+mail.npas.belpost.by;Белпочта, НПАС;tunnel
+goszakupki.by;Госзакупки;ncm
+zakupki.butb.by;БУТБ, закупки;butb
+icetrade.by;Закупки, icetrade.by;zone
+edo.bcse.by;Валютно-фондовая биржа, документы;zone ie
+epfr.gov.by;Портал финансового рынка;avcrypt
+'@ | ConvertFrom-Csv -Delimiter ';'
+$ActiveX = '1001', '1004', '1200', '1201', '1208', '1209', '120A', '120B', '1405', '2000', '2201'   # все пункты «Элементы ActiveX и модули подключения», кроме фильтрации 2702
+$Lists = 'kuc', 'kuc1', 'kuc2', 'ruc', 'ruc2', 'ruc3', 'cas_ruc', 'cas_ruc2', 'cas_ruc3'   # списки отозванных сертификатов ГосСУОК
+$EdgeKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; $SiteFile = "$env:ProgramData\it-csl-helper\ie-mode.xml"
+
+function Get-Hosts([string]$Need) { @($Portals | Where-Object { $Need -in ($_.need -split ' ') } | ForEach-Object { $_.host -replace ':.*' }) }
+function Test-Trusted([string]$Hive, [string]$Name) {   # адрес в зоне надёжных узлов этого пользователя
+    $p = $Name.Split('.'); $set = "$Hive\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains"
+    foreach ($i in 0..($p.Count - 2)) {
+        $d = $p[$i..($p.Count - 1)] -join '.'; $k = Get-Item "$set\$d" -ErrorAction SilentlyContinue; if ($k -and 2 -in @($k.GetValueNames() | ForEach-Object { $k.GetValue($_) })) { return $true }
+        if ($i) { $k = Get-Item "$set\$d\$($p[0..($i - 1)] -join '.')" -ErrorAction SilentlyContinue; if ($k -and 2 -in @($k.GetValueNames() | ForEach-Object { $k.GetValue($_) })) { return $true } }
+    }
+    foreach ($r in 'HKLM:', $Hive) { $k = Get-Item "$r\Software\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMapKey" -ErrorAction SilentlyContinue; if ($k) { foreach ($n in $k.GetValueNames()) { if ("$($k.GetValue($n))" -eq '2' -and $Name -like "*$($n -replace '^\w+://' -replace '^\*\.' -replace '[:/].*')") { return $true } } } }
+    $false
+}
+function Read-Store([string]$Hive, [string]$Store, [string]$Folder) {
+    # Сертификаты и списки отзыва. Чужое хранилище Windows не покажет, а файлы и реестр читаются: личные сертификаты лежат в профиле, остальное в реестре.
+    $blobs = @(Get-ChildItem "$Hive\Software\Microsoft\SystemCertificates\$Store" -ErrorAction SilentlyContinue | ForEach-Object { , [byte[]]$_.GetValue('Blob') }) + @(if ($Folder) { Get-ChildItem "$Folder\AppData\Roaming\Microsoft\SystemCertificates\$Store" -File -Force -ErrorAction SilentlyContinue | ForEach-Object { , [IO.File]::ReadAllBytes($_.FullName) } })
+    foreach ($b in $blobs) {   # записи подряд: вид, флаги, длина, содержимое. Вид 32 — сертификат, 33 — список отзыва
+        $i = 0; while ($b -and $i + 12 -le $b.Length) { $id = [BitConverter]::ToInt32($b, $i); $n = [BitConverter]::ToInt32($b, $i + 8); if ($n -lt 0) { break }; if ($id -in 32, 33 -and $i + 12 + $n -le $b.Length) { , [byte[]]$b[($i + 12)..($i + 11 + $n)] }; $i += 12 + $n }
+    }
+}
+function Read-CrlEnd([byte[]]$Raw) {   # до какого числа действует список отзыва: вторая дата в начале файла
+    $m = [regex]::Matches([Text.Encoding]::GetEncoding(28591).GetString($Raw, 0, [math]::Min(1500, $Raw.Length)), '\x17\x0D(\d{12})Z')
+    if ($m.Count -ge 2) { [datetime]::ParseExact($m[1].Groups[1].Value, 'yyMMddHHmmss', [Globalization.CultureInfo]::InvariantCulture) }
+}
+function Get-SiteList { "$((Get-ItemProperty $EdgeKey -ErrorAction SilentlyContinue).InternetExplorerIntegrationSiteList)" }
+
+function Get-Portals {
+    $who = Get-Person; $hive = $who.Hive; $rows = New-Object Collections.Generic.List[object]; $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'; $good = @{}
+    # Ok: да, нет или $null, когда портал заработает и так. Do — инструмент, который это исправит.
+    $add = { param($Id, $Name, $Ok, $Text, $Fix, $Url, $Do) $good[$Id] = $Ok; $rows.Add([ordered]@{ Id = $Id; Name = $Name; Ok = $Ok; Text = $Text; Fix = "$Fix"; Url = "$Url"; Do = "$Do" }) }
+    $soft = 'https://nces.by/pki/info/software/'; $new = 'Удостоверяющий центр раздаёт программы одним архивом AvPKISetup.'
+
+    Step 'Ищу программы для ЭЦП'
+    $have = @(Get-ItemProperty "HKLM:\SOFTWARE\$u", "HKLM:\SOFTWARE\WOW6432Node\$u", "$hive\SOFTWARE\$u" -ErrorAction SilentlyContinue | Where-Object DisplayName)
+    $app = { param($Id, $Name, $Key, $Match, $Least, $Last, $Fix)
+        $x = $have | Where-Object { $_.PSChildName -match $Key -or $_.DisplayName -match $Match } | Sort-Object { if ("$($_.DisplayVersion)" -match '^\d+(\.\d+){1,3}$') { [version]$_.DisplayVersion } } | Select-Object -Last 1
+        $v = if ($x -and "$($x.DisplayVersion)" -match '\d+(\.\d+){1,3}') { [version]$Matches[0] }; $old = $v -and $v -lt [version]$Least
+        & $add $Id $Name ([bool]$x -and -not $old) $(if (-not $x) { 'не найден' } elseif ($old) { "версия $v, порталам нужна от $Least" } elseif ($v -and $v -lt [version]$Last) { "версия $v, есть новее: $Last" } else { "версия $v" }) $(if (-not $x -or $old) { $Fix }) $(if (-not $x -or $old) { $soft }) }
+    & $app 'csp' 'Криптопровайдер Avest CSP' '^03243FCB-0CF4-4C45-A4B3-6D91DE89CF53' 'Avest CSP|AvCSP' '6.3.0.813' '6.3.0.842' "Без него ключ ЭЦП не прочитать. $new"
+    & $app 'pcm' 'Менеджер сертификатов' '^AvPCM' 'Персональный менеджер сертификатов|AvPCM' '5.0.3' '6.1.0.1174' $new
+    & $app 'plugin' 'Плагин браузера AvCMXWebP' '^AvCMXWebP' 'AvCMXWebP' '1.1.10' '1.1.20' "Через него сайт обращается к ключу. $new"
+
+    Step 'Проверяю сертификаты'; $now = Get-Date
+    $mine = @(foreach ($b in @(Read-Store $hive 'My\Certificates' "$((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($who.Sid)" -ErrorAction SilentlyContinue).ProfileImagePath)") + @(Read-Store 'HKLM:' 'My\Certificates')) { try { $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $b); if ("$($c.Issuer) $($c.Subject)" -match 'ГосСУОК|НЦЭУ|удостоверяющий центр') { $c } } catch { } }) | Sort-Object NotAfter -Descending
+    $c = $mine | Select-Object -First 1; $left = if ($c) { [int][math]::Floor(($c.NotAfter - $now).TotalDays) }
+    & $add 'cert' 'Личный сертификат' ([bool]$c -and $left -ge 0) $(if (-not $c) { 'в Windows не импортирован' } elseif ($left -lt 0) { "просрочен $('{0:dd.MM.yyyy}' -f $c.NotAfter): $($c.GetNameInfo('SimpleName', $false))" } else { "$($c.GetNameInfo('SimpleName', $false)), до $('{0:dd.MM.yyyy}' -f $c.NotAfter)$(if ($left -lt 30) { ", осталось дней: $left. Продлите заранее, это можно сделать по сети, пока он действует" })" }) $(if (-not $c) { 'Откройте менеджер сертификатов и импортируйте файл .p7b, который выдали вместе с ключом. Ключ должен быть вставлен.' } elseif ($left -lt 0) { 'Получите новый сертификат в удостоверяющем центре: по просроченному ни один портал не пустит.' })
+    $crl = @(foreach ($b in @(Read-Store $hive 'CA\CRLs') + @(Read-Store 'HKLM:' 'CA\CRLs')) { if ([Text.Encoding]::UTF8.GetString($b, 0, [math]::Min(1500, $b.Length)) -match 'Республиканский') { Read-CrlEnd $b } }) | Sort-Object | Select-Object -Last 1
+    & $add 'crl' 'Списки отозванных сертификатов' ([bool]$crl -and $crl -gt $now) $(if (-not $crl) { 'не импортированы' } elseif ($crl -lt $now) { "просрочены $('{0:dd.MM.yyyy}' -f $crl)" } else { "действуют до $('{0:dd.MM.yyyy}' -f $crl)" }) $(if (-not $crl -or $crl -lt $now) { 'Их выпускают каждый месяц, без свежего списка подпись не проходит проверку. Программа скачает их с nces.by и импортирует.' }) '' 'portal-crl'
+
+    Step 'Проверяю программы, которые связывают портал с ключом'
+    $dead = @(Get-DeadPorts '127.0.0.1:8084', '127.0.0.1:10224' 700); $nt = @("$env:SystemDrive\NTClientSoftware", "$env:ProgramFiles\NTClientSoftware", "$env:SystemDrive\Users\*\AppData\Local\NTClientSoftware") | Where-Object { Test-Path $_ }
+    & $add 'client' 'Клиентская программа НЦЭУ, NTClientSoftware' ('127.0.0.1:8084' -notin $dead) $(if ('127.0.0.1:8084' -notin $dead) { 'работает' } elseif ($nt) { 'стоит, но не запущена' } else { 'не найдена' }) $(if ('127.0.0.1:8084' -notin $dead) { } elseif ($nt) { 'Запустите её ярлыком на рабочем столе. После каждой перезагрузки её запускают снова.' } else { 'Скачайте её с сайта НЦЭУ и запускайте перед входом на портал.' }) $(if (-not $nt) { 'https://nces.by/service/po/' })
+    $tun = $have | Where-Object { $_.PSChildName -match '30183B87-98B7-4862-9B12-7A5ACEE42F2F' -or $_.DisplayName -match 'AvTunProxy' } | Select-Object -First 1; $run = '127.0.0.1:10224' -notin $dead; $pac = "$((Get-ItemProperty "$hive\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue).AutoConfigURL)"
+    & $add 'tunnel' 'Защищённый канал AvTunProxy' ($run -and $pac -match '127\.0\.0\.1:10224') $(if ($run -and $pac -match '127\.0\.0\.1:10224') { "работает, версия $($tun.DisplayVersion)" } elseif ($run) { 'работает, но браузер о нём не знает' } elseif ($tun) { 'стоит, но не запущен' } else { 'не найден' }) $(if ($run -and $pac -match '127\.0\.0\.1:10224') { } elseif ($run) { 'Закройте AvTunProxy и откройте снова: он сам впишет себя в настройки прокси. Настройки прокси, заданные политикой, он изменить не может.' } elseif ($tun) { 'Запустите его раньше браузера.' } else { 'Поставьте его с сайта разработчика и запускайте раньше браузера.' }) $(if (-not $tun) { 'https://avtunproxy.by/' })
+
+    Step 'Проверяю настройки браузера'
+    $z = "$hive\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\2"; $set = Get-ItemProperty $z -ErrorAction SilentlyContinue; $far = @(Get-Hosts zone | Where-Object { -not (Test-Trusted $hive $_) }); $shut = @($ActiveX | Where-Object { $null -eq $set.$_ -or $set.$_ -ne 0 })
+    $why = @($(if ($far) { "не в надёжных узлах: $($far -join ', ')" }), $(if ([int]$set.Flags -band 4) { 'для надёжных узлов включена проверка https' }), $(if ($shut) { "для надёжных узлов ограничены элементы ActiveX: $($shut.Count) из $($ActiveX.Count)" }) | Where-Object { $_ })
+    & $add 'zone' 'Надёжные узлы и ActiveX' (-not $why) $(if ($why) { $why -join '; ' } else { 'настроены' }) $(if ($why) { 'Программа добавит эти порталы в надёжные узлы, снимет проверку https и разрешит в этой зоне ActiveX. На остальные сайты это не действует.' }) '' 'portal-zone'
+    $pol = Get-ItemProperty $EdgeKey -ErrorAction SilentlyContinue; $file = Get-SiteList; $text = ''; if ($file) { try { $text = if ($file -match '^https?:') { Get-Web $file } else { [IO.File]::ReadAllText(([uri]$file).LocalPath) } } catch { } }
+    $own = @(foreach ($f in Get-ChildItem "$env:SystemDrive\Users\*\AppData\Local\Microsoft\Edge\User Data\*\Preferences" -ErrorAction SilentlyContinue) { try { ([IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json).dual_engine.user_list_data_1.PSObject.Properties.Name } catch { } }) -join ' '
+    $far = @(Get-Hosts ie | Where-Object { -not ($pol.InternetExplorerIntegrationLevel -eq 1 -and $text -match [regex]::Escape($_)) }); $hand = @($far | Where-Object { $own -match [regex]::Escape($_) }); $far = @($far | Where-Object { $_ -notin $hand })
+    $theirs = $file -and $file -notlike '*it-csl-helper*'
+    & $add 'ie' 'Режим Internet Explorer в Edge' (-not $far) $(if ($far) { "не включён для $($far -join ', ')" } elseif ($hand) { 'включён вручную: через 30 дней Edge забудет адрес' } else { 'включён' }) $(if ($far -and $theirs) { "Список сайтов задан политикой компании, $file. Допишите эти адреса туда." } elseif ($far) { 'Программа включит его для этих порталов политикой: она не истекает. После этого Edge нужно закрыть и открыть снова.' }) '' $(if (-not $theirs) { 'portal-ie' })
+    $ask = @(foreach ($k in $EdgeKey, 'HKLM:\SOFTWARE\Policies\Google\Chrome') { $i = Get-Item "$k\LocalNetworkAccessAllowedForUrls" -ErrorAction SilentlyContinue; if ($i) { $i.GetValueNames() | ForEach-Object { $i.GetValue($_) } } }) -join ' '; $far = @(Get-Hosts lna | Where-Object { $ask -notmatch [regex]::Escape($_) })
+    & $add 'lna' 'Доступ порталов к программе на компьютере' $(if ($far) { $null } else { $true }) $(if ($far) { 'браузер спросит разрешения сам' } else { 'разрешён' }) $(if ($far) { 'На вопрос «Доступ к локальной сети» ответьте «Разрешить». Чтобы Edge и Chrome не спрашивали, программа разрешит это порталам политикой.' }) '' 'portal-lna'
+
+    $zone = [TimeZoneInfo]::Local; & $add 'time' 'Часовой пояс' ($zone.BaseUtcOffset.TotalHours -eq 3) $zone.DisplayName $(if ($zone.BaseUtcOffset.TotalHours -ne 3) { 'Поставьте «(UTC+03:00) Минск»: `tzutil /s "Belarus Standard Time"`. Иначе время подписи неверное, и портал её не примет.' })
+    $lines = @(Get-Content "$env:windir\System32\drivers\etc\hosts" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*[\d.:a-f]+\s+.*\.(gov|butb)\.by' }); $bad = @($lines | Where-Object { $_ -match 'esiful\.gov\.by' })
+    if ($lines -match '127\.0\.0\.1.*\.gov\.by' -and (Get-DeadPorts '127.0.0.1:443' 700)) { $bad += @($lines | Where-Object { $_ -match '127\.0\.0\.1.*\.gov\.by' }) }   # строки программы GsecTLS: пока она не работает, портала для компьютера нет
+    & $add 'hosts' 'Файл hosts' (-not $bad) $(if ($bad) { "мешает строка: $(($bad | Select-Object -Unique) -join '; ')" } else { 'лишних строк нет' }) $(if ($bad) { 'Запустите GsecTLS, если вы ей пользуетесь. Если нет, откройте `C:\Windows\System32\drivers\etc\hosts` от имени администратора и удалите эту строку.' })
+    $safe = try { Confirm-SecureBootUEFI -ErrorAction Stop } catch { $false }
+    & $add 'boot' 'Secure Boot и криптопровайдер' $(if ($safe) { $null } else { $true }) $(if ($safe) { 'Secure Boot включён' } else { 'не мешает' }) $(if ($safe) { 'Если ЭСЧФ не видит ключ, а остальное настроено, инструкция портала советует выключить Secure Boot в BIOS. Это ослабит защиту компьютера, решать вам.' })
+    $own = Get-Process | ForEach-Object ProcessName
+    & $add 'butb' 'Программа БУТБ, miniHttpServer' ('miniHttpServer' -in $own -or [bool]($own -like 'miniHttpServer*')) $(if ($own -like 'miniHttpServer*') { 'работает' } else { 'не запущена' }) $(if (-not ($own -like 'miniHttpServer*')) { 'Скачайте её на портале закупок и запускайте перед входом.' }) 'https://zakupki.butb.by/'
+    $s = Get-Service '*AvCrypt*' -ErrorAction SilentlyContinue | Select-Object -First 1; & $add 'avcrypt' 'Служба AvCrypt' ("$($s.Status)" -eq 'Running') $(if (-not $s) { 'не установлена' } elseif ("$($s.Status)" -eq 'Running') { 'работает' } else { 'остановлена' }) $(if ("$($s.Status)" -ne 'Running') { 'Поставьте её с портала финансового рынка.' }) 'https://epfr.gov.by/'
+    $x = $have | Where-Object DisplayName -match 'NCM|Crypto ?Plugin' | Select-Object -First 1; & $add 'ncm' 'Плагин NCM Crypto Plugin' ([bool]$x) $(if ($x) { "$($x.DisplayName) $($x.DisplayVersion)" } else { 'не найден' }) $(if (-not $x) { 'Портал сам проверит браузер и предложит плагин на своей странице.' }) 'https://goszakupki.by/browsertest'
+    & $add 'bgs' 'Программа Белгосстраха' $null 'проверить отсюда нельзя' 'Отчёты сдают через программу, которую портал предлагает скачать после входа.' 'https://reporting.bgs.by:147/'
+
+    Step 'Проверяю связь с порталами'
+    $dead = @(Get-DeadPorts ($Portals | ForEach-Object { $h = $_.host; if ($h -match ':') { $h } else { "${h}:443" } }) 4000)
+    $list = foreach ($p in $Portals) { $at = if ($p.host -match ':') { $p.host } else { "$($p.host):443" }; [ordered]@{ Name = $p.name; Url = "https://$($p.host)/"; Link = $at -notin $dead; Need = @('csp', 'pcm', 'cert', 'crl', 'time') + $p.need.Split(' ') } }
+    [ordered]@{ Who = $who.Name; Me = $who.Me; List = @($list); Checks = $rows; Mode = $file -like '*it-csl-helper*' }
+}
+
 # ═══ ИНСТРУМЕНТЫ ═══ Имя, код. На странице они перечислены в app.html, в TOOLS: допишите и туда.
 
 $Tools = @{
+    'updates' = {
+        Step 'Скачиваю таблицу уязвимостей с сайта Microsoft'; $t = Get-Table; Step 'Сверяю с этим компьютером'; $x = Get-Exposure $t.T; $os = Get-CimInstance Win32_OperatingSystem
+        Send @{ Data = [ordered]@{ System = "$($os.Caption) $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion)".Trim(); Fresh = $t.Fresh; Why = $t.Why; Open = $x; Restart = Test-Restart
+            Wsus = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue).WUServer)" } }
+    }
+    'updates-find' = {   # From — см. Find-Updates, Enable — включить отключённую службу
+        if ((Get-CimInstance Win32_Service -Filter "Name='wuauserv'").StartMode -eq 'Disabled') { if (-not $a.Enable) { Send @{ Data = @{ Off = $true; List = @() } }; return }; Set-Service wuauserv -StartupType Manual; Say 'Служба Центра обновления Windows включена.' }
+        Step 'Спрашиваю Windows, какие обновления ей нужны. Обычно это минута, на старых компьютерах до десяти'
+        $list = @(foreach ($u in (Find-Updates $a.From).List) { [ordered]@{ Id = $u.Identity.UpdateID; Title = $u.Title; Size = Format-Size $u.MaxDownloadSize; Driver = $u.Type -eq 2; On = $u.Type -ne 2 -and $u.AutoSelectOnWebSites; Level = "$($u.MsrcSeverity)" } })
+        Send @{ Data = @{ List = $list } }
+    }
+    'updates-install' = {   # Ids, From
+        Step 'Ищу выбранные обновления'; $f = Find-Updates $a.From; $mine = @($f.List | Where-Object { $_.Identity.UpdateID -in $a.Ids }); $n = 0; $done = @(); $again = $false
+        if (-not $mine) { Say 'Этих обновлений Windows больше не предлагает: они уже стоят или их заменили новые. Поищите снова.' }
+        foreach ($u in $mine) {
+            $c = New-Object -ComObject Microsoft.Update.UpdateColl; if (-not $u.EulaAccepted) { $u.AcceptEula() }; $null = $c.Add($u); $n++
+            try {
+                Step "Скачиваю $n из $($mine.Count): $($u.Title), $(Format-Size $u.MaxDownloadSize)" (($n - 1) / $mine.Count); $d = $f.Session.CreateUpdateDownloader(); $d.Updates = $c; $r = $d.Download(); if ($r.ResultCode -notin 2, 3) { throw "не скачалось, $(Get-Code $r.GetUpdateResult(0).HResult)" }
+                Step "Ставлю $n из $($mine.Count): $($u.Title)" (($n - .5) / $mine.Count); $i = $f.Session.CreateUpdateInstaller(); $i.Updates = $c; $r = $i.Install(); if ($r.ResultCode -notin 2, 3) { throw "не поставилось, $(Get-Code $r.GetUpdateResult(0).HResult)" }
+                $done += $u.Identity.UpdateID; $again = $again -or $r.RebootRequired; Say "Поставлено: $($u.Title)"
+            } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; Say "$($u.Title): $(if ($e -is [Runtime.InteropServices.COMException]) { Get-Code $e.HResult } else { $e.Message })" }
+        }
+        if ($again -or (Test-Restart)) { Say 'Перезагрузите компьютер: до перезагрузки защиты нет.' }
+        Send @{ Data = @{ Done = $done; Restart = $again -or (Test-Restart) } }
+    }
+    'update-get' = {   # Name — номер KB: скачать с сайта Microsoft и поставить. Нужно, когда Центр обновления эту заплатку не предлагает
+        if ("$($a.Name)" -notmatch '^\s*(?:KB)?(\d{6,8})\s*$') { throw 'Впишите номер обновления, например KB5143579.' }; $kb = "KB$($Matches[1])"
+        Step "Ищу $kb в Каталоге Центра обновления"; $p = Find-Package $kb; Say $p.Title
+        Get-Item "$env:windir\Temp\it-csl-KB*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        $dir = (New-Item "$env:windir\Temp\it-csl-$kb-$([guid]::NewGuid().ToString('N'))" -ItemType Directory).FullName; $code = 0; $build = [Environment]::OSVersion.Version.Build
+        try {
+            $n = 0; $files = @(foreach ($u in $p.Files) { $file = "$dir\$(($u -split '/')[-1])"; Step "Скачиваю $(($u -split '/')[-1])" ($n / $p.Files.Count); Save-Web $u $file ($n / $p.Files.Count) (1 / $p.Files.Count); $n++; $file })
+            Say "Скачано: $(Format-Size (Get-Item $files | Measure-Object Length -Sum).Sum)"
+            Step "Ставлю $kb, это от минуты до получаса" 0
+            if ($build -ge 26100) { $code = Invoke-Program dism.exe "/online /add-package /packagepath:`"$($files[-1])`" /norestart" -Quiet }   # промежуточное DISM найдёт в той же папке
+            else { foreach ($file in $files) { $code = if ($file -like '*.msu') { Invoke-Program wusa.exe "`"$file`" /quiet /norestart" -Quiet } else { Invoke-Program dism.exe "/online /add-package /packagepath:`"$file`" /norestart" -Quiet } } }
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        $x = '0x{0:x8}' -f [int]$code; $all = $x -in '0x00240006', '0x800f0a82'
+        if ($all) { Say "$kb уже стоит." } elseif ($code -in 0, 3010) { Say "$kb поставлено. Перезагрузите компьютер: до перезагрузки защиты нет." } elseif ($x -in '0x80240017', '0x800f081e') { throw "$kb к этой Windows не подходит: оно для другой версии, или уже стоит более новое." } else { throw "$kb не поставилось, $(Get-Code $code)" }
+        Send @{ Data = @{ Restart = -not $all } }
+    }
+    'office-update' = {
+        $f = "$env:CommonProgramFiles\microsoft shared\ClickToRun\OfficeC2RClient.exe"; if (-not (Test-Path $f)) { throw 'Программы обновления Office на этом компьютере нет.' }
+        Start-Process $f '/update user displaylevel=true forceappshutdown=false'; Say 'Office обновляется, ход виден в его окне. Он попросит закрыть Word, Excel и Outlook.'
+    }
+    'restart' = { $null = Invoke-Program shutdown.exe '/r /t 60 /c "IT CSL Helper: через минуту компьютер перезагрузится. Сохраните документы."'; Say 'Компьютер перезагрузится через минуту. Передумали: выполните shutdown /a' }
+    'portals' = { Send @{ Data = Get-Portals } }
+    'portal-zone' = {   # настройки того, кто сидит за компьютером
+        $s = "$((Get-Person).Hive)\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+        foreach ($h in Get-Hosts zone) { if (-not (Test-Trusted (Get-Person).Hive $h)) { $k = "$s\ZoneMap\Domains\$h"; if (-not (Test-Path $k)) { $null = New-Item $k -Force }; Set-ItemProperty -LiteralPath $k -Name '*' -Value 2 -Type DWord; Say "В надёжных узлах: $h" } }
+        $k = "$s\Zones\2"; if (-not (Test-Path $k)) { $null = New-Item $k -Force }; $was = Get-ItemProperty $k; $f = if ($null -eq $was.Flags) { 71 } else { [int]$was.Flags }
+        if ($f -band 4 -or $null -eq $was.Flags) { Set-ItemProperty $k Flags ($f -band -bnot 4) -Type DWord; Say 'Проверка https для надёжных узлов снята.' }
+        $n = 0; foreach ($v in $ActiveX) { if ($null -eq $was.$v -or $was.$v -ne 0) { Set-ItemProperty $k $v 0 -Type DWord; $n++ } }; if ($n) { Say "Разрешены элементы ActiveX в надёжных узлах, пунктов: $n." }
+        if ($was.'2702' -ne 3) { Set-ItemProperty $k '2702' 3 -Type DWord }; Send @{ Data = Get-Portals }
+    }
+    'portal-ie' = {   # On: включить или убрать за собой
+        $file = Get-SiteList; if ($file -and $file -notlike '*it-csl-helper*') { throw "Список сайтов уже задан политикой компании: $file" }
+        if ($a.On) {
+            $null = New-Item (Split-Path $SiteFile) -ItemType Directory -Force; if (-not (Test-Path $EdgeKey)) { $null = New-Item $EdgeKey -Force }; $was = if (Test-Path $SiteFile) { [int]([xml][IO.File]::ReadAllText($SiteFile)).'site-list'.version } else { 0 }   # без нового номера Edge список не перечитает
+            $day = (Get-Date).ToString('MM/dd/yyyy HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); $sites = foreach ($h in Get-Hosts ie) { "<site url=`"$h`"><compat-mode>Default</compat-mode><open-in>IE11</open-in></site>" }
+            [IO.File]::WriteAllText($SiteFile, "<site-list version=`"$($was + 1)`"><created-by><tool>EMIESiteListManager</tool><version>10.0.0.0</version><date-created>$day</date-created></created-by>$($sites -join '')</site-list>")
+            Set-ItemProperty $EdgeKey InternetExplorerIntegrationLevel 1 -Type DWord; Set-ItemProperty $EdgeKey InternetExplorerIntegrationSiteList "file:///$($SiteFile -replace '\\', '/')"; Say 'Режим Internet Explorer включён. Закройте все окна Edge и откройте снова.'
+        } else { Remove-ItemProperty $EdgeKey InternetExplorerIntegrationSiteList, InternetExplorerIntegrationLevel -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $SiteFile -ErrorAction SilentlyContinue; Say 'Режим Internet Explorer, включённый этой программой, убран.' }
+        Send @{ Data = Get-Portals }
+    }
+    'portal-lna' = {
+        foreach ($k in "$EdgeKey\LocalNetworkAccessAllowedForUrls", 'HKLM:\SOFTWARE\Policies\Google\Chrome\LocalNetworkAccessAllowedForUrls') {
+            if (-not (Test-Path $k)) { $null = New-Item $k -Force }; $i = Get-Item $k; $has = @($i.GetValueNames() | ForEach-Object { $i.GetValue($_) }); $n = [int](@($i.GetValueNames() -match '^\d+$' | ForEach-Object { [int]$_ }) | Measure-Object -Maximum).Maximum
+            foreach ($h in Get-Hosts lna) { if ("https://$h" -notin $has) { $n++; Set-ItemProperty $k "$n" "https://$h" } }
+        }
+        Say 'Edge и Chrome больше не спросят разрешения у этих порталов. Закройте браузер и откройте снова.'; Send @{ Data = Get-Portals }
+    }
+    'portal-crl' = {
+        $dir = (New-Item "$env:TEMP\crl-$PID" -ItemType Directory -Force).FullName; $n = 0; $bad = @()
+        try {
+            foreach ($l in $Lists) {
+                Step "Скачиваю списки отозванных сертификатов: $l" ($n / $Lists.Count); $n++
+                try { Save-Web "https://nces.by/wp-content/uploads/certificates/pki/$l.crl" "$dir\$l.crl" 0 0; $end = Read-CrlEnd ([IO.File]::ReadAllBytes("$dir\$l.crl")) } catch { $bad += "${l}: $(Get-Reason $_)"; continue }
+                if ($null -eq $end) { $bad += "${l}: это не список отзыва"; continue }
+                $code = Invoke-Program certutil.exe "-addstore CA `"$dir\$l.crl`"" -Quiet   # хранилище компьютера: его видят все пользователи
+                Say $(if ($code) { "$l.crl не импортирован, $(Get-Code $code)" } else { "$l.crl импортирован, действует до $('{0:dd.MM.yyyy}' -f $end)" })
+            }
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($bad) { Say "Не скачались: $($bad -join '; ')" }; if ($bad.Count -eq $Lists.Count) { throw 'сайт nces.by недоступен с этого компьютера' }
+        Say 'Если портал по-прежнему жалуется на список, импортируйте его и в менеджере сертификатов Avest.'; Send @{ Data = Get-Portals }
+    }
     'print' = { Send @{ Data = Get-Print } }
     'print-remove' = {   # Printers, Drivers — имена, Packages — имена вида oem12.inf
         foreach ($n in $a.Printers) {

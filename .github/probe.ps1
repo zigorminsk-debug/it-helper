@@ -1,15 +1,11 @@
-﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $env:DIAG_TEST = 1; . "$PSScriptRoot\..\diag.ps1"; $ErrorActionPreference = 'Stop'
-$c = [Diagnostics.Stopwatch]::StartNew(); $t = Get-Threats; "таблица: $($t.Length) знаков, $([math]::Round($c.Elapsed.TotalSeconds, 1)) с"
-[IO.File]::WriteAllText("$env:RUNNER_TEMP\table.json", $t)
-$c.Restart(); $x = Get-Exposure ($t | ConvertFrom-Json); "разбор: $([math]::Round($c.Elapsed.TotalSeconds, 1)) с"; $x | ConvertTo-Json -Depth 5
-$c.Restart(); $y = Get-Table; "повторно: fresh=$($y.Fresh) $($y.Why) $([math]::Round($c.Elapsed.TotalSeconds, 1)) с"
-"Test-Fixed: $(@((Test-Fixed '7.12.0' '7.13'), (Test-Fixed '26.06' '24.09'), (Test-Fixed '8.3.10' '8.2.35 8.3.36 8.4.27 8.5.12'), (Test-Fixed '8.1.30' '8.2.35 8.3.36 8.4.27 8.5.12'), (Test-Fixed '128.9' '115.16.1 128.3.1 131.0.2'), (Test-Fixed '12.6.0' '12.5.4 13.0.5'), (Test-Fixed '130.0' '115.16.1 128.3.1 131.0.2'), (Test-Fixed '24.001.30300' '24.001.30362 26.001.21411')) -join ' ') (ждём False True False False True True False False)"
-# Поддельные Exchange, SharePoint, Office и старые программы
-$null = New-Item 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup' -Force; Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup' MsiInstallPath 'C:\ex'; $null = New-Item C:\ex\bin -ItemType Directory -Force
-$sp = "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16\ISAPI"; $null = New-Item $sp -ItemType Directory -Force
-Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion("15.2.2562.20")] public class E1 { public static void Main() {} }' -OutputAssembly C:\ex\bin\ExSetup.exe -OutputType ConsoleApplication
-Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion("16.0.10417.20128")] public class S1 { }' -OutputAssembly "$sp\Microsoft.SharePoint.dll"
-$ck = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'; $null = New-Item $ck -Force; Set-ItemProperty $ck VersionToReport '16.0.20326.20100'; Set-ItemProperty $ck UpdateChannel 'http://officecdn.microsoft.com/pr/492350f6-3a01-4f97-b9c0-c7c6ddf67d60'
-foreach ($o in @('WinRAR 7.10 (64-bit)', '7.10.0'), @('Mozilla Firefox (x64 ru)', '130.0'), @('Mozilla Firefox ESR (x64 ru)', '140.6.0'), @('Notepad++ (64-bit x64)', '8.8.9'), @('Adobe Acrobat Reader - Russian', '24.001.30300')) { $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])"; $null = New-Item $k -Force; Set-ItemProperty $k DisplayName $o[0]; Set-ItemProperty $k DisplayVersion $o[1] }
-$cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $was = (Get-ItemProperty $cv).UBR; Set-ItemProperty $cv UBR 1000 -Type DWord
-try { $o = Invoke-Diagnosis 1 1; $o.Findings | Where-Object Key -like 'cve*' | ConvertTo-Json -Depth 4; "пропущено: $($o.Skipped -join ' | ')" } finally { Set-ItemProperty $cv UBR $was -Type DWord }
+﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $env:DIAG_TEST = 1; . "$PSScriptRoot\..\tools.ps1"; $ErrorActionPreference = 'Continue'; $null = New-Item "$env:RUNNER_TEMP\shots" -ItemType Directory -Force
+function Shot($n) { Add-Type -A System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; ([Drawing.Graphics]::FromImage($i)).CopyFromScreen(0, 0, 0, 0, $b.Size); $i.Save("$env:RUNNER_TEMP\shots\$n.png") }
+'--- .NET'; $f = Get-ChildItem "$env:windir\Microsoft.NET\Framework*\v4.0.30319\*" -Include 'System*.dll', 'webengine4.dll', 'clr*.dll', 'mscor*.dll' | ForEach-Object { "$($_.VersionInfo.FileMajorPart).$($_.VersionInfo.FileMinorPart).$($_.VersionInfo.FileBuildPart)" } | Group-Object | Sort-Object Count -Descending | Select-Object -First 8; $f | ForEach-Object { "$($_.Name) x$($_.Count)" }
+(Get-Exposure ((Get-Threats) | ConvertFrom-Json)).Net | ConvertTo-Json
+'--- режим IE: файл списка, https'; $a = [pscustomobject]@{ On = $true }; & $Tools['portal-ie'] | Out-Null
+$x = [IO.File]::ReadAllText($SiteFile) -replace 'edo\.bcse\.by', 'example.com' -replace 'version="\d+"', 'version="77"'; [IO.File]::WriteAllText($SiteFile, $x); $x; Get-ItemProperty $EdgeKey | Format-List | Out-String
+Get-ChildItem 'C:\Program Files\Internet Explorer\iexplore.exe', 'C:\Program Files (x86)\Internet Explorer\iexplore.exe' -EA 0 | ForEach-Object { "$($_.FullName) $($_.VersionInfo.FileVersion)" }; (Get-WindowsOptionalFeature -Online | Where-Object FeatureName -match 'Internet-Explorer' | ForEach-Object { "$($_.FeatureName) $($_.State)" })
+$e = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"; Get-Process msedge -EA 0 | Stop-Process -Force
+Start-Process $e '--no-first-run', '--no-default-browser-check', '--disable-sync', '--start-maximized', 'https://example.com/'
+foreach ($i in 1..8) { Start-Sleep 5; $p = Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'iexplore|ielowutil' -or $_.CommandLine -match 'ie-mode|IEMode|iexplore' }; "$($i * 5) с: $(($p | ForEach-Object { "$($_.Name) $("$($_.CommandLine)".Substring(0, [math]::Min(160, "$($_.CommandLine)".Length)))" }) -join ' || ')"; if ($i -in 3, 8) { Shot "ie-$i" } }
+Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Edge\User Data" -EA 0 | Where-Object Name -match 'IE|Enterprise' | ForEach-Object Name
