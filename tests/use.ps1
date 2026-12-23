@@ -1,4 +1,4 @@
-﻿# Общее для тестов tools.ps1: итог проверки и запуск инструмента так, как его запускает программа.
+﻿# Общее для тестов: итог проверки, запуск инструмента так, как его запускает программа, проверка этого компьютера и ремонт командами из отчёта.
 function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })"; if ($env:GITHUB_ACTIONS) { "::error::${Name}: $($Detail -replace '\s+', ' ')" } } }
 function Use([string]$Name, $Arguments) {
     # Отдельный процесс со своей консолью: в ней кодировка Windows, на русской это 866. Ответ — строки JSON. В $said весь текст, в $data результат, в $bad ошибка.
@@ -13,4 +13,17 @@ function Use([string]$Name, $Arguments) {
     }
     $p.WaitForExit(); $script:bad += $errors.Result.Trim()
     "── $Name, $([math]::Round($clock.Elapsed.TotalSeconds)) с$(if ($bad) { ", ОШИБКА: $bad" })"; ($said.Trim() -split "`n" | Select-Object -First 40 | ForEach-Object { "        $_" })
+}
+function Test-Here([string[]]$More) {   # проверка, как её запускает специалист. Итог в $r, ключи находок в $keys
+    $script:r = "$(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(Split-Path $toolsFile)\diag.ps1" -Json -Seconds 2 @More)" | ConvertFrom-Json; $script:keys = @($r.Findings.Key)
+    "        $($r.Host), $($r.OS), $($r.Took) с"
+    foreach ($f in $r.Findings) { "        [$($f.Level)] $($f.Key): $($f.Title)$(if ($f.After) { " <- $($f.After)" })"; $f.Seen | ForEach-Object { "            $_" } }
+    $r.Skipped | ForEach-Object { "        не проверено: $_" }
+}
+function Get-Advice([string]$Key, [string]$Like) {   # команды из того шага ремонта, где есть это слово
+    foreach ($s in ($r.Findings | Where-Object Key -eq $Key).Fix | Where-Object { $_ -match $Like } | Select-Object -First 1) { ([regex]::Matches($s, '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value }) }
+}
+function Invoke-Advice([string]$Key, [string]$Like) {
+    $all = @(Get-Advice $Key $Like); if (-not $all) { throw "нет совета «$Like» для $Key" }
+    foreach ($c in $all) { "        > $c"; $c = $c -replace '\(Get-Credential\)', '$admin'; try { & ([scriptblock]::Create($c)) 2>&1 | ForEach-Object { "          $_" } } catch { "          ОШИБКА $_" } }
 }

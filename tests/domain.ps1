@@ -7,19 +7,6 @@ trap { "СБОЙ    $Part прервалась на строке $($_.Invocation
 $pass = ConvertTo-SecureString 'Vm-2026-pass' -AsPlainText -Force; $admin = New-Object pscredential 'CORP\Администратор', $pass
 $zone = 'corp.test'; $dc = '10.0.2.10'; $card = (Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).ifIndex
 
-function Test-Here([string[]]$More) {   # проверка, как её запускает специалист. Итог в $r, ключи находок в $keys
-    $script:r = "$(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\diag.ps1" -Json -Seconds 2 @More)" | ConvertFrom-Json; $script:keys = @($r.Findings.Key)
-    "        $($r.Host), $($r.OS), $($r.Took) с"
-    foreach ($f in $r.Findings) { "        [$($f.Level)] $($f.Key): $($f.Title)$(if ($f.After) { " <- $($f.After)" })"; $f.Seen | ForEach-Object { "            $_" } }
-    $r.Skipped | ForEach-Object { "        не проверено: $_" }
-}
-function Get-Advice([string]$Key, [string]$Like) {   # команды из того шага ремонта, где есть это слово
-    foreach ($s in ($r.Findings | Where-Object Key -eq $Key).Fix | Where-Object { $_ -match $Like } | Select-Object -First 1) { ([regex]::Matches($s, '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value }) }
-}
-function Invoke-Advice([string]$Key, [string]$Like) {
-    $all = @(Get-Advice $Key $Like); if (-not $all) { throw "нет совета «$Like» для $Key" }
-    foreach ($c in $all) { "        > $c"; $c = $c -replace '\(Get-Credential\)', '$admin'; try { & ([scriptblock]::Create($c)) 2>&1 | ForEach-Object { "          $_" } } catch { "          ОШИБКА $_" } }
-}
 function Set-Logon([string]$Domain, [string]$User) {   # под кем Windows войдёт после перезагрузки
     $w = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'; Set-ItemProperty $w DefaultDomainName $Domain; Set-ItemProperty $w DefaultUserName $User; Set-ItemProperty $w AutoAdminLogon '1'; Set-ItemProperty $w DefaultPassword 'Vm-2026-pass'
 }
@@ -101,14 +88,22 @@ switch ($Part) {
     Test-Here; $f = $r.Findings | Where-Object Key -eq 'smb-net'; Want 'сервер с папками не отвечает' ("$($f.Seen)" -match '10\.0\.2\.2' -and "$($f.Fix)" -match 'Test-NetConnection 10\.0\.2\.2 -Port 445') "$($f | ConvertTo-Json -Compress)"
 }
 
-'pc-ivan' { Set-Logon CORP ivan; shutdown.exe /r /t 3 /f }   # за компьютером обычный пользователь, программу открывает специалист: имя и пароль Windows спросит на защищённом экране, их вводит tests/vm.py
-'ivan-open' {
+'dc-helpdesk' { if (-not (Get-ADUser -Filter "SamAccountName -eq 'helpdesk'")) { New-ADUser helpdesk -AccountPassword $pass -Enabled $true -PasswordNeverExpires $true; Add-ADGroupMember "$((Get-ADDomain).DomainSID)-512" helpdesk }; (Get-ADPrincipalGroupMembership helpdesk).Name }
+'pc-ivan' { Set-Logon CORP ivan; shutdown.exe /r /t 3 /f }
+'ivan-open' {   # за компьютером обычный пользователь, программу открывает специалист. Имя и пароль Windows спросит на защищённом экране, их набирает tests/vm.py
     $me = [Security.Principal.WindowsIdentity]::GetCurrent(); Want 'Иван не администратор' ($me.Name -eq 'CORP\ivan' -and -not (New-Object Security.Principal.WindowsPrincipal $me).IsInRole([Security.Principal.WindowsBuiltInRole]'Administrator')) $me.Name
-    Start-Process powershell.exe '-NoProfile -WindowStyle Hidden -Command Start-Process C:\it-helper\dist\it-csl-helper.exe -Verb RunAs'
+    $ask = 'Start-Process powershell.exe ''-NoProfile -ExecutionPolicy Bypass -Command "& C:\it-helper\tests\domain.ps1 ivan-admin *> C:\vm\admin.txt"'' -Verb RunAs'
+    Start-Process powershell.exe "-NoProfile -WindowStyle Hidden -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ask)))"
+}
+'ivan-admin' {   # права администратора домена, рабочий стол Ивана
+    "$([Security.Principal.WindowsIdentity]::GetCurrent().Name)"; Use portals; Want 'настройки берутся у того, кто за компьютером' ($data.Who -eq 'CORP\ivan' -and -not $data.Me) "$($data.Who) $($data.Me)"
+    Use 'portal-zone'; Want 'надёжные узлы записаны' ($said -match 'В надёжных узлах: vat\.gov\.by' -and -not $bad) "$said $bad"; Start-Process C:\it-helper\dist\it-csl-helper.exe
 }
 'ivan-see' {
-    Get-Process it-csl-helper, consent -ErrorAction SilentlyContinue | ForEach-Object { "        $($_.Name) $($_.Id), сеанс $($_.SessionId)" }
-    $z = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains'; "        надёжные узлы Ивана: $((Get-ChildItem $z -ErrorAction SilentlyContinue).PSChildName -join ', ')"
+    foreach ($i in 1..60) { if ((Get-Content C:\vm\admin.txt -ErrorAction SilentlyContinue) -match '^Сбоев: ') { break }; Start-Sleep 5 }; Get-Content C:\vm\admin.txt | ForEach-Object { "        | $_" }
+    Want 'специалист вошёл под своим именем, все его проверки прошли' ((Get-Content C:\vm\admin.txt) -contains 'CORP\helpdesk' -and (Get-Content C:\vm\admin.txt) -contains 'Сбоев: 0')
+    $zone = powershell.exe -NoProfile -Command '[Security.Policy.Zone]::CreateFromUrl(''https://www.vat.gov.by/'').SecurityZone'; Want 'у Ивана портал в надёжных узлах' ("$zone" -eq 'Trusted') "$zone"
+    Start-Sleep 5; Want 'программа открыта на его рабочем столе' ((Get-Process it-csl-helper -ErrorAction SilentlyContinue).SessionId -eq (Get-Process -Id $PID).SessionId)
 }
 
 default { throw "нет части $Part" }
