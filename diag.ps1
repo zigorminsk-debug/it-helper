@@ -741,8 +741,8 @@ function Get-Threats {
             $d = & $day $r.releaseDate
             foreach ($k in $r.kbArticles) {
                 if ("$($k.fixedBuildNumber)" -notmatch '^\d+\.\d+\.(\d{4,})\.(\d+)$') { continue }
-                $build = [int]$Matches[1]; $rev = [int]$Matches[2]; $server = [int]($r.product -match 'Server'); $id = "$build $server KB$($k.articleName)"
-                if (-not $win[$id]) { $win[$id] = [ordered]@{ B = $build; Srv = $server; U = $rev; K = "KB$($k.articleName)"; D = @{}; Hot = [int]($k.downloadName -match 'Hotpatch'); C = @() } }
+                $base = [int]$Matches[1]; $rev = [int]$Matches[2]; $server = [int]($r.product -match 'Server'); $id = "$base $server KB$($k.articleName)"
+                if (-not $win[$id]) { $win[$id] = [ordered]@{ B = $base; Srv = $server; U = $rev; K = "KB$($k.articleName)"; D = @{}; Hot = [int]($k.downloadName -match 'Hotpatch'); C = @() } }
                 $w = $win[$id]; $w.D[$d]++
                 if ($cve.Contains($r.cveNumber) -and $w.C -notcontains $r.cveNumber) { $w.C += $r.cveNumber }
             }
@@ -794,9 +794,9 @@ function Get-Safe([string]$Have, [string]$Fixed) {
 
 function Get-Exposure($T) {
     # Что из таблицы открыто на этом компьютере и чем закрыть. Из этого получаются находки проверки и страница «Обновления».
-    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $server = [int]("$($cv.InstallationType)" -ne 'Client'); $build = [int]$cv.CurrentBuildNumber; $rev = [int]$cv.UBR
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $server = [int]("$($cv.InstallationType)" -ne 'Client'); $base = [int]$cv.CurrentBuildNumber; $rev = [int]$cv.UBR
     $odd = { param($d) $x = [datetime]$d; -not ("$($x.DayOfWeek)" -eq 'Tuesday' -and $x.Day -in 8..14) }   # плановые обновления выходят во второй вторник месяца
-    $mine = @($T.Win | Where-Object { $_.B -eq $build -and $_.Srv -eq $server } | Sort-Object U); $hot = @($mine | Where-Object Hot | ForEach-Object U)
+    $mine = @($T.Win | Where-Object { $_.B -eq $base -and $_.Srv -eq $server } | Sort-Object U); $hot = @($mine | Where-Object Hot | ForEach-Object U)
     $line = if ($rev -in $hot) { @($mine | Where-Object Hot) } else { @($mine | Where-Object { -not $_.Hot }) }   # «горячие» обновления Server 2025 и Enterprise нумеруются отдельно
     $last = $line | Select-Object -Last 1; $iis = [bool](Get-Service W3SVC -ErrorAction SilentlyContinue)
     $all = foreach ($id in $mine | ForEach-Object C | Select-Object -Unique) {
@@ -804,8 +804,8 @@ function Get-Exposure($T) {
         $fix = @($by | Where-Object { $_.Hot -eq [int]($rev -in $hot) })[0]; if (-not $fix) { $fix = $by[0] }
         [pscustomobject]@{ Id = $id; Name = $c.T; Score = $c.S; Day = $c.D; Open = -not $shut; By = $fix.K; Odd = & $odd $fix.D; Note = "$(if ($c.T -match 'Internet Information Services' -and -not $iis) { 'IIS здесь не установлен' })" }
     }
-    $out = [ordered]@{ Date = $T.Date; System = "$build.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Apps = @() }
-    if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$build.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U } }
+    $out = [ordered]@{ Date = $T.Date; System = "$base.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Apps = @() }
+    if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$base.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U } }
 
     # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
     $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
