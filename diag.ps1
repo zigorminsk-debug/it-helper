@@ -466,9 +466,9 @@ $Rules = @(
              'Разнесите базы и журналы по разным дискам, лучше SSD.'
        url = "$MS/sql/database-engine/performance/troubleshoot-sql-io-performance" }
 
-    @{ key = 'sql-log'; level = 'crit'; log = 'Application'; ev = @{ '*' = 1105, 9002 }; match = '^MSSQL'; id = $true
+    @{ key = 'sql-log'; level = 'crit'; log = 'Application'; ev = @{ '*' = 1101, 1105, 9002 }; match = '^MSSQL'; id = $true
        title = 'База SQL Server переполнена, запись остановлена'
-       why = '9002: закончился журнал транзакций. 1105: закончилось место в файле данных.'
+       why = '9002: закончился журнал транзакций. 1101 и 1105: закончилось место в файле данных.'
        fix = 'Проверьте место на диске и предел роста файлов базы.',
              '9002: узнайте, что держит журнал: `SELECT name, log_reuse_wait_desc FROM sys.databases`.',
              'LOG_BACKUP: сделайте копию журнала (если её не было никогда, две подряд) и поставьте в расписание. ACTIVE_TRANSACTION: найдите самую старую, `SELECT s.session_id, DB_NAME(t.database_id) AS db, t.database_transaction_begin_time AS since FROM sys.dm_tran_database_transactions t JOIN sys.dm_tran_session_transactions s ON s.transaction_id = t.transaction_id ORDER BY since`.',

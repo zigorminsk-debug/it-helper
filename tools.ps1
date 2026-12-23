@@ -158,6 +158,8 @@ function Find-Updates([string]$From) {   # microsoft — спросить сай
     [pscustomobject]@{ Session = $s; List = @($r.Updates | ForEach-Object { $_ }) }
 }
 
+function Get-Size($Update) { if ($Update.MaxDownloadSize -lt 8GB) { Format-Size $Update.MaxDownloadSize } else { '' } }   # Server 2016 и 2019 складывают все части накопительного обновления, выходит 18 ГБ, а скачают несколько сотен мегабайт
+
 function Save-Web([string]$Url, [string]$File, [double]$From, [double]$Share) {   # From и Share — какую часть полосы занимает этот файл
     $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = 60000; $q.UserAgent = 'it-csl-helper'; if ($q.Proxy) { $q.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
     $r = $q.GetResponse(); $in = $r.GetResponseStream(); $out = [IO.File]::Create($File); $buffer = New-Object byte[] 1MB; $sum = 0; $last = -1
@@ -312,7 +314,7 @@ $Tools = @{
     'updates-find' = {   # From — см. Find-Updates, Enable — включить отключённую службу
         if ((Get-CimInstance Win32_Service -Filter "Name='wuauserv'").StartMode -eq 'Disabled') { if (-not $a.Enable) { Send @{ Data = @{ Off = $true; List = @() } }; return }; Set-Service wuauserv -StartupType Manual; Say 'Служба Центра обновления Windows включена.' }
         Step 'Спрашиваю Windows, какие обновления ей нужны. Обычно это минута, на старых компьютерах до десяти'
-        $list = @(foreach ($u in (Find-Updates $a.From).List) { [ordered]@{ Id = $u.Identity.UpdateID; Title = $u.Title; Size = Format-Size $u.MaxDownloadSize; Driver = $u.Type -eq 2; On = $u.Type -ne 2 -and $u.AutoSelectOnWebSites; Level = "$($u.MsrcSeverity)" } })
+        $list = @(foreach ($u in (Find-Updates $a.From).List) { [ordered]@{ Id = $u.Identity.UpdateID; Title = $u.Title; Size = Get-Size $u; Driver = $u.Type -eq 2; On = $u.Type -ne 2 -and $u.AutoSelectOnWebSites; Level = "$($u.MsrcSeverity)" } })
         Send @{ Data = @{ List = $list } }
     }
     'updates-install' = {   # Ids, From
@@ -321,7 +323,7 @@ $Tools = @{
         foreach ($u in $mine) {
             $c = New-Object -ComObject Microsoft.Update.UpdateColl; if (-not $u.EulaAccepted) { $u.AcceptEula() }; $null = $c.Add($u); $n++
             try {
-                Step "Скачиваю $n из $($mine.Count): $($u.Title), $(Format-Size $u.MaxDownloadSize)" (($n - 1) / $mine.Count); $d = $f.Session.CreateUpdateDownloader(); $d.Updates = $c; $r = $d.Download(); if ($r.ResultCode -notin 2, 3) { throw "не скачалось, $(Get-Code $r.GetUpdateResult(0).HResult)" }
+                Step "Скачиваю $n из $($mine.Count): $($u.Title)$(if (Get-Size $u) { ", $(Get-Size $u)" })" (($n - 1) / $mine.Count); $d = $f.Session.CreateUpdateDownloader(); $d.Updates = $c; $r = $d.Download(); if ($r.ResultCode -notin 2, 3) { throw "не скачалось, $(Get-Code $r.GetUpdateResult(0).HResult)" }
                 Step "Ставлю $n из $($mine.Count): $($u.Title)" (($n - .5) / $mine.Count); $i = $f.Session.CreateUpdateInstaller(); $i.Updates = $c; $r = $i.Install(); if ($r.ResultCode -notin 2, 3) { throw "не поставилось, $(Get-Code $r.GetUpdateResult(0).HResult)" }
                 $done += $u.Identity.UpdateID; $again = $again -or $r.RebootRequired; Say "Поставлено: $($u.Title)"
             } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; Say "$($u.Title): $(if ($e -is [Runtime.InteropServices.COMException]) { Get-Code $e.HResult } else { $e.Message })" }

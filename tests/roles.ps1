@@ -22,18 +22,21 @@ switch ($Part) {
     "        $((Invoke-Sql 'SELECT @@VERSION AS v').v -split "`n" | Select-Object -First 1)"
     icacls.exe C:\sql /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
     Invoke-Sql "CREATE DATABASE [Склад 1С] ON (NAME = d, FILENAME = 'C:\sql\stock.mdf', SIZE = 16MB, FILEGROWTH = 0) LOG ON (NAME = l, FILENAME = 'C:\sql\stock.ldf', SIZE = 8MB, MAXSIZE = 8MB)"
-    Invoke-Sql 'CREATE DATABASE [Без копии]'; Invoke-Sql "BACKUP DATABASE [Склад 1С] TO DISK = 'stock.bak'"
-    try { Invoke-Sql 'SELECT TOP 1000000 REPLICATE(''x'', 4000) AS t INTO big FROM sys.all_columns a CROSS JOIN sys.all_columns b' 'Склад 1С' } catch { "        $(Get-Reason $_)" }   # 9002 или 1105
+    Invoke-Sql 'CREATE DATABASE [Без копии]'
+    foreach ($m in 'SIMPLE', 'FULL') {   # сначала кончается файл данных, 1101, потом журнал, 9002
+        Invoke-Sql "ALTER DATABASE [Склад 1С] SET RECOVERY $m; BACKUP DATABASE [Склад 1С] TO DISK = 'stock.bak'"
+        try { Invoke-Sql 'SELECT TOP 1000000 REPLICATE(''x'', 4000) AS t INTO big FROM sys.all_columns a CROSS JOIN sys.all_columns b' 'Склад 1С' } catch { "        $(Get-Reason $_)" }
+    }
     try { Invoke-Sql "BACKUP DATABASE [Склад 1С] TO DISK = 'Z:\none\stock.bak'" } catch { "        $(Get-Reason $_)" }
     Invoke-Sql "CREATE TABLE t (a char(8000)); INSERT t VALUES (REPLICATE('Q', 8000)); CHECKPOINT" 'Без копии'; $file = (Invoke-Sql 'SELECT physical_name AS f FROM sys.database_files WHERE type = 0' 'Без копии').f
     Invoke-Sql 'ALTER DATABASE [Без копии] SET OFFLINE WITH ROLLBACK IMMEDIATE'; $b = [IO.File]::ReadAllBytes($file); for ($i = 8192 * 100; $i -lt $b.Length -and -not ($b[$i + 4000] -eq 81 -and $b[$i + 4001] -eq 81); $i += 8192) { }
     $b[$i + 4000] = 0; [IO.File]::WriteAllBytes($file, $b); Invoke-Sql 'ALTER DATABASE [Без копии] SET ONLINE'; try { Invoke-Sql 'SELECT COUNT(*) FROM t WHERE a > ''''' 'Без копии' } catch { "        $(Get-Reason $_)" }   # 824
-    Get-WinEvent @{ LogName = 'Application'; ProviderName = 'MSSQL$SQLEXPRESS'; Id = 823, 824, 1105, 3041, 9002 } | ForEach-Object { "        событие $($_.Id): $(($_.Properties | Select-Object -First 4 | ForEach-Object Value) -join ' | ')" }
+    Get-WinEvent @{ LogName = 'Application'; ProviderName = 'MSSQL$SQLEXPRESS'; Id = 823, 824, 1101, 1105, 3041, 9002 } | ForEach-Object { "        событие $($_.Id): $(($_.Properties | Select-Object -First 4 | ForEach-Object Value) -join ' | ')" }
     Set-Date (Get-Date).AddDays(3) | Out-Null   # свежим базам программа даёт два дня
     Test-Here
     $f = Get-Found sql-backup 'нет свежей копии'; Want 'база без копии' ("$($f.Seen)" -match 'Без копии: последняя копия никогда' -and "$($f.Fix)" -match 'BACKUP DATABASE \[Без копии\]') (Show $f)
     $f = Get-Found sql-nolog 'Склад 1С'; Want 'журнал не копируется' ("$($f.Fix)" -match 'ALTER DATABASE \[Склад 1С\] SET RECOVERY SIMPLE') (Show $f)
-    $f = Get-Found sql-log '.'; Want 'журнал или файл базы полон' ($f.Level -eq 'crit') (Show $f)
+    $f = Get-Found sql-log '.'; Want 'журнал и файл базы полны' ("$($f.Seen)" -match 'событие 9002' -and "$($f.Seen)" -match 'событие 1101') (Show $f)
     $f = Get-Found sql-backup 'завершалось ошибкой'; Want 'копия завершилась ошибкой, имя базы в команде' ("$($f.Fix)" -match 'BACKUP DATABASE \[Склад 1С\]') (Show $f)
     $f = Get-Found sql-disk 'испорченные'; Want 'страница испорчена, файл в команде' ("$($f.Fix)" -match [regex]::Escape("physical_name = '$file'")) (Show $f)
     $f = Get-Found sql-patch '.'; Want 'SQL Server без последнего обновления безопасности' ("$($f.Seen)" -match '16\.0\.1000') (Show $f)
