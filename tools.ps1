@@ -366,17 +366,22 @@ $Tools = @{
         Say 'Edge и Chrome больше не спросят разрешения у этих порталов. Закройте браузер и откройте снова.'; Send @{ Data = Get-Portals }
     }
     'portal-crl' = {
-        $dir = (New-Item "$env:TEMP\crl-$PID" -ItemType Directory -Force).FullName; $n = 0; $bad = @()
+        $dir = (New-Item "$env:TEMP\crl-$PID" -ItemType Directory -Force).FullName; $bad = @()
         try {
-            foreach ($l in $Lists) {
-                Step "Скачиваю списки отозванных сертификатов: $l" ($n / $Lists.Count); $n++
-                try { Save-Web "https://nces.by/wp-content/uploads/certificates/pki/$l.crl" "$dir\$l.crl" 0 0; $end = Read-CrlEnd ([IO.File]::ReadAllBytes("$dir\$l.crl")) } catch { $bad += "${l}: $(Get-Reason $_)"; continue }
+            for ($n = 0; $n -lt $Lists.Count; $n++) {
+                $l = $Lists[$n]; $at = $n / $Lists.Count; Step "Скачиваю списки отозванных сертификатов: $l" $at
+                try { Save-Web "https://nces.by/wp-content/uploads/certificates/pki/$l.crl" "$dir\$l.crl" $at (1 / $Lists.Count); $end = Read-CrlEnd ([IO.File]::ReadAllBytes("$dir\$l.crl")) }
+                catch {
+                    $x = $_.Exception; while ($x -and $x -isnot [Net.WebException]) { $x = $x.InnerException }
+                    if ($x -and -not $x.Response) { throw "сайт nces.by недоступен с этого компьютера. $(Get-Reason $_)" }   # не ответил вовсе — остальные списки ждать незачем
+                    $bad += "${l}: $(Get-Reason $_)"; continue
+                }
                 if ($null -eq $end) { $bad += "${l}: это не список отзыва"; continue }
                 $code = Invoke-Program certutil.exe "-addstore CA `"$dir\$l.crl`"" -Quiet   # хранилище компьютера: его видят все пользователи
                 Say $(if ($code) { "$l.crl не импортирован, $(Get-Code $code)" } else { "$l.crl импортирован, действует до $('{0:dd.MM.yyyy}' -f $end)" })
             }
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
-        if ($bad) { Say "Не скачались: $($bad -join '; ')" }; if ($bad.Count -eq $Lists.Count) { throw 'сайт nces.by недоступен с этого компьютера' }
+        if ($bad) { Say "Не скачались: $($bad -join '; ')" }; if ($bad.Count -eq $Lists.Count) { throw 'на nces.by нет списков отозванных сертификатов: возможно, у них новый адрес' }
         Say 'Если портал по-прежнему жалуется на список, импортируйте его и в менеджере сертификатов Avest.'; Send @{ Data = Get-Portals }
     }
     'print' = { Send @{ Data = Get-Print } }

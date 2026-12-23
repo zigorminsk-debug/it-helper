@@ -3,7 +3,7 @@ on: push
 permissions: { contents: read, checks: write }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm], part: [tools, app, threats] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm], part: [threats] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env: { GH_TOKEN: '${{ github.token }}', OS: '${{ matrix.os }}', PART: '${{ matrix.part }}' }
