@@ -45,7 +45,7 @@ class Machine:
         self.hello.clear()
         self.control = WORK / f'{self.name}.qmp'
         self.process = subprocess.Popen([
-            'qemu-system-x86_64', '-name', self.name, '-machine', 'q35,accel=kvm,hpet=off', '-smp', str(self.cpus), '-m', self.memory,
+            'qemu-system-x86_64', '-name', self.name, '-machine', 'q35,accel=kvm,hpet=off,smbios-entry-point-type=32', '-smp', str(self.cpus), '-m', self.memory,
             '-cpu', 'host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-synic,hv-stimer,hv-time,hv-frequencies',
             '-smbios', f'type=1,serial={self.name}', '-rtc', 'base=utc,driftfix=slew', '-vga', 'std', '-display', 'none', '-usb', '-device', 'usb-tablet',
             '-drive', f'file={self.disk},if=none,id=d0,cache=unsafe,discard=unmap,detect-zeroes=unmap', '-device', 'ide-hd,drive=d0,bus=ide.0,rotation_rate=1',
