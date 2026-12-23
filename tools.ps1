@@ -544,8 +544,8 @@ public class Tree {
         }
     }
     'disk-clean' = {
-        $free = { (New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace }; $before = & $free; $old = (Get-Date).AddDays(-3)
-        $drop = { param($Name, $Files) Step $Name; $sum = 0; foreach ($f in $Files) { $n = $f.Length; try { $f.Delete(); $sum += $n } catch { } }; if ($sum -gt 1MB) { Say "${Name}: $(Format-Size $sum)" } }
+        $free = { (New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace }; $before = & $free; $old = (Get-Date).AddDays(-3); $done = @{ Size = 0 }
+        $drop = { param($Name, $Files) Step $Name; $sum = 0; foreach ($f in $Files) { $n = $f.Length; try { $f.Delete(); $sum += $n } catch { } }; $done.Size += $sum; if ($sum -gt 1MB) { Say "${Name}: $(Format-Size $sum)" } }
         & $drop 'Временные файлы старше 3 дней' @(Get-ChildItem "$env:windir\Temp", "$env:SystemDrive\Users\*\AppData\Local\Temp" -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $old -and $_.CreationTime -lt $old })
         & $drop 'Отчёты об ошибках программ' @(Get-ChildItem "$env:ProgramData\Microsoft\Windows\WER\ReportQueue", "$env:ProgramData\Microsoft\Windows\WER\ReportArchive", "$env:SystemDrive\Users\*\AppData\Local\Microsoft\Windows\WER", "$env:SystemDrive\Users\*\AppData\Local\CrashDumps" -Recurse -File -Force -ErrorAction SilentlyContinue)
         & $drop 'Старые журналы установки' @(Get-ChildItem "$env:windir\Logs\CBS" -File -Force -ErrorAction SilentlyContinue | Where-Object LastWriteTime -lt $old)
@@ -556,7 +556,7 @@ public class Tree {
         try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop *> $null } catch { }
         Step 'Убираю замещённые компоненты Windows, это несколько минут'; $code = Invoke-Program dism.exe '/online /cleanup-image /startcomponentcleanup' -Quiet
         if ($code -notin 0, 3010) { Say "Замещённые компоненты Windows остались: $(if (Test-Restart) { 'сначала перезагрузите компьютер' } else { Get-Code $code })" }
-        $after = & $free; Say "Освободилось $(Format-Size ([math]::Max(0, $after - $before))), теперь свободно $(Format-Size $after)."
+        $after = & $free; Say "Освободилось $(Format-Size ([math]::Max([double]$done.Size, $after - $before))), теперь свободно $(Format-Size $after)."
         $bin = Get-PathSize "$env:SystemDrive\`$Recycle.Bin"; if ($bin -gt 100MB) { Say "В корзинах пользователей ещё $(Format-Size $bin): их программа не трогает." }
     }
     'info-apps' = {

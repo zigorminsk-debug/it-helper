@@ -1,11 +1,14 @@
-﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'
-$env:DIAG_FILE = "$PSScriptRoot\..\tools.ps1"; $env:DIAG_WITH = '{"Name":"a b"}'; $env:DIAG_DO = 'net-host'
-function Clock($What) { $s = [Diagnostics.Stopwatch]::StartNew(); $null = powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '$a = @{ Do = $env:DIAG_DO; With = $env:DIAG_WITH }; & $env:DIAG_FILE @a' 2>&1; $x = $s.Elapsed.TotalSeconds; $s.Restart(); $null = powershell -NoProfile -Command '1'; $y = $s.Elapsed.TotalSeconds; $s.Restart(); $null = powershell -NoProfile -Command 'ConvertTo-Json 1'; "   $What`: инструмент $([math]::Round($x, 1)) с, пустой PowerShell $([math]::Round($y, 1)) с, с ConvertTo-Json $([math]::Round($s.Elapsed.TotalSeconds, 1)) с" }
-$cache = "$env:LOCALAPPDATA\Microsoft\Windows\PowerShell\ModuleAnalysisCache"; function Cache { "   кэш модулей: $((Get-Item $cache -EA 0 | ForEach-Object { "$($_.Length) байт от $($_.LastWriteTimeUtc.ToString('HH:mm:ss'))" }) -join '')  сейчас $([datetime]::UtcNow.ToString('HH:mm:ss'))" }
-'--- пояс и время запуска'; "   был $((Get-TimeZone).Id), PSModulePath: $env:PSModulePath"; Cache; Clock 'до изменений'; Clock 'ещё раз'; Cache
-$null = tzutil /s 'Belarus Standard Time'; Clock 'Минск'; Clock 'ещё раз'; Cache
-$s = [Diagnostics.Stopwatch]::StartNew(); $null = powershell -NoProfile -Command 'ConvertTo-Json 1; Start-Sleep 40'; "   один долгий запуск: $([math]::Round($s.Elapsed.TotalSeconds)) с"; Cache; Clock 'Минск после долгого запуска'; Clock 'ещё раз'
-'--- большие списки отзыва в реестре'
-$env:DIAG_TEST = 1; . "$PSScriptRoot\..\tools.ps1"; $ErrorActionPreference = 'Continue'
-foreach ($l in 'kuc', 'ruc', 'cas_ruc') { $f = "$env:RUNNER_TEMP\$l.crl"; try { $null = Save-Web "https://nces.by/wp-content/uploads/certificates/pki/$l.crl" $f 0 0; $null = certutil.exe -addstore CA $f 2>&1; "   $l импортирован: $LASTEXITCODE" } catch { "   $l не скачался: $(Get-Reason $_)" } }
-foreach ($k in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\SystemCertificates\CA\CRLs' -EA 0) { "   $($k.PSChildName)"; foreach ($n in $k.GetValueNames()) { $v = $k.GetValue($n); "      $n $($k.GetValueKind($n)) $(if ($v -is [byte[]]) { "$($v.Length): $((($v | Select-Object -First 60) | ForEach-Object { '{0:x2}' -f $_ }) -join '')" } else { $v })" }; "      вложено: $(@($k.GetSubKeyNames()) -join ', ')" }
+﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $env:DIAG_TEST = 1; . "$PSScriptRoot\..\tools.ps1"; $ErrorActionPreference = 'Continue'
+'--- каталог: ссылки на файлы'
+foreach ($kb in 'KB5137282', 'KB5137284', 'KB5143580', 'KB5143584', 'KB5143579', 'KB5135566') {
+    try { $x = Find-Package $kb; "$kb`: $($x.Title)"; $x.Files | ForEach-Object { "   $_" } } catch { "$kb`: $(Get-Reason $_)" }
+}
+'--- что отвечает страница загрузки'
+foreach ($kb in 'KB5137282', 'KB5137284') {
+    $all = @([regex]::Matches((Get-Web "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb"), "(?s)id=.?([0-9a-f-]{36})_link.*?>\s*(.*?)\s*</a>") | ForEach-Object { [pscustomobject]@{ Id = $_.Groups[1].Value; Title = [Net.WebUtility]::HtmlDecode($_.Groups[2].Value) } })
+    foreach ($one in $all | Select-Object -First 3) {
+        "$kb | $($one.Id) | $($one.Title)"
+        $ask = '[{"size":0,"languages":"","uidInfo":"ID","updateID":"ID"}]' -replace 'ID', $one.Id; $page = Get-Web 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' "updateIDs=$([uri]::EscapeDataString($ask))"
+        "   длина $($page.Length)"; $page -split "`n" | Where-Object { $_ -match 'url|enTitle|error|fileName' } | Select-Object -First 14 | ForEach-Object { "   $($_.Trim())" }
+    }
+}
