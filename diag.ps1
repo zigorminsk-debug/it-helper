@@ -89,13 +89,13 @@ major;name;end;esu
 
 $OfficeEnd = @{ '2016' = '2025-10-14'; '2019' = '2025-10-14'; '2021' = '2026-10-13' }
 
-$Impacts = @{ 'Remote Code Execution' = 'удалённый запуск кода'; 'Elevation of Privilege' = 'повышение прав'; 'Information Disclosure' = 'утечка данных'; 'Security Feature Bypass' = 'обход защиты'; 'Spoofing' = 'подмена'; 'Denial of Service' = 'отказ в обслуживании'; 'Tampering' = 'изменение данных' }
-
 # Правила по журналам событий.
 #   key  связывает причины со следствиями и одинаковые проблемы на разных машинах
 #   ev   источник = номера событий; '*' — любой источник, подходящий под match
 #   who  чем различать повторы, {0} — первое поле события; min — сколько повторов считать проблемой
 #   id   показать номер и текст: у одного правила разные события значат разное
+#   put  какие имена вписать в команды вместо слов заглавными: слово = номер поля события или образец, по которому имя ищут в полях.
+#        ДОМЕН и DNS-СЕРВЕР подставляются сами. Не нашлось имени — слово остаётся
 $Rules = @(
     @{ key = 'disk'; level = 'crit'; log = 'System'; ev = @{ disk = 7, 52, 154 }; who = '{0}'
        title = 'Диск отказывает'
@@ -131,12 +131,12 @@ $Rules = @(
              'Замените диск из слота, указанного в событии, не выключая сервер. До конца перестройки не перезагружайте.'
        url = 'https://www.dell.com/support/manuals/en-us/dell-srvr-pro-mgmt-pck-3.0.1-for-ms-center-virt-machine-mangr/propak_v3.0.1_ug-v1/alerts-and-recovery-actions?guid=guid-186b0299-ea90-49f2-bb6b-3e405b2303ff&lang=en-us' }
 
-    @{ key = 'ntfs'; level = 'crit'; log = 'System'; ev = @{ Ntfs = 55; 'Microsoft-Windows-Ntfs' = 55 }; who = 'том {0}'
+    @{ key = 'ntfs'; level = 'crit'; log = 'System'; ev = @{ Ntfs = 55; 'Microsoft-Windows-Ntfs' = 55 }; who = 'том {0}'; put = @{ 'ТОМ' = '^[A-Z]:(?=\\?$)' }
        title = 'Файловая система повреждена'
        why = 'NTFS нашла нарушение структуры. Обычно причина в сбое диска, внезапном отключении питания или плохой памяти.'
        fix = 'Сначала проверьте сам диск и сделайте копию данных.',
-             'Проверка без остановки: `chkdsk C: /scan` (подставьте букву тома).',
-             'Нужен ремонт: выделите окно и выполните `chkdsk C: /spotfix`, не помогло — `chkdsk C: /f`. Том в это время недоступен.',
+             'Проверка без остановки: `chkdsk ТОМ /scan`.',
+             'Нужен ремонт: выделите окно и выполните `chkdsk ТОМ /spotfix`, не помогло — `chkdsk ТОМ /f`. Том в это время недоступен.',
              'Повторяется на исправном диске: проверьте память командой `mdsched`.'
        url = $MSStorage }
 
@@ -205,7 +205,7 @@ $Rules = @(
     @{ key = 'ports'; level = 'warn'; log = 'System'; ev = @{ Tcpip = 4227, 4231 }; id = $true
        title = 'Заканчиваются сетевые порты'
        why = 'Какая-то программа открывает соединения быстрее, чем закрывает. Новые подключения срываются, хотя сеть исправна.'
-       fix = 'Найдите её: `Get-NetTCPConnection | Group-Object OwningProcess | Sort-Object Count -Descending | Select-Object -First 5`. Имя по номеру: `Get-Process -Id НОМЕР`.',
+       fix = 'Найдите её: `Get-NetTCPConnection | Group-Object OwningProcess | Sort-Object Count -Descending | Select-Object -First 5 Count, @{n=''Программа'';e={(Get-Process -Id $_.Name).Name}}`.',
              'Обновите или перезапустите эту программу.',
              'Временная мера, расширить диапазон: `netsh int ipv4 set dynamicport tcp start=10000 num=55535`.'
        url = "$MS/windows-client/networking/tcp-ip-port-exhaustion-troubleshooting" }
@@ -213,12 +213,13 @@ $Rules = @(
     @{ key = 'dns-client'; level = 'warn'; log = 'System'; ev = @{ 'Microsoft-Windows-DNS-Client' = 1014 }; min = 30
        title = 'DNS-серверы временами не отвечают'
        why = 'Имена не находятся с первого раза: паузы при открытии сайтов, папок и программ.'
-       fix = 'Проверьте каждый DNS-сервер: `nslookup имя адрес-сервера`.',
+       put = @{ 'ИМЯ' = 0 }
+       fix = 'Проверьте каждый DNS-сервер: `nslookup ИМЯ DNS-СЕРВЕР`.',
              'Уберите из настроек сетевой карты и DHCP серверы, которых больше нет.',
              'Не находятся только внешние имена: проверьте на своём DNS серверы пересылки.'
        url = $MSDns }
 
-    @{ key = 'smb-guest'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Security'; ev = @{ 'Microsoft-Windows-SMBClient' = 31017 }; who = '{3}'
+    @{ key = 'smb-guest'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Security'; ev = @{ 'Microsoft-Windows-SMBClient' = 31017 }; who = '{3}'; put = @{ 'СЕРВЕР' = 3 }
        title = 'Windows не пускает на сетевую папку без пароля'
        why = 'Гостевой вход в SMB запрещён, а с Windows 11 24H2 и Server 2025 обязательна ещё и подпись. Старые NAS и МФУ этого не умеют.'
        fix = 'На NAS или МФУ заведите пользователя с паролем, включите SMB 2/3 и подпись, обновите прошивку.',
@@ -226,7 +227,7 @@ $Rules = @(
              'Не разрешайте гостевой вход в Windows: так можно подсунуть пользователю чужой сервер.'
        url = "$MS/windows-client/networking/access-denied-access-smb-file-share" }
 
-    @{ key = 'netlogon'; level = 'warn'; log = 'System'; ev = @{ NETLOGON = 5719 }; min = 3
+    @{ key = 'netlogon'; level = 'warn'; log = 'System'; ev = @{ NETLOGON = 5719 }; min = 3; put = @{ 'ДОМЕН' = 0 }
        title = 'Контроллер домена временами недоступен'
        why = 'Компьютер не может найти контроллер или связаться с ним. Отсюда долгий вход и отказы в доступе.'
        fix = 'Проверьте, находится ли контроллер: `nltest /dsgetdc:ДОМЕН /force`.',
@@ -249,10 +250,10 @@ $Rules = @(
        fix = 'Файл лежит на этом ПК: переименуйте `C:\Windows\System32\GroupPolicy\Machine\Registry.pol` и выполните `gpupdate /force`.',
              'Файл лежит в SYSVOL: проверьте его на других контроллерах и репликацию DFSR.' }
 
-    @{ key = 'krb-spn'; level = 'warn'; log = 'System'; ev = @{ 'Microsoft-Windows-Security-Kerberos' = 4 }; min = 3; who = '{0}'
+    @{ key = 'krb-spn'; level = 'warn'; log = 'System'; ev = @{ 'Microsoft-Windows-Security-Kerberos' = 4 }; min = 3; who = '{0}'; put = @{ 'SPN' = '^[^/\s]+/\S+$' }
        title = 'Kerberos: билет зашифрован не тем паролем'
        why = 'Ошибка KRB_AP_ERR_MODIFIED. Имя службы (SPN) записано на чужую учётную запись или имя в DNS ведёт не на тот сервер.'
-       fix = 'Найдите дубликаты: `setspn -X`. Лишний удалите: `setspn -D SPN УЧЁТКА`.',
+       fix = 'Узнайте, на какую учётную запись записано имя: `setspn -Q SPN`. Запись не та или их две: лишнюю удалите, `setspn -D SPN УЧЁТКА`.',
              'Проверьте, что имя сервера в DNS указывает на его нынешний адрес.',
              'Имя и адрес верны: на том сервере сбросьте пароль его учётной записи, `Reset-ComputerMachinePassword`.'
        url = "$MS/windows-server/windows-security/kerberos-event-4-access-denied" }
@@ -287,19 +288,19 @@ $Rules = @(
              '1177: проверьте диск-свидетель или папку-свидетель.',
              'Журнал за последний час: `Get-ClusterLog -Destination C:\Temp -TimeSpan 60 -UseLocalTime`.' }
 
-    @{ key = 'vss-lost'; level = 'warn'; log = 'System'; ev = @{ Volsnap = 25, 35, 36 }; who = 'том {1}'
+    @{ key = 'vss-lost'; level = 'warn'; log = 'System'; ev = @{ Volsnap = 25, 35, 36 }; who = 'том {1}'; put = @{ 'ТОМ' = '^[A-Z]:(?=\\?$)' }
        title = 'Теневые копии удалены: не хватило места'
        why = 'Пропали «Предыдущие версии» и точки восстановления, а резервное копирование в этот момент могло прерваться.'
        fix = 'Посмотрите лимит: `vssadmin list shadowstorage`.',
-             'Увеличьте его: `vssadmin resize shadowstorage /for=D: /on=D: /maxsize=20%`. При уменьшении старые копии пропадут.',
+             'Увеличьте его: `vssadmin resize shadowstorage /for=ТОМ /on=ТОМ /maxsize=20%`. При уменьшении старые копии пропадут.',
              'Освободите место на томе и перенесите копирование на время без большой записи.' }
 
-    @{ key = 'svc-crash'; level = 'warn'; log = 'System'; ev = @{ 'Service Control Manager' = 7031, 7034 }; min = 3; who = '{0}'
+    @{ key = 'svc-crash'; level = 'warn'; log = 'System'; ev = @{ 'Service Control Manager' = 7031, 7034 }; min = 3; who = '{0}'; put = @{ 'СЛУЖБА' = 0 }
        title = 'Служба аварийно завершается'
        why = 'Процесс службы падает раз за разом. Причина обычно в самой программе или в библиотеке, которую она загрузила.'
        fix = 'В журнале «Приложение» найдите событие 1000 с тем же временем: модуль сбоя подскажет причину.',
              'Обновите или переустановите программу, которой принадлежит служба.',
-             'На время разбора включите автоперезапуск: `sc.exe failure ИМЯ reset= 86400 actions= restart/60000`.' }
+             'На время разбора включите автоперезапуск: `sc.exe failure СЛУЖБА reset= 86400 actions= restart/60000`.' }
 
     @{ key = 'app-crash'; level = 'warn'; log = 'Application'; ev = @{ 'Application Error' = 1000 }; min = 3; who = '{0}, модуль {3}, код {6}'
        title = 'Программа аварийно закрывается'
@@ -351,10 +352,10 @@ $Rules = @(
              'Приём возобновится сам. Не возобновился: `Restart-Service MSExchangeTransport`.'
        url = 'https://practical365.com/exchange-transport-server-back-pressure/' }
 
-    @{ key = 'iis-pool'; level = 'crit'; log = 'System'; ev = @{ 'Microsoft-Windows-WAS' = 5002, 5059 }; who = 'пул {0}'
+    @{ key = 'iis-pool'; level = 'crit'; log = 'System'; ev = @{ 'Microsoft-Windows-WAS' = 5002, 5059 }; who = 'пул {0}'; put = @{ 'ПУЛ' = 0 }
        title = 'IIS отключил пул приложений: сайт отвечает 503'
        why = 'Процесс сайта упал несколько раз подряд (5002) или не запустился (5059).'
-       fix = 'Запустите пул: `Start-WebAppPool -Name ИМЯ`.',
+       fix = 'Запустите пул: `Start-WebAppPool -Name ПУЛ`.',
              'Причина в журнале «Приложение»: события .NET Runtime 1026 и Application Error 1000 с w3wp.exe.',
              '5059: проверьте пароль учётной записи пула.',
              'WsusPool: в дополнительных параметрах пула поставьте Queue Length = 2000, Private Memory Limit = 0, Idle Time-out = 0, Regular Time Interval = 0, Ping Enabled = False.'
@@ -363,8 +364,9 @@ $Rules = @(
     @{ key = 'sql-disk'; level = 'crit'; log = 'Application'; ev = @{ '*' = 823, 824, 825 }; match = '^MSSQL'; id = $true
        title = 'SQL Server получает с диска испорченные данные'
        why = '823 и 824: чтение не удалось или страница повреждена. 825: прочиталось не с первого раза, это раннее предупреждение.'
+       put = @{ 'ФАЙЛ' = '[A-Za-z]:\\[^''"]+\.[mnl]df' }
        fix = 'Не отсоединяйте базу и не перезапускайте SQL Server. Сделайте копию базы и журнала.',
-             'Оцените ущерб: `DBCC CHECKDB (''БАЗА'') WITH NO_INFOMSGS`.',
+             'Оцените ущерб в базе, которой принадлежит файл: `DECLARE @db sysname = (SELECT DB_NAME(database_id) FROM sys.master_files WHERE physical_name = ''ФАЙЛ''); DBCC CHECKDB (@db) WITH NO_INFOMSGS`.',
              'Восстановите базу из последней целой копии. REPAIR_ALLOW_DATA_LOSS удаляет данные, это крайний случай.',
              'Найдите причину: диск, RAID, контроллер, прошивка.' }
 
@@ -381,16 +383,17 @@ $Rules = @(
        why = '9002: закончился журнал транзакций. 1105: закончилось место в файле данных.'
        fix = 'Проверьте место на диске и предел роста файлов базы.',
              '9002: узнайте, что держит журнал: `SELECT name, log_reuse_wait_desc FROM sys.databases`.',
-             'LOG_BACKUP: сделайте копию журнала (если её не было никогда, две подряд) и поставьте в расписание. ACTIVE_TRANSACTION: найдите её через `DBCC OPENTRAN`.',
+             'LOG_BACKUP: сделайте копию журнала (если её не было никогда, две подряд) и поставьте в расписание. ACTIVE_TRANSACTION: найдите самую старую, `SELECT s.session_id, DB_NAME(t.database_id) AS db, t.database_transaction_begin_time AS since FROM sys.dm_tran_database_transactions t JOIN sys.dm_tran_session_transactions s ON s.transaction_id = t.transaction_id ORDER BY since`.',
              'Не удаляйте файл .ldf: база может не открыться.'
        url = 'https://learn.microsoft.com/en-us/sql/relational-databases/logs/troubleshoot-a-full-transaction-log-sql-server-error-9002' }
 
     @{ key = 'sql-backup'; level = 'crit'; log = 'Application'; ev = @{ '*' = 3041 }; match = '^MSSQL'; id = $true
        title = 'Резервное копирование SQL Server завершалось ошибкой'
        why = 'Копия базы не создана. Обычно нет места, недоступна папка или не хватает прав.'
+       put = @{ 'БАЗА' = '(?<=BACKUP (DATABASE|LOG) \[?)[^\[\]]+?(?=\]?( WITH .*)?\.?$)' }
        fix = 'В журнале Windows причины нет. Она записана перед ошибкой 3041 в журнале SQL Server: `EXEC sp_readerrorlog`.',
              'Проверьте место и права учётной записи службы SQL на папку копий.',
-             'Сделайте копию вручную и проверьте её: `RESTORE VERIFYONLY FROM DISK = ''файл''`.'
+             'Сделайте копию вручную и проверьте её: `BACKUP DATABASE [БАЗА] TO DISK = ''БАЗА.bak'' WITH CHECKSUM; RESTORE VERIFYONLY FROM DISK = ''БАЗА.bak''`. Файл ляжет в папку копий этого SQL Server.'
        url = 'https://support.microsoft.com/en-us/kb/2646329' }
 )
 
@@ -453,14 +456,14 @@ $UpdateFix = @{
 foreach ($c in '80070002', '80070490', '8007000d', '80073712', '800736cc', '8007371b', '800f0831', '800f0982', '800f0984', '800f0986') { $UpdateFix["0x$c"] = $DismFix }
 
 $ServiceErrors = @{
-    2 = 'Файл службы не найден: программу удалили не до конца. Переустановите её или удалите службу: `sc.exe delete ИМЯ`.'
-    3 = 'Файл службы не найден: программу удалили не до конца. Переустановите её или удалите службу: `sc.exe delete ИМЯ`.'
+    2 = 'Файл службы не найден: программу удалили не до конца. Переустановите её или удалите службу: `sc.exe delete СЛУЖБА`.'
+    3 = 'Файл службы не найден: программу удалили не до конца. Переустановите её или удалите службу: `sc.exe delete СЛУЖБА`.'
     5 = 'Нет прав: проверьте учётную запись службы и её доступ к файлам программы.'
     1053 = 'Служба не успела запуститься. Система перегружена при загрузке: поставьте службе «Автоматически (отложенный запуск)».'
     1067 = 'Процесс службы упал. Ищите событие 1000 в журнале «Приложение» с тем же временем.'
-    1068 = 'Не запустилась служба, от которой эта зависит. Начните с неё: `sc.exe qc ИМЯ`.'
+    1068 = 'Не запустилась служба, от которой эта зависит. Какая из них стоит: `Get-Service СЛУЖБА -RequiredServices`. Начните с неё.'
     1069 = 'Не принят пароль учётной записи службы. Введите новый в `services.msc` → Вход в систему, проверьте, что запись не заблокирована.'
-    1075 = 'Служба, от которой зависит эта, удалена или отключена: `sc.exe qc ИМЯ`.'
+    1075 = 'Служба, от которой зависит эта, удалена или отключена: `sc.exe qc СЛУЖБА`.'
     10048 = 'Порт занят другой программой. Найдите её: `netstat -abno`.'
 }
 
@@ -554,19 +557,27 @@ function Read-Smart([byte[]]$Raw) {
     $a
 }
 
-function Read-Raid([string[]]$Lines) {
-    # Вывод storcli, perccli и ssacli. crit — отказ, warn — скоро отказ или перестройка, cache — батарея и кэш, ok — исправный том.
-    $vol = [ordered]@{}; $out = [ordered]@{}; $busy = @{}; $drive = ''
+function Read-Raid([string[]]$Lines, [string]$Tool) {
+    # Вывод storcli, perccli и ssacli. crit — отказ, warn — скоро отказ или перестройка, cache — батарея и кэш, ok — исправный том, led — команда, которая подсветит диск.
+    $vol = [ordered]@{}; $out = [ordered]@{}; $led = [ordered]@{}; $busy = @{}; $drive = ''; $card = ''
     foreach ($l in $Lines) {
         if ($l -cmatch '^\s*((\d+)/\d+)\s+(\S+)\s+([A-Za-z]+)\s.*?([\d.]+ [KMGTP]B)') { $vol["том $($Matches[1]), $($Matches[3]), $($Matches[5]): $($Matches[4])"] = $Matches[4], $Matches[2] }
-        elseif ($l -cmatch '^\s*(\d*:\d+)\s+\d+\s+(Failed|UBad|Offln|Msng|Rbld|Cpybck)\s+(\S+)\s+([\d.]+ [KMGTP]B)') {
-            $busy[$Matches[3]] = $Matches[2] -in 'Rbld', 'Cpybck' -or $busy[$Matches[3]]
-            $out["диск $($Matches[1]), $($Matches[4]): $($Matches[2]), $($RaidStates[($Matches[2] -replace 'Offln', 'OfLn')] -replace ',.*')"] = if ($Matches[2] -in 'Rbld', 'Cpybck') { 'warn' } else { 'crit' }
+        elseif ($l -match '^Controller = (\d+)') { $card = $Matches[1] }
+        elseif ($l -match ' in Slot (\d+)') { $card = $Matches[1] }
+        elseif ($l -cmatch '^\s*(\d*):(\d+)\s+\d+\s+(Failed|UBad|Offln|Msng|Rbld|Cpybck)\s+(\S+)\s+([\d.]+ [KMGTP]B)') {
+            $null, $box, $slot, $state, $group, $size = $Matches[0..5]; $moving = $state -in 'Rbld', 'Cpybck'; $at = "/c$(if ($card) { $card } else { 'all' })$(if ($box) { "/e$box" })/s$slot"
+            $busy[$group] = $moving -or $busy[$group]
+            $out["диск $(if ($card) { $at } else { "${box}:$slot" }), ${size}: $state, $($RaidStates[($state -replace 'Offln', 'OfLn')] -replace ',.*')"] = if ($moving) { 'warn' } else { 'crit' }
+            if (-not $moving -and $state -ne 'Msng') { $led["$Tool $at start locate"] = $true }
         }
         elseif ($l -match '^Drive (/c\S+) State') { $drive = $Matches[1] }
-        elseif ($l -match 'Predictive Failure Count = [1-9]|alert flagged by drive = Yes') { $out["диск $drive предсказывает свой отказ"] = 'warn' }
+        elseif ($l -match 'Predictive Failure Count = [1-9]|alert flagged by drive = Yes') { $out["диск $drive предсказывает свой отказ"] = 'warn'; $led["$Tool $drive start locate"] = $true }
         elseif ($l -cmatch '^\s*(CV[A-Z]*\d+|[A-Za-z]*BBU\d*)\s+([A-Za-z]\S*)' -and $Matches[2] -notmatch '^(Optimal|Optl|Learn|Charg)') { $out["батарея $($Matches[1]): $($Matches[2])"] = 'cache' }
-        elseif ($l -match '^\s*(logical|physical)drive (.+)$') { $out["$(if ($Matches[1] -eq 'logical') { 'том' } else { 'диск' }) $($Matches[2])"] = if ($l -match 'Predictive|Recovering|Rebuild') { 'warn' } elseif ($l -match 'Failed|Interim Recovery') { 'crit' } else { 'ok' } }
+        elseif ($l -match '^\s*(logical|physical)drive ((\S+).*)$') {
+            $disk = $Matches[1] -eq 'physical'; $id = $Matches[3]; $text = "$(if ($disk) { 'диск' } else { 'том' }) $($Matches[2])"   # следующее -match заменит $Matches
+            $out[$text] = if ($l -match 'Predictive|Recovering|Rebuild') { 'warn' } elseif ($l -match 'Failed|Interim Recovery') { 'crit' } else { 'ok' }
+            if ($disk -and $l -match 'Predictive|Failed') { $led["$Tool ctrl slot=$(if ($card) { $card } else { 0 }) pd $id modify led=on"] = $true }
+        }
         elseif ($l -match '^\s*((Cache|Battery/Capacitor) Status: .+)$' -and $l -notmatch 'Status: (OK|Not Configured|Recharging|Charging)') { $out[$Matches[1].Trim()] = 'cache' }
     }
     foreach ($v in $vol.Keys) {
@@ -575,6 +586,7 @@ function Read-Raid([string[]]$Lines) {
         else { [pscustomobject]@{ Level = 'crit'; Text = "$v$(if ($RaidStates[$state]) { ", $($RaidStates[$state])" })" } }
     }
     foreach ($t in $out.Keys) { [pscustomobject]@{ Level = $out[$t]; Text = $t } }
+    foreach ($t in $led.Keys) { [pscustomobject]@{ Level = 'led'; Text = $t } }
 }
 
 function Get-PathSize([string]$Path) {
@@ -625,65 +637,32 @@ function Measure-Load([int]$Seconds, [int]$Cores) {
     [pscustomobject]@{ Cpu = [math]::Max(0, 100 * (1 - ($b.cpu.PercentProcessorTime - $a.cpu.PercentProcessorTime) / $time)); Apps = @($apps); Disks = @($disks) }
 }
 
-# ── Уязвимости, которые уже используют в атаках ──
-
-function Get-Web([string]$Url, [string]$Post) {
-    # Не Invoke-WebRequest: в 5.1 он не понимает сжатых ответов и просит настроенный Internet Explorer.
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072   # TLS 1.2, старые Windows сами его не предлагают
-    $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = 30000; $q.AutomaticDecompression = 'GZip, Deflate'; $q.UserAgent = 'it-csl-helper'
-    if ($q.Proxy) { $q.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
-    if ($Post) { $b = [Text.Encoding]::UTF8.GetBytes($Post); $q.Method = 'POST'; $q.ContentType = 'application/x-www-form-urlencoded'; $s = $q.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close() }
-    $r = $q.GetResponse()
-    try { (New-Object IO.StreamReader $r.GetResponseStream(), ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $r.Close() }
+function Quote([string]$Name) {   # имя для команды: простое — как есть, с пробелами и знаками — в кавычках
+    if ($Name -match '^\w[\w.:/\\@-]*$') { $Name } else { "'$($Name -replace "['‘’‚‛]", '$0$0')'" }
 }
-
-function Get-Threats {
-    # Таблица: какие уязвимости Microsoft используют в атаках и с какой сборки они закрыты. Её же build.ps1 кладёт в программу для машин без интернета.
-    # Сама Microsoft отмечает атаки не всегда: у CVE-2026-145705 о них сказано только в истории правок. Поэтому список дополняет каталог CISA.
-    $from = (Get-Date).AddDays(-400)
-    $ask = {
-        param($Table, $Filter, $Tail)
-        $next = "https://api.msrc.microsoft.com/sug/v2.0/en-US/${Table}?`$filter=$([uri]::EscapeDataString($Filter))$Tail"
-        while ($next) { $r = Get-Web $next | ConvertFrom-Json; $r.value; $next = if (-not $Tail) { $r.'@odata.nextLink' } }
-    }
-    $after = { param($Days) "releaseDate gt $('{0:yyyy-MM-dd}' -f (Get-Date).AddDays(-$Days))T00:00:00Z" }
-    $list = @(& $ask vulnerability "exploited eq 'Yes' and $(& $after 400)")
-    $more = try {
-        @(Get-Web 'https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.csv' | ConvertFrom-Csv | Where-Object { $_.vendorProject -eq 'Microsoft' -and [datetime]$_.dateAdded -gt $from }).cveID | Where-Object { $_ -notin $list.cveNumber }
-    } catch { }   # без каталога остаётся то, что отметила Microsoft
-    if ($more) { $list += @(& $ask vulnerability "cveNumber in ('$($more -join "','")') and $(& $after 400)") }
-    $cve = [ordered]@{}
-    foreach ($v in $list | Sort-Object releaseDate -Descending) {
-        $name = "$($v.cveTitle)" -replace '\s*Vulnerability\s*$'; foreach ($i in $Impacts.Keys) { $name = $name -replace " $i`$", ": $($Impacts[$i])" }
-        $cve[$v.cveNumber] = [ordered]@{ T = $name; S = "$($v.baseScore)"; D = "$($v.releaseDate)".Substring(0, 10) }
-    }
-    $ids = "cveNumber in ('$($cve.Keys -join "','")')"
-    $day = { param($Row) if ($Row.releaseDate -is [datetime]) { '{0:yyyy-MM-dd}' -f $Row.releaseDate } else { "$($Row.releaseDate)".Substring(0, 10) } }
-
-    $win = [ordered]@{}   # накопительное обновление Windows закрывает всё, что закрыли прежние, поэтому хватает номера сборки
-    $take = {
-        param($Rows)
-        foreach ($r in $Rows) {
-            foreach ($k in $r.kbArticles) {
-                if ("$($k.fixedBuildNumber)" -notmatch '^\d+\.\d+\.(\d{4,})\.(\d+)$') { continue }
-                $build = [int]$Matches[1]; $rev = [int]$Matches[2]; $server = [int]($r.product -match 'Server'); $id = "$build $server KB$($k.articleName)"
-                if (-not $win[$id]) { $win[$id] = [ordered]@{ B = $build; Srv = $server; U = $rev; K = "KB$($k.articleName)"; D = & $day $r; Hot = [int]($k.downloadName -match 'Hotpatch'); C = @() } }
-                $w = $win[$id]; if ((& $day $r) -lt $w.D) { $w.D = & $day $r }
-                if ($cve.Contains($r.cveNumber) -and $w.C -notcontains $r.cveNumber) { $w.C += $r.cveNumber }
+function Set-Names([string[]]$Text, [hashtable]$Names) {
+    # Вписывает в команды настоящие имена вместо слов заглавными. Имён несколько — команда повторяется для каждого, имени нет — слово остаётся.
+    # Имена приходят из журналов, а команду копируют и запускают. Имя со знаками, которые cmd примет за другую команду, не подставляем.
+    foreach ($word in $Names.Keys) {
+        $all = @($Names[$word] | ForEach-Object { "$_".Trim(' \'.ToCharArray()) } | Where-Object { $_ -and $_ -notmatch '^-|[`"&|<>^%\p{C}]' } | Select-Object -Unique -First 5)
+        if (-not $all) { continue }
+        $Text = @(foreach ($t in $Text) {
+            $part = $t -split '`'   # команды — каждая вторая часть
+            for ($i = 1; $i -lt $part.Count; $i += 2) {
+                $cmd = $part[$i]; if (-not $cmd.Contains($word)) { continue }
+                $part[$i] = @(foreach ($name in $all) {
+                    $piece = $cmd.Split([string[]]$word, 'None'); $line = $before = $piece[0]
+                    foreach ($p in $piece | Select-Object -Skip 1) {
+                        $line += $(if ($before.EndsWith('[')) { $name.Replace(']', ']]') } elseif (($before -split "'").Count % 2 -eq 0) { $name -replace "['‘’‚‛]", '$0$0' } else { Quote $name }) + $p
+                        $before += $p
+                    }
+                    $line
+                }) -join '`, `'
             }
-        }
+            $part -join '`'
+        })
     }
-    $os = "(productFamily eq 'Windows' or productFamily eq 'ESU')"   # ESU — Windows на платном продлении: Windows 10 22H2, Server 2016
-    $rows = @(& $ask affectedProduct "$os and $ids"); & $take $rows
-    foreach ($b in $rows.baseProductVersion | Select-Object -Unique) { & $take @(& $ask affectedProduct "$os and baseProductVersion eq '$b' and $(& $after 100)" '&$orderby=releaseDate desc&$top=40') }   # самое свежее обновление каждой Windows, даже если атак ещё нет
-
-    $net = foreach ($r in & $ask affectedProduct "productFamily eq 'Developer Tools' and $ids" | Where-Object product -like '*.NET Framework*') {
-        foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '\b(4\.\d+)\.(\d+)') { [ordered]@{ P = $r.platform; V = $r.product -replace '^.*Framework\s*'; U = [int]$Matches[2]; F = "$($k.fixedBuildNumber)"; K = "KB$($k.articleName)"; D = & $day $r; C = @($r.cveNumber) } } }
-    }
-    $mail = foreach ($r in & $ask affectedProduct "productFamily eq 'Server Software' and $ids" | Where-Object product -like '*Exchange*') {
-        $k = @($r.kbArticles)[0]; [ordered]@{ P = $r.product; F = "$($k.fixedBuildNumber)"; K = $(if ($k) { "KB$($k.articleName)" }); D = & $day $r; C = @($r.cveNumber) }
-    }
-    [pscustomobject]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail) }
+    $Text
 }
 
 function Send($Line) {
@@ -712,8 +691,9 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
 
     function Found([hashtable]$f) {
         if ($Live) { Send @{ Found = $f.title; Level = $f.level } }
+        $into = @{ 'ДОМЕН' = $domain; 'DNS-СЕРВЕР' = $net.dns }; if ($f.put) { foreach ($word in $f.put.Keys) { if ($f.put[$word]) { $into[$word] = $f.put[$word] } } }
         $found.Add([pscustomobject]@{ N = $found.Count; Key = $f.key; Level = $f.level; Title = $f.title; Seen = @($f.seen | Where-Object { $_ })
-            Why = $f.why; Fix = @($f.fix | Where-Object { $_ }); Url = "$($f.url)"; After = $(if ($f.ContainsKey('cause')) { $f.cause } else { $CausedBy[$f.key] }) })   # пока ключи возможных причин, в конце — заголовок найденной
+            Why = $f.why; Fix = @(Set-Names @($f.fix | Where-Object { $_ }) $into); Url = "$($f.url)"; After = $(if ($f.ContainsKey('cause')) { $f.cause } else { $CausedBy[$f.key] }) })   # пока ключи возможных причин, в конце — заголовок найденной
     }
     function Check([string]$Name, [scriptblock]$Do) {
         # Сбой одной проверки не мешает остальным, а попадает в раздел «Не проверено».
@@ -774,12 +754,13 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                     'Проверьте, держится ли нагрузка минутами: `resmon`, вкладка «ЦП».', 'Перезапустите или обновите эту программу. Незнакомый процесс проверьте антивирусом.' }
         }
         if ($free -lt [math]::Min($total * 0.1, 4GB) -or $commit -ge 85) {
+            $rest = [math]::Min($total / 2, [math]::Max(4GB, $total / 10))   # сколько памяти SQL Server должен оставить системе
             Found @{ key = 'ram-low'; level = $(if ($free -lt 500MB -or $commit -ge 95) { 'crit' } else { 'warn' }); title = 'Не хватает оперативной памяти'; url = $MSPerf
                 seen = "Свободно $(Format-Size $free) из $(Format-Size $total), вместе с файлом подкачки занято $([math]::Round($commit))%",
                     "Больше всех: $(($byRam | ForEach-Object { "$($_.Name)$(if ($_.Count -gt 1) { " (процессов: $($_.Count))" }) $(Format-Size $_.Ram)" }) -join ', ')"
                 why = 'Windows сбрасывает память на диск, и всё начинает тормозить.'
                 fix = 'Перезапустите программу, которая занимает больше всех. Память снова растёт: это утечка, обновите программу.',
-                    $(if ($byRam.Name -contains 'sqlservr') { 'SQL Server по умолчанию забирает всю память. Ограничьте: `EXEC sp_configure ''max server memory'', ЧИСЛО_МБ`, оставив системе не меньше 4 ГБ.' }),
+                    $(if ($byRam.Name -contains 'sqlservr') { "SQL Server по умолчанию забирает всю память. Оставьте системе $(Format-Size $rest): ``EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'max server memory', $([math]::Floor(($total - $rest) / 1MB)); RECONFIGURE``. Рядом работает другая тяжёлая программа, например 1С: дайте SQL ещё меньше." }),
                     $(if ($isPC -and $total -lt 9GB) { "На ПК всего $(Format-Size $total). Для Windows 11 с браузером и офисом нужно 16 ГБ." } else { 'Программа ведёт себя нормально, а памяти мало: добавьте ОЗУ.' }) }
         }
         foreach ($d in $l.Disks | Where-Object { $_.Count -ge 30 -and $_.Ms -gt 25 -and $_.Busy -ge 50 }) {
@@ -829,7 +810,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 why = $(if ($alive) { 'Диск пропал или отказал. Следующий отказ уничтожит данные.' } else { 'Пропало больше дисков, чем массив может пережить. Если вернуть их нельзя, данные придётся восстанавливать из копии.' })
                 fix = $(if ($busy) { 'Дождитесь конца, ничего не вынимайте и не перезагружайте. Ход работ: `Get-StorageJob`.' } else {
                     'Проверьте, что копия данных свежая.', 'Верните пропавшие диски: проверьте кабель, питание и полку. В кластере S2D включите все узлы.', 'Отказавший диск замените и добавьте новый в пул: `Add-PhysicalDisk`.',
-                    "Затем ``Repair-VirtualDisk -FriendlyName '$($d.FriendlyName)'``, ход работ покажет ``Get-StorageJob``. S2D восстанавливается сам." }) }
+                    "Затем ``Repair-VirtualDisk -FriendlyName $(Quote $d.FriendlyName)``, ход работ покажет ``Get-StorageJob``. S2D восстанавливается сам." }) }
         }
         $lost = @(if (-not $sick) { Get-PhysicalDisk | Where-Object { "$($_.OperationalStatus)" -match 'Lost Communication' } })
         if ($lost) {
@@ -837,17 +818,19 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 why = 'Данные пока целы, но запасного диска больше нет.'; fix = 'Проверьте кабель, питание и полку. В кластере S2D включите все узлы.', 'Диск не вернулся: замените его.' }
         }
         $p = @(foreach ($exe in $raidCli) {   # nolog: не писать журнал в текущую папку
-            Read-Raid $(if ($exe -match 'ssacli') { cmd /c "`"$exe`" ctrl all show config 2>nul & `"$exe`" ctrl all show status 2>nul" } else { cmd /c "`"$exe`" /call show nolog 2>nul & `"$exe`" /call/eall/sall show all nolog 2>nul" })
+            $name = (Split-Path $exe -Leaf) -replace '\.\w+$'
+            Read-Raid -Tool $(if (Get-Command $name -ErrorAction SilentlyContinue) { $name } else { "& '$exe'" }) $(if ($exe -match 'ssacli') { cmd /c "`"$exe`" ctrl all show config 2>nul & `"$exe`" ctrl all show status 2>nul" } else { cmd /c "`"$exe`" /call show nolog 2>nul & `"$exe`" /call/eall/sall show all nolog 2>nul" })
         })
         $bad = @($p | Where-Object Level -eq 'crit'); $soon = @($p | Where-Object Level -eq 'warn'); $cache = @($p | Where-Object Level -eq 'cache')
+        $led = @($p | Where-Object Level -eq 'led' | Select-Object -First 5 | ForEach-Object { "``$($_.Text)``" }); $led = if ($led) { "Подсветите диск, чтобы не вынуть соседний: $($led -join ', ')." }
         $url = 'https://hostkey.com/documentation/technical/server_state/disk_health/'
         if ($bad) {
             Found @{ key = 'raid'; level = 'crit'; title = 'RAID-контроллер: отказал диск'; seen = ($bad + $soon).Text; url = $url; why = 'Запаса прочности нет или он уменьшился: следующий отказ уничтожит данные.'
-                fix = 'Проверьте, что копия данных свежая.', 'Подсветите диск, чтобы не вынуть соседний: `storcli64 /c0/e252/s0 start locate` или `ssacli ctrl slot=0 pd 1I:1:2 modify led=on`.',
+                fix = 'Проверьте, что копия данных свежая.', $led,
                     'Замените его, не выключая сервер, на диск того же типа и не меньшего объёма. Перестройка обычно начинается сама.', 'До её конца не перезагружайте сервер и не трогайте другие диски.' }
         } elseif ($soon) {
             Found @{ key = 'raid'; level = 'warn'; title = 'RAID-контроллер предупреждает о дисках'; seen = $soon.Text; url = $url; why = 'Массив пока работает, но запас прочности уменьшился или скоро уменьшится.'
-                fix = 'Проверьте, что копия данных свежая.', 'Предсказан отказ: закажите такой же диск и замените, не дожидаясь.', 'Идёт перестройка: ничего не вынимайте и не перезагружайте.' }
+                fix = 'Проверьте, что копия данных свежая.', 'Предсказан отказ: закажите такой же диск и замените, не дожидаясь.', $led, 'Идёт перестройка: ничего не вынимайте и не перезагружайте.' }
         }
         if ($cache) {
             Found @{ key = 'raid-cache'; level = 'warn'; title = 'Неисправны батарея или кэш RAID-контроллера'; seen = $cache.Text; url = 'https://phabricator.wikimedia.org/T202051'
@@ -895,8 +878,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
 
     Check 'Файловые системы' {
         foreach ($v in Get-Volume | Where-Object { "$($_.DriveType)" -eq 'Fixed' -and "$($_.HealthStatus)" -notin 'Healthy', 'Unknown', '' }) {
-            $l = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $v.FileSystemLabel }
-            Found @{ key = 'ntfs'; level = 'crit'; title = "Том $l требует проверки"; seen = "Состояние: $($v.HealthStatus)"; url = $MSStorage
+            $l = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { "$($v.Path)".TrimEnd('\') }
+            Found @{ key = 'ntfs'; level = 'crit'; title = "Том $(if ($v.DriveLetter) { $l } else { "без буквы «$($v.FileSystemLabel)»" }) требует проверки"; seen = "Состояние: $($v.HealthStatus)"; url = $MSStorage
                 why = 'Windows нашла повреждения файловой системы и ждёт ремонта.'
                 fix = 'Проверьте диск и сделайте копию данных.', "Проверка без остановки: ``chkdsk $l /scan``.", "Ремонт в выделенное время: ``chkdsk $l /spotfix``, не помогло — ``chkdsk $l /f``." }
         }
@@ -943,7 +926,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if (-not $linked) {
             Found @{ key = 'no-net'; level = 'crit'; title = 'Сеть не подключена'; seen = $cards | ForEach-Object { "$($_.Name): $($_.Status)" }
                 why = 'Кабель не подключён, порт коммутатора выключен или карта отключена.'
-                fix = 'Проверьте кабель и индикатор порта, переставьте в другой порт коммутатора.', 'Проверьте, включена ли карта: `Get-NetAdapter`. Включить: `Enable-NetAdapter -Name "Имя"`.' }
+                fix = 'Проверьте кабель и индикатор порта, переставьте в другой порт коммутатора.', $(if ("$($cards.Status)" -match 'Disabled') { 'Карта отключена в самой Windows, включите её: `Enable-NetAdapter -Name КАРТА`.' })
+                put = @{ 'КАРТА' = ($cards | Where-Object { "$($_.Status)" -eq 'Disabled' }).Name } }
             return
         }
         $noDhcp = @($cfg | Where-Object { $_.InterfaceIndex -in $linked.ifIndex -and $_.DHCPEnabled -and "$($_.IPAddress)" -match '\b169\.254\.' })
@@ -1011,7 +995,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($domain -and -not $away -and -not (Get-NetConnectionProfile | Where-Object { "$($_.NetworkCategory)" -eq 'DomainAuthenticated' })) {
             Found @{ key = 'net-profile'; level = 'warn'; title = 'Windows не узнала доменную сеть'; seen = Get-NetConnectionProfile | ForEach-Object { "$($_.InterfaceAlias): профиль $($_.NetworkCategory)" }
                 why = 'Брандмауэр включил правила для чужой сети: могут не работать RDP, папки и удалённое управление.'
-                fix = 'Переподключите карту: `Restart-NetAdapter *`. Удалённый сеанс прервётся.', 'Server 2025 на контроллере домена: поставьте обновления не старее KB5060842 (июнь 2025).', 'Проверьте доступность контроллера домена.' }
+                put = @{ 'КАРТА' = (Get-NetConnectionProfile).InterfaceAlias }; fix = 'Переподключите карту: `Restart-NetAdapter -Name КАРТА`. Удалённый сеанс прервётся.', 'Server 2025 на контроллере домена: поставьте обновления не старее KB5060842 (июнь 2025).', 'Проверьте доступность контроллера домена.' }
         }
     }
     $seesDomain = $domain -and @($net.dns | Where-Object { $_ -notin $net.dead -and $_ -notin $net.foreign }).Count
@@ -1033,7 +1017,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Found @{ key = 'time'; level = 'warn'; title = 'Часы ни с кем не сверяются'; seen = "Источник времени: $("$(w32tm /query /source)".Trim())"
                 why = 'Часы медленно уходят. При расхождении больше 5 минут Kerberos не пускает в домен.'
                 fix = 'Обычный компьютер домена: `w32tm /config /syncfromflags:domhier /update`, затем `Restart-Service w32time`.',
-                    'Главный контроллер (роль PDC): `w32tm /config /manualpeerlist:"СЕРВЕР1,0x8 СЕРВЕР2,0x8" /syncfromflags:manual /reliable:yes /update`, затем `Restart-Service w32time`.' }
+                    'Главный контроллер (роль PDC): `w32tm /config /manualpeerlist:"0.pool.ntp.org,0x8 1.pool.ntp.org,0x8" /syncfromflags:manual /reliable:yes /update`, затем `Restart-Service w32time`. Есть свои серверы времени: впишите их вместо pool.ntp.org.' }
         }
         if (-not $src) { throw 'сервер времени не задан' }
         $m = @(w32tm /stripchart /computer:$src /samples:2 /dataonly | Select-String '([+-]\d+[.,]\d+)s')
@@ -1054,7 +1038,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 Found @{ key = 'trust'; level = 'crit'; title = 'Потеряно доверие с доменом'; seen = "Безопасный канал с $domain не работает"
                     url = 'https://winitpro.ru/index.php/2014/09/18/vosstanovlenie-doveritelnyx-otnoshenij-bez-perevvoda-v-domen/'
                     why = 'Пароль компьютера в домене не совпадает с локальным. Обычно так бывает после восстановления из копии или снимка либо когда в домен ввели другой ПК с тем же именем.'
-                    fix = "Проверьте, что контроллер доступен: ``nltest /dsgetdc:$domain /force``.", 'Почините без вывода из домена: `Test-ComputerSecureChannel -Repair -Credential ДОМЕН\АДМИН`.',
+                    fix = "Проверьте, что контроллер доступен: ``nltest /dsgetdc:$domain /force``.", 'Почините без вывода из домена: `Test-ComputerSecureChannel -Repair -Credential (Get-Credential)`.',
                         'Доменная учётная запись не входит: войдите локальным администратором или отключите сеть и войдите с сохранённым паролем.' }
             }
         }
@@ -1089,7 +1073,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                     url = 'https://winitpro.ru/index.php/2014/05/07/poisk-istochnika-blokirovki-uchetnoj-zapisi-polzovatelya-v-active-directory/'
                     why = 'Где-то сохранён старый пароль: служба, задание планировщика, сетевой диск, телефон с почтой или забытый сеанс RDP.'
                     fix = 'На указанном компьютере проверьте сохранённые пароли (`rundll32 keymgr.dll,KRShowKeyMgr`), службы, задания и отключённые сеансы (`quser`).',
-                        'Компьютер не указан: ищите 4771 и 4776 на контроллерах, это телефон, почта, VPN или Wi-Fi.', 'Сначала уберите старый пароль, потом разблокируйте: `Unlock-ADAccount ЛОГИН`.' }
+                        'Компьютер не указан: ищите 4771 и 4776 на контроллерах, это телефон, почта, VPN или Wi-Fi.', 'Сначала уберите старый пароль, потом разблокируйте: `Unlock-ADAccount ЛОГИН`.'
+                    put = @{ 'ЛОГИН' = $l | ForEach-Object { $_.Group[0].Properties[0].Value } } }
             }
         }
     }
@@ -1113,7 +1098,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                     $(if ($e) { "$(When $e.TimeCreated), событие $($e.Id): $(Get-EventText $e)" } elseif ($failed) { "Код ошибки ${code}: $((New-Object ComponentModel.Win32Exception $code).Message)" } else { 'Ошибок нет: её остановили вручную или она завершилась сама' })
                 cause = $(if ($code -eq 112) { 'space-sys', 'space' } elseif ($code -in 8, 14, 1450, 1455) { 'commit' })
                 why = 'Служба должна запускаться сама, но сейчас остановлена.'
-                fix = $(if ($ServiceErrors[$code]) { $ServiceErrors[$code].Replace('ИМЯ', $s.Name) }), "Запустите: ``Start-Service '$($s.Name)'``. Не запустилась: точный текст ошибки в журнале «Система».",
+                put = @{ 'СЛУЖБА' = $s.Name }
+                fix = $ServiceErrors[$code], "Запустите: ``Start-Service $(Quote $s.Name)``. Не запустилась: точный текст ошибки в журнале «Система».",
                     $(if (-not $failed -and -not $e) { 'Служба не нужна: переведите её в режим «Вручную».' }) }
         }
     }
@@ -1233,7 +1219,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Found @{ key = 'license'; level = 'warn'; title = 'Windows не активирована'; seen = "$($l.Name), причина 0x$('{0:X8}' -f $l.LicenseStatusReason)"
                 why = 'Ключ не подтверждён: не найден сервер KMS, сменилось железо или закончился пробный срок.'
                 fix = 'Подробности: `slmgr /dlv`. Повторить активацию: `slmgr /ato`.', 'KMS: проверьте запись `nslookup -type=srv _vlmcs._tcp` и порт 1688.',
-                    $(if ("$($cv.EditionID)" -match 'Eval') { 'Пробная версия Server по окончании срока выключается каждый час. Переведите её в полную: `DISM /Online /Set-Edition:ServerStandard /ProductKey:КЛЮЧ /AcceptEula`.' }) }
+                    $(if ("$($cv.EditionID)" -match 'Eval') { "Пробная версия Server по окончании срока выключается каждый час. Переведите её в полную: ``DISM /Online /Set-Edition:$($cv.EditionID -replace 'Eval') /ProductKey:КЛЮЧ /AcceptEula``." }) }
         }
     }
 
@@ -1382,10 +1368,12 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             }
             if ($noCopy) {
                 Found @{ key = 'sql-backup'; level = 'crit'; title = 'У баз SQL Server нет свежей копии'; seen = $noCopy | Select-Object -First 10 | ForEach-Object { "$($_.name): последняя копия $(& $age $_.data)" }; why = 'При отказе диска или атаке шифровальщика базу будет не из чего восстановить.'
-                    fix = 'Сделайте копию сейчас: `BACKUP DATABASE [БАЗА] TO DISK = ''путь'' WITH COMPRESSION, CHECKSUM`.', 'Поставьте ежедневное копирование в расписание и раз в месяц проверяйте восстановление.', 'ВМ копируется целиком (Veeam и подобные): включите обработку приложений, иначе SQL Server о копии не знает.' }
+                    put = @{ 'БАЗА' = $noCopy | ForEach-Object { $_.name } }
+                    fix = 'Сделайте копию сейчас: `BACKUP DATABASE [БАЗА] TO DISK = ''БАЗА.bak'' WITH CHECKSUM`. Файл ляжет в папку копий этого SQL Server.', 'Поставьте ежедневное копирование в расписание и раз в месяц проверяйте восстановление.', 'ВМ копируется целиком (Veeam и подобные): включите обработку приложений, иначе SQL Server о копии не знает.' }
             }
             if ($noLog) {
                 Found @{ key = 'sql-nolog'; level = 'warn'; title = 'Журналы транзакций SQL Server не копируются'; seen = $noLog | Select-Object -First 10 | ForEach-Object { "$($_.name): модель $($_.model), копия журнала $(& $age $_.log)" }; why = 'В модели FULL журнал растёт, пока его не скопируют, и однажды займёт весь диск.'
+                    put = @{ 'БАЗА' = $noLog | ForEach-Object { $_.name } }
                     fix = 'Добавьте копирование журнала каждые 15–60 минут.', 'Восстановление на момент времени не нужно: переключите базу в SIMPLE, `ALTER DATABASE [БАЗА] SET RECOVERY SIMPLE`.' }
             }
         }
@@ -1408,7 +1396,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 if ($services | Where-Object { "$($_.Name) $($_.DisplayName)" -match $BackupTools }) { return $NA }   # копирует другая программа, её итог отсюда не виден
                 Found @{ key = 'no-backup'; level = $(if ($isVM) { 'info' } else { 'warn' }); title = 'Не видно, чтобы этот сервер копировали'; seen = 'Нет ни службы программы копирования, ни записей архивации Windows за месяц'
                     why = $(if ($isVM) { 'Виртуальную машину обычно копируют через гипервизор, изнутри этого не видно. Но если её забыли добавить в задание, восстанавливать будет не из чего.' } else { 'При отказе диска или атаке шифровальщика восстанавливать будет не из чего.' })
-                    fix = 'Найдите этот сервер в заданиях копирования и проверьте дату последней копии.', 'Не нашли: сделайте копию сейчас, `Install-WindowsFeature Windows-Server-Backup`, затем `wbadmin start backup -backupTarget:E: -allCritical -vssFull -quiet`, и добавьте сервер в задание.',
+                    put = @{ 'ДИСК' = Get-Volume | Where-Object { $_.DriveLetter -and "$($_.DriveType)" -eq 'Fixed' -and "$($_.DriveLetter):" -ne $env:SystemDrive } | Sort-Object SizeRemaining | Select-Object -Last 1 | ForEach-Object { "$($_.DriveLetter):" } }
+                    fix = 'Найдите этот сервер в заданиях копирования и проверьте дату последней копии.', 'Не нашли: сделайте копию сейчас, `Install-WindowsFeature Windows-Server-Backup`, затем `wbadmin start backup -backupTarget:ДИСК -allCritical -vssFull -quiet`, и добавьте сервер в задание. Внешний диск или сетевая папка `\\СЕРВЕР\ПАПКА` надёжнее: копия переживёт отказ этого сервера.',
                         'Держите одну копию там, куда с сервера не попасть: шифровальщик портит и копии. Раз в квартал проверяйте восстановление.' }
                 return
             }
@@ -1422,8 +1411,9 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Check 'Снимки виртуальных машин' {
                 $s = @(Get-VM | Get-VMSnapshot | Where-Object { $_.CreationTime -lt $now.AddDays(-7) } | Sort-Object CreationTime)
                 if ($s) {
+                    $cut = $s | Select-Object -First 5 | ForEach-Object { '`Remove-VMSnapshot -VMName {0} -Name {1}`' -f (Quote $_.VMName), (Quote $_.Name) }
                     Found @{ key = 'snapshot'; level = 'warn'; title = 'Старые снимки виртуальных машин'; seen = $s | Select-Object -First 8 | ForEach-Object { "$($_.VMName): «$($_.Name)» от $(Day $_.CreationTime)" }; why = 'Снимок растёт с каждой записью: ВМ тормозит, а место на хосте кончается.'
-                        fix = 'Удалите ненужные в спокойное время: `Remove-VMSnapshot -VMName ИМЯ -Name СНИМОК`. Слияние нагрузит диск.', 'Не храните снимки вместо резервных копий.' }
+                        fix = "Удалите ненужные в спокойное время: $($cut -join ', '). Слияние нагрузит диск.", 'Не храните снимки вместо резервных копий.' }
                 }
             }
         }
@@ -1461,7 +1451,8 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             }
             foreach ($r in $g.Group | Where-Object { $hits[$_.title] }) {
                 $external = $true
-                $seen = @(foreach ($h in $hits[$r.title].Values | Where-Object { $_.Count -ge [math]::Max(1, [int]$r.min) } | Sort-Object Count -Descending | Select-Object -First 5) {
+                $shown = @($hits[$r.title].Values | Where-Object { $_.Count -ge [math]::Max(1, [int]$r.min) } | Sort-Object Count -Descending | Select-Object -First 5)
+                $seen = @(foreach ($h in $shown) {
                     $label = $h.Who; $from = " ($($h.Last.ProviderName), событие $($h.Last.Id))"
                     if ($label -match 'Harddisk(\d+)') {
                         $n = [int]$Matches[1]; $label = if ($diskName[$n]) { $diskName[$n] } else { "диск $n (сейчас не подключён)" }
@@ -1471,9 +1462,14 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                     "${label}$(if ($label -notmatch '[.…]$') { ':' }) $(Often $h.Count $h.Last.TimeCreated)$from"
                 })
                 if (-not $seen) { continue }
-                if ($r.key -eq 'svc-crash') {   # подставляем имя службы в команду
-                    $one = $services | Where-Object DisplayName -in $hits[$r.title].Keys | Select-Object -First 1
-                    if ($one) { $r = $r.Clone(); $r.fix = $r.fix -replace 'ИМЯ', $one.Name }
+                if ($r.put) {   # имена для команд — из этих же событий
+                    $names = @{}
+                    foreach ($w in $r.put.Keys) {
+                        $names[$w] = foreach ($h in $shown) { $p = @($h.Last.Properties | ForEach-Object { "$($_.Value)".Trim() }); if ($r.put[$w] -is [int]) { $p[$r.put[$w]] } else { foreach ($v in $p) { if ($v -cmatch $r.put[$w]) { $Matches[0]; break } } } }
+                    }
+                    if ($names['СЛУЖБА']) { $names['СЛУЖБА'] = ($services | Where-Object DisplayName -in $names['СЛУЖБА']).Name }   # в событии имя для людей, а команде нужно короткое
+                    if ($domain -and (-not $isDC -or $names['ДОМЕН'] -eq ($domain -split '\.')[0])) { $names.Remove('ДОМЕН') }   # свой домен впишет Found, полным именем. Чужой бывает только у контроллера: доверенный
+                    $r = $r.Clone(); $r.put = $names
                 }
                 if ($external) {
                     Found @{ key = 'disk-usb'; level = 'info'; title = 'Ошибки на съёмном диске'; seen = $seen; why = 'Диск внешний или уже отключён. Чаще всего флешку вынули без извлечения, но она может и отказывать.'

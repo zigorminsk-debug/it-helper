@@ -32,6 +32,11 @@ $base = @($ast.EndBlock.Statements | Where-Object Left | ForEach-Object { "$($_.
 $taken = Find $ast 'FunctionDefinition' | ForEach-Object { $f = $_; Get-Own $f | Where-Object { $_ -in $base } | ForEach-Object { "$($f.Name): `$$_" } }
 Want 'имена из базы знаний внутри функций не заняты' ($base -contains 'First' -and -not $taken) "$($taken -join ', ')"
 
+$put = @(Set-Names 'Запустите: `sc.exe qc СЛУЖБА`.', 'СЛУЖБА без команды, `df`, СЛУЖБА, `ls`', 'Копия: `BACKUP DATABASE [СЛУЖБА] TO DISK = ''СЛУЖБА.bak''`' @{ 'СЛУЖБА' = 'MSSQL$1C', ' MSSQL$1C ', '', 'Bob''s]', 'a&calc', '-x', '`x', 'Spooler' })
+$same = @("Запустите: ``sc.exe qc 'MSSQL`$1C'``, ``sc.exe qc 'Bob''s]'``, ``sc.exe qc Spooler``.", 'СЛУЖБА без команды, `df`, СЛУЖБА, `ls`', 'Копия: `BACKUP DATABASE [MSSQL$1C] TO DISK = ''MSSQL$1C.bak''`, `BACKUP DATABASE [Bob''s]]] TO DISK = ''Bob''''s].bak''`, `BACKUP DATABASE [Spooler] TO DISK = ''Spooler.bak''`')
+Want 'имена в командах: простое, со знаками, опасные' (($put -join "`n") -ceq ($same -join "`n")) ($put -join ' / ')
+Want 'имени нет: слово остаётся' ((Set-Names 'Запустите: `sc.exe qc СЛУЖБА`.' @{ 'СЛУЖБА' = $null }) -ceq 'Запустите: `sc.exe qc СЛУЖБА`.')
+
 '── Поломки'
 $null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Проверочная служба'; $null = sc.exe start diagtest
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n192.0.2.10 oldserver"
@@ -95,18 +100,22 @@ function Write-Classic([string]$Log, [string]$Source, [int]$Id, [object[]]$Text)
 }
 $star = @{ 'disk-timeout' = 'storahci'; rc4 = 'Kdcsvc' }   # чем заменить «любой источник»
 $plain = 0..24 | ForEach-Object { "поле$_" }
+$real = @{   # что в этих полях стоит на самом деле: по ним видно, те ли имена попали в команды
+    netlogon = @{ 0 = 'FILIAL' }; 'svc-crash' = @{ 0 = 'Проверочная служба' }; 'iis-pool' = @{ 0 = 'Сайт 1С' }; ntfs = @{ 0 = 'E:' }; 'vss-lost' = @{ 1 = 'F:' }; 'krb-spn' = @{ 0 = 'fs1$'; 2 = 'cifs/fs1.corp.local' }
+    'dns-client' = @{ 0 = 'portal.corp.local' }; 'smb-guest' = @{ 3 = '\\NAS' }; 'sql-backup' = @{ 0 = 'BACKUP DATABASE Buh' }; 'sql-disk' = @{ 4 = 'D:\Bases\Торговля 11.mdf' }
+}
 $logs = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogNames()
 $samples = @(foreach ($r in $Rules) {
     foreach ($s in $r.ev.Keys) {
         $source = if ($s -ne '*') { $s } elseif ($star[$r.key]) { $star[$r.key] } else { 'MSSQLSERVER' }
-        foreach ($id in $r.ev[$s]) { [pscustomobject]@{ Rule = $r; Source = $source; Id = $id; Min = [math]::Max(1, [int]$r.min); Data = $(if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $plain }); Why = 'не записалось' } }
+        foreach ($id in $r.ev[$s]) { [pscustomobject]@{ Rule = $r; Source = $source; Id = $id; Min = [math]::Max(1, [int]$r.min); Data = $(if ($source -in 'disk', 'storahci') { '\Device\Harddisk0\DR0', '1' } else { $n = $plain.Clone(); foreach ($i in $real[$r.key].Keys) { $n[$i] = $real[$r.key][$i] }; $n }); Why = 'не записалось' } }
     }
 })
 function Test-Written { Start-Sleep 3; foreach ($x in $samples | Where-Object Why) { if (@(Get-Events $x.Rule.log "*[System[Provider[@Name='$($x.Source)'] and EventID=$($x.Id) and TimeCreated[timediff(@SystemTime) <= 600000]]]").Count -ge $x.Min) { $x.Why = '' } } }
 foreach ($x in $samples) {   # по описанию события, если оно есть
     try {
         $typed = (Get-WinEvent -ListProvider $x.Source -ErrorAction SilentlyContinue).Events | Where-Object { ($_.Id -band 0xFFFF) -eq $x.Id -and $_.Template -match '<data' }
-        foreach ($n in 1..$x.Min) { if ($typed) { Write-Typed $x.Source $x.Id } else { Write-Classic $x.Rule.log $x.Source $x.Id $x.Data } }
+        foreach ($n in 1..$x.Min) { if ($typed) { Write-Typed $x.Source $x.Id $(if ($real[$x.Rule.key]) { $real[$x.Rule.key] } else { @{} }) } else { Write-Classic $x.Rule.log $x.Source $x.Id $x.Data } }
     } catch { $x.Why = "$($_.Exception.Message)".Trim() }
 }
 Test-Written
@@ -144,11 +153,11 @@ $diff = @(Compare-Object @(& $names $one) @(& $names $ru))
 Want 'с русскими числами и датами находки те же' (-not $diff) (($diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
 
 '── Домен, SMART, нагрузка: вместо настоящих данных образцы'
-$real = ${function:Get-Events}
+$events = ${function:Get-Events}
 if ($fake) { $fake | Add-Member ScriptMethod FormatDescription { "Образец события $($this.Id)" } }
 function Get-Events([string]$Log, [string]$Query, [int]$Max = 20000) {
     if ($Log -eq 'Security') { return 1..3 | ForEach-Object { [pscustomobject]@{ Properties = @(@{ Value = 'ivanov' }, @{ Value = 'PC-17' }) } } }
-    & $real $Log $Query $Max
+    & $events $Log $Query $Max
     if (-not $Log) { foreach ($f in $fake | Where-Object { $Query -match "Path='$([regex]::Escape($_.Log))'" }) { 1..[math]::Max(1, [int]$f.Rule.min) | ForEach-Object { $f } } }
 }
 function Get-CimInstance {
@@ -180,6 +189,7 @@ function Measure-Load { [pscustomobject]@{ Cpu = 97; Apps = @([pscustomobject]@{
 $bin = "$env:TEMP\raid"; $null = New-Item $bin -ItemType Directory -Force; $env:PATH += ";$bin"   # утилиты RAID-контроллеров, вывод по документации Broadcom, Huawei и HPE
 Set-Content "$bin\storcli64.cmd", "$bin\ssacli.cmd" '@type "%~dpn0.txt"' -Encoding ASCII
 Set-Content "$bin\storcli64.txt" -Encoding ASCII @'
+Controller = 0
 DG/VD TYPE  State Access Consist Cache Cac sCC     Size Name
 0/0   RAID1 Optl  RW     Yes     RWBD  -   ON  1.745 TB main
 1/1   RAID5 Dgrd  RW     No      RWBD  -   ON  5.236 TB data
@@ -196,18 +206,24 @@ Predictive Failure Count = 3
 S.M.A.R.T alert flagged by drive = No
 '@
 Set-Content "$bin\ssacli.txt" -Encoding ASCII @'
+Smart Array P440ar in Slot 3 (Embedded)   (sn: PDNLH0BRH0C0AB)
       logicaldrive 1 (931.5 GB, RAID 1, OK)
       physicaldrive 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)
+      physicaldrive 1I:1:2 (port 1I:box 1:bay 2, SATA HDD, 1 TB, Predictive Failure)
       physicaldrive 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)
    Controller Status: OK
    Cache Status: Temporarily Disabled
    Battery/Capacitor Status: Recharging
 '@
-$raid = @(Read-Raid ((Get-Content "$bin\storcli64.txt") + (Get-Content "$bin\ssacli.txt")))
-Want 'разбор storcli и ssacli' ((($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join "`n") -eq (@('ok том 0/0, RAID1, 1.745 TB: Optl', 'crit том 1/1, RAID5, 5.236 TB: Dgrd, работает без одного из дисков', 'warn том 2/2, RAID1, 1.745 TB: Dgrd, идёт перестройка', 'crit диск 252:3, 3.637 TB: Offln, отключён',
-    'warn диск 252:4, 1.745 TB: Rbld, идёт перестройка', 'cache батарея CVPM02: Failed', 'warn диск /c0/e252/s0 предсказывает свой отказ', 'ok том 1 (931.5 GB, RAID 1, OK)', 'ok диск 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)', 'ok диск 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)', 'cache Cache Status: Temporarily Disabled') -join "`n")) (($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join '; ')
+$raid = @(Read-Raid -Tool утилита ((Get-Content "$bin\storcli64.txt") + (Get-Content "$bin\ssacli.txt")))
+Want 'разбор storcli и ssacli' ((($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join "`n") -eq (@('ok том 0/0, RAID1, 1.745 TB: Optl', 'crit том 1/1, RAID5, 5.236 TB: Dgrd, работает без одного из дисков', 'warn том 2/2, RAID1, 1.745 TB: Dgrd, идёт перестройка', 'crit диск /c0/e252/s3, 3.637 TB: Offln, отключён',
+    'warn диск /c0/e252/s4, 1.745 TB: Rbld, идёт перестройка', 'cache батарея CVPM02: Failed', 'warn диск /c0/e252/s0 предсказывает свой отказ', 'ok том 1 (931.5 GB, RAID 1, OK)', 'ok диск 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)', 'warn диск 1I:1:2 (port 1I:box 1:bay 2, SATA HDD, 1 TB, Predictive Failure)', 'ok диск 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)', 'cache Cache Status: Temporarily Disabled',
+    'led утилита /c0/e252/s3 start locate', 'led утилита /c0/e252/s0 start locate', 'led утилита ctrl slot=3 pd 1I:1:2 modify led=on') -join "`n")) (($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join '; ')
 $member = 'cpu', 'slow-disk', 'disk', 'raid', 'raid-cache', 'dns', 'net-profile', 'time', 'trust'; $role = 3
-foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, @{ role = 3; name = 'сервер в домене'; keys = $member + 'rds' + 'rds-drain' }, @{ role = 2; name = 'контроллер домена'; keys = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'sysvol', 'lockout' }) {
+$say = @('nltest /dsgetdc:corp.local /force', '\\corp.local\SYSVOL', 'nslookup portal.corp.local 10.0.0.1', 'nslookup portal.corp.local 8.8.8.8', "sc.exe failure diagtest reset= 86400 actions= restart/60000", "Start-WebAppPool -Name 'Сайт 1С'", 'chkdsk E: /scan',
+    'vssadmin resize shadowstorage /for=F: /on=F: /maxsize=20%', 'setspn -Q cifs/fs1.corp.local', 'net use \\NAS\ПАПКА /user:NAS\ПОЛЬЗОВАТЕЛЬ', "BACKUP DATABASE [Buh] TO DISK = 'Buh.bak' WITH CHECKSUM; RESTORE VERIFYONLY FROM DISK = 'Buh.bak'",
+    "DECLARE @db sysname = (SELECT DB_NAME(database_id) FROM sys.master_files WHERE physical_name = 'D:\Bases\Торговля 11.mdf'); DBCC CHECKDB (@db) WITH NO_INFOMSGS", 'storcli64 /c0/e252/s3 start locate', 'storcli64 /c0/e252/s0 start locate')
+foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member; say = $say }, @{ role = 3; name = 'сервер в домене'; keys = $member + 'rds' + 'rds-drain' }, @{ role = 2; name = 'контроллер домена'; keys = 'cpu', 'slow-disk', 'disk', 'dns', 'net-profile', 'time', 'sysvol', 'lockout'; say = 'Unlock-ADAccount ivanov', 'nltest /dsgetdc:FILIAL /force', '\\corp.local\SYSVOL' }) {
     $role = $case.role; $m = Invoke-Diagnosis 1 1
     foreach ($k in $case.keys) { Want "$($case.name): $k" ($m.Findings.Key -contains $k) }
     Want "$($case.name): Storage Spaces" (@($m.Findings.Title -match 'Storage Spaces «Volume2» работает без|Storage Spaces «Volume1» недоступен').Count -eq 2)
@@ -216,6 +232,10 @@ foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member }, 
         foreach ($r in $fake.Rule | Select-Object -Unique) { if ($r.log -in $logs) { Want "$($r.key): $($r.title) (образец)" ($m.Findings.Title -contains $r.title) } else { "        $($r.key): журнала «$($r.log)» здесь нет" } }
         Show ($m.Findings | Where-Object { $_.Title -in $fake.Rule.title })
     }
+    $commands = @([regex]::Matches(($m.Findings.Fix -join "`n"), '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value })   # известные имена уже стоят в командах
+    foreach ($c in $case.say) { Want "$($case.name): команда $c" ($commands -contains $c) "$(($commands | Where-Object { $_ -like "$(($c -split ' ')[0])*" }) -join ' / ')" }
+    $empty = @($commands | Where-Object { ($_ -replace 'ПАПКА|ПОЛЬЗОВАТЕЛЬ|УЧЁТКА|КЛЮЧ|\\\\СЕРВЕР\\C\$') -cmatch '[А-ЯЁ]{3,}' } | Select-Object -Unique)   # этого программа знать не может
+    Want "$($case.name): в командах нет слов вместо известных имён" (-not $empty) ($empty -join ' / ')
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
     Show ($m.Findings | Where-Object { $_.Key -in $case.keys })
 }
