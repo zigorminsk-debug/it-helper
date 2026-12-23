@@ -78,7 +78,7 @@ switch ($Part) {
 }
 
 'dc-sysvol' {
-    Stop-Service Netlogon -Force; $null = net.exe share SYSVOL /delete /y; Test-Here; $f = $r.Findings | Where-Object Key -eq 'sysvol'; Want 'контроллер не раздаёт SYSVOL' ($f.Level -eq 'crit' -and "$($f.Seen)" -match 'SYSVOL, NETLOGON') "$($f | ConvertTo-Json -Compress)"
+    Stop-Service Netlogon -Force; $null = net.exe share SYSVOL /delete /y; Test-Here; $f = $r.Findings | Where-Object Key -eq 'sysvol'; Want 'контроллер не раздаёт SYSVOL' ($f.Level -eq 'crit' -and "$($f.Seen)" -match 'Нет общих папок: SYSVOL') "$($f | ConvertTo-Json -Compress)"
     Start-Service Netlogon; Start-Sleep 15; Test-Here; Want 'папки вернулись' ($keys -notcontains 'sysvol') ($keys -join ', ')
 }
 
