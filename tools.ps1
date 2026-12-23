@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 
 function Step([string]$Name, [double]$Part) { Send $(if ($PSBoundParameters.ContainsKey('Part')) { @{ Step = $Name; Part = $Part } } else { @{ Step = $Name } }) }
 function Say([string]$Text) { Send @{ Text = $Text } }
-function Get-Reason($e) { "$($e.Exception.Message)".Trim() -replace '\s+', ' ' }
+function Get-Reason($e) { $x = $e.Exception; while ($x -is [Management.Automation.MethodInvocationException] -and $x.InnerException) { $x = $x.InnerException }; "$($x.Message)".Trim() -replace '\s+', ' ' }   # без «Исключение при вызове…»
 
 function Invoke-Program([string]$File, [string]$Arguments, [Text.Encoding]$Encoding = [Console]::OutputEncoding, [switch]$Quiet) {
     # Строки программы идут на экран по мере работы, проценты — в полосу. Возвращает код выхода.

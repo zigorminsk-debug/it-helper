@@ -3,11 +3,11 @@
 if (-not $env:CI) { throw 'Тест меняет настройки Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'; $failed = 0
 trap { "::error::Тест прервался на строке $($_.InvocationInfo.ScriptLineNumber): $_" -replace '\r?\n', ' '; break }
-$root = Split-Path $PSScriptRoot; $tools = "$root\tools.ps1"; $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
+$root = Split-Path $PSScriptRoot; $toolsFile = "$root\tools.ps1"; $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
 function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })"; if ($env:GITHUB_ACTIONS) { "::error::${Name}: $($Detail -replace '\s+', ' ')" } } }
 function Use([string]$Name, $Arguments) {   # как программа: отдельный процесс, ответ строками JSON. В $said — весь текст, в $data — результат, в $bad — ошибка
     $script:said = ''; $script:data = $null; $script:bad = ''; $clock = [Diagnostics.Stopwatch]::StartNew()
-    $env:DIAG_DO = $Name; $env:DIAG_FILE = $tools; $env:DIAG_WITH = ConvertTo-Json -InputObject $(if ($Arguments) { $Arguments } else { @{} }) -Compress
+    $env:DIAG_DO = $Name; $env:DIAG_FILE = $toolsFile; $env:DIAG_WITH = ConvertTo-Json -InputObject $(if ($Arguments) { $Arguments } else { @{} }) -Compress
     [Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'   # иначе строка в потоке ошибок остановит тест
     $lines = @(powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '$a = @{ Do = $env:DIAG_DO; With = $env:DIAG_WITH }; & $env:DIAG_FILE @a' 2>&1 | ForEach-Object { "$_" })
     foreach ($l in $lines) {
@@ -18,7 +18,7 @@ function Use([string]$Name, $Arguments) {   # как программа: отд�
 }
 
 '── Имена'
-$page = Get-Content "$root\app\app.html" -Raw -Encoding UTF8; . $tools
+$page = Get-Content "$root\app\app.html" -Raw -Encoding UTF8; . $toolsFile
 $need = @([regex]::Matches($page, "id: '([\w-]+)', title:|printing\('([\w-]+)'") | ForEach-Object { "$($_.Groups[1])$($_.Groups[2])" }) + 'print' | Select-Object -Unique
 $odd = @($need | Where-Object { -not $Tools[$_] }) + @($Tools.Keys | Where-Object { $_ -notin $need }); Want 'инструменты на странице и в скрипте одни и те же' ($need.Count -gt 15 -and -not $odd) ($odd -join ', ')
 
