@@ -759,17 +759,19 @@ function Get-Threats {
     $mail = foreach ($r in & $ask affectedProduct "productFamily eq 'Server Software' and $ids" | Where-Object product -like '*Exchange*') {
         $k = @($r.kbArticles)[0]; [ordered]@{ P = $r.product; F = "$($k.fixedBuildNumber)"; K = "$(if ($k) { "KB$($k.articleName)" })"; D = & $day $r.releaseDate; C = @($r.cveNumber) }
     }
-    $edge = @(foreach ($c in @(($kev | Where-Object product -like '*Chromium*' | Sort-Object dateAdded -Descending).cveID | Select-Object -First 3)) {   # Edge из Chromium: первая безопасная версия каждого канала
-        $x = @(& $ask affectedProduct "productFamily eq 'Browser' and cveNumber eq '$c'" | ForEach-Object { $r = $_; foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '^\d+(\.\d+){3}$') { [ordered]@{ V = "$($k.fixedBuildNumber)"; C = $c; D = & $day $r.releaseDate } } } })
-        if ($x) { $x; break }
-    })
-    $office = @(try {   # выпуски Office по каналам обновления: сборка и день
-        foreach ($c in Get-Web 'https://clients.config.office.net/releases/v1.0/OfficeReleases' | ConvertFrom-Json) {
-            $id = "$(@($c.officeVersions)[0].cdnBaseUrl)" -replace '^.*/'; if ($id) { [ordered]@{ Id = $id; N = $c.channelId; V = @($c.officeVersions | Select-Object -First 60 | ForEach-Object { "$($_.buildVersion) $(& $day $_.availabilityDate) $(& $day $_.endOfSupportDate)" }) } }
+    $share = foreach ($r in & $ask affectedProduct "productFamily eq 'Microsoft Office' and $ids" | Where-Object product -match 'SharePoint.*(2016|2019|Subscription)') {
+        $k = @($r.kbArticles); if ("$($k[0].fixedBuildNumber)" -match '^16(\.\d+){3}$') { [ordered]@{ P = $r.product; F = "$($k[0].fixedBuildNumber)"; K = ($k | ForEach-Object { "KB$($_.articleName)" }) -join ', '; D = & $day $r.releaseDate; C = @($r.cveNumber) } }
+    }
+    $edge = @(foreach ($c in @(($kev | Where-Object product -like '*Chromium*').cveID)) {   # Edge из Chromium: первая безопасная версия каждого канала. В каталог попадают и старые дыры, поэтому берём ту, что закрыта последней
+        , @(& $ask affectedProduct "productFamily eq 'Browser' and cveNumber eq '$c'" | ForEach-Object { $r = $_; foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '^\d+(\.\d+){3}$') { [ordered]@{ V = "$($k.fixedBuildNumber)"; C = $c; D = & $day $r.releaseDate } } } })
+    }) | Where-Object { $_ } | Sort-Object { ($_ | ForEach-Object { [version]$_.V } | Measure-Object -Maximum).Maximum } | Select-Object -Last 1
+    $office = @(try {   # выпуски Office по каналам обновления: сборка, день выпуска, конец поддержки
+        foreach ($c in (Get-Web 'https://clients.config.office.net/releases/v1.0/OfficeReleases' | ConvertFrom-Json)) {
+            $id = "$(@($c.officeVersions)[0].cdnBaseUrl)" -replace '^.*/'; if ($id -and $c.channelId -ne 'BetaChannel') { [ordered]@{ Id = $id; N = $c.channelId; V = @($c.officeVersions | Select-Object -First 30 | ForEach-Object { "$($_.buildVersion) $(& $day $_.availabilityDate) $(& $day $_.endOfSupportDate)" }) } }
         }
     } catch { })
     $new = @(foreach ($a in $AppFixes) { foreach ($k in $kev | Where-Object { [datetime]$_.dateAdded -gt $TablesChecked -and "$($_.vendorProject):$($_.product)" -match $a.kev }) { [ordered]@{ N = $a.name; C = $k.cveID; D = $k.dateAdded } } })
-    [ordered]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail); Edge = $edge; Office = $office; New = $new } | ConvertTo-Json -Depth 6 -Compress
+    [ordered]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail); Share = @($share); Edge = @($edge); Office = $office; New = $new } | ConvertTo-Json -Depth 6 -Compress
 }
 
 function Get-Table {   # свежая таблица, а без интернета — та, что лежит в программе. Fresh — таблица сегодняшняя, Why — почему нет
@@ -803,14 +805,14 @@ function Get-Exposure($T) {
         $fix = @($by | Where-Object { $_.Hot -eq [int]($rev -in $hot) })[0]; if (-not $fix) { $fix = $by[0] }
         [pscustomobject]@{ Id = $id; Name = $c.T; Score = $c.S; Day = $c.D; Open = -not $shut; By = $fix.K; Odd = & $odd $fix.D; Note = "$(if ($c.T -match 'Internet Information Services' -and -not $iis) { 'IIS здесь не установлен' })" }
     }
-    $out = [ordered]@{ Date = $T.Date; System = "$build.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; Net = $null; Exchange = $null; Office = $null; Apps = @() }
+    $out = [ordered]@{ Date = $T.Date; System = "$build.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Apps = @() }
     if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$build.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U } }
 
     # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
     $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
     $files = Get-ChildItem "$env:windir\Microsoft.NET\Framework*\v4.0.30319\*" -Include 'System*.dll', 'webengine4.dll', 'clr*.dll', 'mscor*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -ge 6) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } | Sort-Object | Select-Object -Last 1
     $full = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release; $kind = if ($full -ge 533320) { '4.8.1' } elseif ($full -ge 528040) { '4.8' } else { '4.7.2' }
-    $rows = @($T.Net | Where-Object { $_.P -match "^$name( $(if ($server) { '\(' })|`$)" -and ($_.N -eq $kind -or ($kind -eq '4.7.2' -and $_.N -match '4\.7')) -and $files -and $_.V -eq "$($files.Major).$($files.Minor)" } | Sort-Object U)
+    $rows = @($T.Net | Where-Object { $_.P -match "^$name`$" -and ($_.N -eq $kind -or ($kind -eq '4.7.2' -and $_.N -match '4\.7')) -and $files -and $_.V -eq "$($files.Major).$($files.Minor)" } | Sort-Object U)
     if ($rows) { $r = $rows[-1]; $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $r.K; Day = $r.D; Open = $files.Build -lt $r.U; Cve = @($rows | Where-Object { $files.Build -lt $_.U } | ForEach-Object C | Select-Object -Unique) } }
 
     $ex = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup' -ErrorAction SilentlyContinue
@@ -819,6 +821,13 @@ function Get-Exposure($T) {
         $own = @($T.Win | Where-Object B -eq $v.Build) + @($T.Exch | Where-Object { $_.F -match '^\d+\.\d+\.(\d+)\.(\d+)$' -and [int]$Matches[1] -eq $v.Build } | ForEach-Object { $_.F -match '\.(\d+)$' | Out-Null; [pscustomobject]@{ U = [int]$Matches[1]; K = $_.K; D = $_.D; C = $_.C } }) | Sort-Object U
         $bare = @($T.Exch | Where-Object { -not $_.F -and $_.P -like "*$(switch ($v.Build) { 2507 { '2016' } { $_ -in 1544, 1748 } { '2019' } default { 'Subscription' } })*" })   # заплатки ещё нет
         $need = @($own)[-1]; $out.Exchange = [ordered]@{ Have = "$v"; Kb = $need.K; Day = $need.D; Open = [bool]($need -and $v.Revision -lt $need.U); Cve = @($own | Where-Object { $v.Revision -lt $_.U } | ForEach-Object C | Select-Object -Unique); Bare = @($bare | ForEach-Object C); Guard = "$((Get-Service MSExchangeMitigation -ErrorAction SilentlyContinue).Status)" -eq 'Running' }
+    }
+
+    $dll = Get-Item "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16\ISAPI\Microsoft.SharePoint.dll" -ErrorAction SilentlyContinue
+    if ($dll) {
+        $i = $dll.VersionInfo; $v = New-Object version $i.FileMajorPart, $i.FileMinorPart, $i.FileBuildPart, $i.FilePrivatePart; $kind = if ($v.Build -lt 9000) { '2016' } elseif ($v.Build -lt 12000) { '2019' } else { 'Subscription' }
+        $own = @($T.Share | Where-Object P -like "*$kind*" | Sort-Object { [version]$_.F }); $late = @($own | Where-Object { $v -lt [version]$_.F })
+        $out.SharePoint = [ordered]@{ Have = "$v"; Need = $own[-1].F; Kb = $own[-1].K; Day = $own[-1].D; Open = [bool]$late; Cve = @($late | ForEach-Object C | Select-Object -Unique) }
     }
 
     $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'; $gone = @{}
@@ -838,8 +847,8 @@ function Get-Exposure($T) {
     if ("$($c2r.VersionToReport)" -match '^16\.0\.(\d+\.\d+)$') {   # Office, который обновляется сам
         $v = [version]$Matches[1]; $ch = $T.Office | Where-Object Id -eq ("$($c2r.UpdateChannel)$(if (-not $c2r.UpdateChannel) { $c2r.CDNBaseUrl })" -replace '/+$' -replace '^.*/') | Select-Object -First 1
         $all = @($ch.V | ForEach-Object { $x = $_ -split ' '; [pscustomobject]@{ V = [version]$x[0]; D = $x[1]; End = $x[2] } } | Sort-Object V)
-        $next = @($all | Where-Object { $_.V -gt $v }); $same = @($next | Where-Object { $_.V.Major -eq $v.Major }); $live = $all | Where-Object { $_.V.Major -eq $v.Major -and ($_.End -like '0001*' -or $_.End -gt $T.Date) }
-        if ($live) { $next = $same }   # у канала бывает несколько ветвей сразу, и каждая получает исправления
+        $next = @($all | Where-Object { $_.V -gt $v }); $same = @($next | Where-Object { $_.V.Major -eq $v.Major }); $live = $all | Where-Object { $_.V.Major -eq $v.Major -and $_.End -notlike '0001*' -and $_.End -gt $T.Date }
+        if ($live) { $next = $same }   # у корпоративных каналов несколько ветвей сразу, и каждая получает исправления
         if ($all) { $out.Office = [ordered]@{ Name = "Office $($ch.N)"; Have = "$v"; Last = "$($all[-1].V)"; Since = "$(if ($next) { @($next | Sort-Object D)[0].D })" } }
     }
     $out
@@ -1390,6 +1399,11 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($n.Open) {
             Found @{ key = 'cve-exchange'; level = 'crit'; title = 'Exchange Server: не закрыты уязвимости, которыми уже пользуются'; url = 'https://learn.microsoft.com/en-us/exchange/new-features/build-numbers-and-release-dates'
                 seen = "Версия $($n.Have), заплатка $($n.Kb) от $(Day $n.Day)", ($n.Cve -join ', '); why = 'Почтовый сервер виден из интернета, и через него попадают во всю сеть.'; fix = "Поставьте $($n.Kb) из командной строки администратора.", 'После установки прогоните Exchange HealthChecker с сайта Microsoft: он назовёт оставшиеся шаги.' }
+        }
+        $s = $x.SharePoint
+        if ($s.Open) {
+            Found @{ key = 'cve-sharepoint'; level = 'crit'; title = 'SharePoint: не закрыты уязвимости, которыми уже пользуются'; url = "https://support.microsoft.com/help/$($s.Kb -replace '^KB' -replace ',.*')"
+                seen = "Версия $($s.Have), безопасна с $($s.Need)", ($s.Cve -join ', '); why = 'Через такие дыры взламывают сервер портала, а с него идут дальше в сеть.'; fix = "Поставьте $($s.Kb) от $(Day $s.Day) на все серверы фермы.", 'После установки запустите на каждом «Мастер настройки продуктов SharePoint»: без него обновление не действует.' }
         }
         if ($n.Bare) {
             Found @{ key = 'cve-guard'; level = $(if ($n.Guard) { 'info' } else { 'crit' }); title = 'Exchange Server: заплатки ещё нет, есть только временная защита'; url = "https://msrc.microsoft.com/update-guide/vulnerability/$($n.Bare[0])"
