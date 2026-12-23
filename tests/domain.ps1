@@ -83,7 +83,7 @@ switch ($Part) {
 }
 
 'pc-smb' {   # на 10.0.2.2 порт 445 закрыт: настоящие события 30803
-    foreach ($i in 1..25) { $null = cmd.exe /c 'dir \\10.0.2.2\docs 2>&1'; Start-Sleep 8 }; $e = @(Get-WinEvent Microsoft-Windows-SmbClient/Connectivity -MaxEvents 200 | Where-Object Id -eq 30803)
+    foreach ($i in 1..45) { $null = cmd.exe /c 'dir \\10.0.2.2\docs 2>&1'; Start-Sleep 8 }; $e = @(Get-WinEvent Microsoft-Windows-SmbClient/Connectivity -MaxEvents 200 | Where-Object Id -eq 30803)
     "        событий: $($e.Count), поля: $(($e[0].Properties | ForEach-Object { if ($_.Value -is [byte[]]) { [BitConverter]::ToString($_.Value) } else { $_.Value } }) -join ' | ')"
     Test-Here; $f = $r.Findings | Where-Object Key -eq 'smb-net'; Want 'сервер с папками не отвечает' ("$($f.Seen)" -match '10\.0\.2\.2' -and "$($f.Fix)" -match 'Test-NetConnection 10\.0\.2\.2 -Port 445') "$($f | ConvertTo-Json -Compress)"
 }

@@ -280,7 +280,7 @@ $Rules = @(
              'Не находятся только внешние имена: проверьте на своём DNS серверы пересылки.'
        url = $MSDns }
 
-    @{ key = 'smb-net'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Connectivity'; ev = @{ 'Microsoft-Windows-SMBClient' = 30803 }; who = 'сервер {3}'; min = 20; put = @{ 'СЕРВЕР' = 3 }
+    @{ key = 'smb-net'; level = 'warn'; log = 'Microsoft-Windows-SmbClient/Connectivity'; ev = @{ 'Microsoft-Windows-SMBClient' = 30803 }; who = 'сервер {3}'; min = 10; put = @{ 'СЕРВЕР' = 3 }   # чаще раза в полминуты Windows его не пишет
        title = 'Сервер с общими папками не отвечает'
        why = 'Компьютер много раз пытался открыть сетевую папку или принтер, но связи не было. Дело в сети или порте 445, а не в паролях и правах.'
        fix = 'Проверьте порт: `Test-NetConnection СЕРВЕР -Port 445`. Закрыт: включите сервер, проверьте его брандмауэр и VPN.',
@@ -777,7 +777,7 @@ function New-Blank([string]$Name, [string]$OS, [string]$Title, [string[]]$Seen, 
 function Get-Web([string]$Url, [string]$Post, [int]$Timeout = 30000) {
     # Не Invoke-WebRequest: в 5.1 он не понимает сжатых ответов и просит настроенный Internet Explorer.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072   # TLS 1.2, старые Windows сами его не предлагают
-    $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = $Timeout; $q.AutomaticDecompression = 'GZip, Deflate'; $q.UserAgent = 'it-csl-helper'
+    $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = $Timeout; $q.AutomaticDecompression = 'GZip, Deflate'; $q.UserAgent = 'it-csl-helper'; $q.Headers.Add('Accept-Language', 'en-US')   # иначе Каталог отвечает на каком придётся языке
     if ($q.Proxy) { $q.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
     if ($Post) { $b = [Text.Encoding]::UTF8.GetBytes($Post); $q.Method = 'POST'; $q.ContentType = 'application/x-www-form-urlencoded'; $s = $q.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close() }
     $r = $q.GetResponse()
