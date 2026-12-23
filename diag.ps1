@@ -19,7 +19,7 @@
 .PARAMETER Json
   Вывести результат в JSON вместо отчёта, например для мониторинга.
 .PARAMETER Live
-  Для программы it-helper.exe: по ходу проверки выводить строки JSON, каждую отдельно. Отчёт сохраняется как обычно.
+  Для программы it-csl-helper.exe: по ходу проверки выводить строки JSON, каждую отдельно. Отчёт сохраняется как обычно.
 .EXAMPLE
   .\diag.ps1
 .EXAMPLE
@@ -1590,7 +1590,7 @@ h3{font-size:18px;line-height:1.35;margin:0 0 6px;font-weight:600}p{margin:6px 0
 .f{display:flex;padding:20px 0;border-top:1px solid #d9dee3}.f:first-of-type{margin-top:16px}.f>div:first-child{flex:0 0 112px}.f>div:last-child{flex:1;min-width:0}
 .toc{columns:2 320px;column-gap:28px;margin:16px 0 0;padding-left:26px}.toc li{margin:0;padding:2px 0;break-inside:avoid}.l-crit::marker{color:#b3261e;font-weight:700}.l-warn::marker{color:#8a5300;font-weight:700}
 .seen{margin:0 0 8px;padding:0;list-style:none}li,td{overflow-wrap:anywhere;word-wrap:break-word}ol{margin:4px 0;padding-left:22px}ol li{margin:4px 0}
-code{font:13px/1.5 Consolas,"Cascadia Mono",monospace;background:#eef1f4;padding:1px 5px;border-radius:3px;-webkit-user-select:all;user-select:all}.after{color:#8a5300}.src{font-size:13px}
+code{font:13px/1.5 Consolas,"Cascadia Mono",monospace;background:#eef1f4;padding:1px 5px;border-radius:3px;-webkit-user-select:all;user-select:all}.after{color:#8a5300}.src{font-size:13px}.by{margin-top:36px;font-size:13px}
 table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid #e3e7eb;vertical-align:top}th{font-weight:600;color:#56606b;font-size:13px}
 td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.wide{overflow-x:auto}td .tag{margin:1px 0}
 details{border-top:1px solid #d9dee3;padding:10px 0}summary{cursor:pointer;font-weight:600}details details{margin-left:16px}
@@ -1599,9 +1599,8 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
 @media(max-width:620px){.f{display:block}.f>div:first-child{margin-bottom:8px}}@media print{button,textarea{display:none}body{max-width:none}}
 </style></head><body>
 '@)
-    $by = if ($Build) { " it-helper, сборка $Build." }
     if ($many) {
-        $html += "<h1>Проверено машин: $($Results.Count)</h1><p class='sub'>$(Esc $one.When).$by</p>"
+        $html += "<h1>Проверено машин: $($Results.Count)</h1><p class='sub'>$(Esc $one.When).</p>"
         $same = @($Results | ForEach-Object { $r = $_; $r.Findings | Where-Object { $_.Level -ne 'info' -and $_.Key -ne 'offline' } | ForEach-Object { $_.Title -replace '\d+(?= дн)|(?<=: )\d+$', '…' } | Select-Object -Unique | ForEach-Object { [pscustomobject]@{ Title = $_; Host = $r.Host } } } | Group-Object Title | Where-Object Count -ge 2 | Sort-Object Count -Descending)
         if ($same) {
             $html += "<h2>Повторяется на нескольких машинах</h2><p class='sub'>Ищите общую причину: обновление, политика, DNS, коммутатор, хранилище.</p><div class='wide'><table><tr><th>Проблема</th><th class='n'>Машин</th><th>Где</th></tr>"
@@ -1613,10 +1612,11 @@ button{font:inherit;padding:7px 16px;border:0;border-radius:4px;background:#0b5c
         $html += '</table></div><h2>Подробно</h2>'
         $i = 0; $html += foreach ($r in $sorted) { $i++; "<details id='m$i'><summary>$(Esc $r.Host)</summary><p class='sub'>$(Esc $r.OS)</p>"; Format-Machine $r $i; '</details>' }
     } else {
-        $html += "<h1>$(Esc $one.Host)</h1><p class='sub'>$(Esc $one.OS)<br>Проверено $(Esc $one.When) за $($one.Took) с. Скрипт только читал и ничего не менял.$by</p><p>$(Tags (Get-Counts $one.Findings))</p>"
+        $html += "<h1>$(Esc $one.Host)</h1><p class='sub'>$(Esc $one.OS)<br>Проверено $(Esc $one.When) за $($one.Took) с. Проверка только читала и ничего не меняла.</p><p>$(Tags (Get-Counts $one.Findings))</p>"
         $html += Format-Machine $one 1
     }
     if ((Get-Date) -gt $TablesChecked.AddMonths(6)) { $html += "<p class='sub'>Сроки поддержки и коды ошибок сверялись $('{0:dd.MM.yyyy}' -f $TablesChecked). Обновите diag.ps1.</p>" }
+    $html += "<p class='sub by'>IT CSL Helper$(if ($Build) { ", сборка $Build" }). Разработчик: группа компаний «Компьютерная безопасность», <a href='https://csl.by'>csl.by</a>, +375 29 337 14 12.</p>"
     ($html + '</body></html>') -join "`n"
 }
 
@@ -1671,7 +1671,7 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
 
 # ═══ ЗАПУСК ═══
 
-if ($env:DIAG_TEST) { return }   # тесты подключают скрипт ради функций и базы
+if ($env:DIAG_TEST) { return }   # тесты и tools.ps1 подключают скрипт ради функций и базы
 
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {   # политика компании или некуда записать временный файл
     if ($Live) { '{"Error":"CLM"}' } else { Write-Host 'PowerShell работает в ограниченном режиме, проверка в нём невозможна. Причина — политика AppLocker или App Control либо временная папка, в которую нельзя писать. Запустите от имени администратора. Не помогло: проверьте место на диске и разрешите diag.ps1 в политике.' }

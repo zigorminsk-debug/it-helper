@@ -1,6 +1,7 @@
-// Окно программы: показывает app.html во встроенном браузере Windows и запускает diag.ps1. Разбирает ответы и рисует всё страница.
+// Окно программы: показывает app.html во встроенном браузере Windows и запускает diag.ps1 и tools.ps1. Разбирает ответы и рисует всё страница.
 // Собирает build.ps1 компилятором, который есть в каждой Windows. Он знает только C# 5: без $"", ?. и nameof.
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
@@ -34,7 +35,7 @@ class MainWindow : Form
 
     public MainWindow()
     {
-        Text = "IT Helper";
+        Text = "IT CSL Helper";
         using (var s = Program.Resource("app.ico")) Icon = new Icon(s);
         float scale;
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96;
@@ -57,6 +58,11 @@ class MainWindow : Form
         Controls.Add(browser);
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {   // проверку можно оборвать всегда, а работу, которая меняет Windows, — только с согласия
+        if (bridge.Changing && e.CloseReason == CloseReason.UserClosing) e.Cancel = MessageBox.Show(this, "Работа ещё не закончена. Всё равно закрыть программу?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes;
+        base.OnFormClosing(e);
+    }
     protected override void OnFormClosed(FormClosedEventArgs e) { bridge.Stop(); bridge.Wait(); base.OnFormClosed(e); }
 
     // Вызвать функцию страницы из любого потока.
@@ -74,11 +80,10 @@ public class Bridge
     const int Remember = 300;   // столько проверок хранится
     // Политика «только подписанные скрипты» сильнее, чем -ExecutionPolicy Bypass. Но запрещает она файлы, а не код самой программы: тогда тот же текст идёт командой.
     // AppLocker и App Control так не обойти, о них скажет diag.ps1. Всё, что пришло со страницы, передаётся переменными: в тексте команды оно могло бы выполниться.
-    const string Command = "$a = @{ Days = $env:DIAG_DAYS; Out = $env:DIAG_OUT; ComputerName = $env:DIAG_WINDOWS; Linux = $env:DIAG_LINUX }; "
-        + "try { & $env:DIAG_FILE -Live @a } catch [Management.Automation.PSSecurityException] { & ([scriptblock]::Create([IO.File]::ReadAllText($env:DIAG_FILE))) -Live @a }";
+    const string Command = "$a = @{ ARGS }; try { & $env:DIAG_FILE @a } catch [Management.Automation.PSSecurityException] { & ([scriptblock]::Create([IO.File]::ReadAllText($env:DIAG_FILE))) @a }";
     readonly MainWindow window;
-    readonly string history = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "it-helper");
-    readonly IntPtr job = CreateJobObject(IntPtr.Zero, null);   // в нём diag.ps1 и всё, что он запустил: ssh, утилиты RAID
+    readonly string history = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "it-helper");   // имя прежнее: программу переименовали, а проверки остались
+    readonly IntPtr job = CreateJobObject(IntPtr.Zero, null);   // в нём скрипт и всё, что он запустил: ssh, утилиты RAID, DISM
     Thread reader;
     string unsaved;   // почему последняя проверка не записалась: например, диск полон
 
@@ -100,47 +105,59 @@ public class Bridge
 
     // ── Проверка ──
 
-    // Запускает diag.ps1 и передаёт странице его строки: engineLine — каждую, engineEnd — в конце. Возвращает имя проверки.
-    // На проверку в истории три файла: .log — строки diag.ps1, .html — отчёт, .json — краткий итог, его пишет страница.
+    // Возвращает имя проверки. На неё в истории три файла: .log — строки diag.ps1, .html — отчёт, .json — краткий итог, его пишет страница.
     public string Run(string windows, string linux, string user, string password, string days)
     {
-        var id = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);   // пустые строки приходят со страницы как null
-        var scripts = Unpack();
-        var start = new ProcessStartInfo(PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + Command + "\"")
+        var id = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
+        var vars = new Dictionary<string, string> { { "DIAG_OUT", FileOf(id, ".html") }, { "DIAG_DAYS", days }, { "DIAG_WINDOWS", windows }, { "DIAG_LINUX", linux } };
+        if (!string.IsNullOrEmpty(user))
+        {   // В том же виде, что у ConvertFrom-SecureString: прочесть может только этот пользователь.
+            vars["DIAG_USER"] = user;
+            vars["DIAG_PASSWORD"] = BitConverter.ToString(ProtectedData.Protect(Encoding.Unicode.GetBytes(password ?? ""), null, DataProtectionScope.CurrentUser)).Replace("-", "");
+        }
+        unsaved = null;
+        Start("diag.ps1", "Live = $true; Days = $env:DIAG_DAYS; Out = $env:DIAG_OUT; ComputerName = $env:DIAG_WINDOWS; Linux = $env:DIAG_LINUX", vars, "engine", log => Save(id, ".log", log));
+        return id;
+    }
+
+    // Инструмент из tools.ps1, with — его параметры в JSON. Всё, что меняет Windows, страница запускает только после вопроса.
+    public void Tool(string name, string with)
+    {
+        Changing = true;
+        try { Start("tools.ps1", "Do = $env:DIAG_DO; With = $env:DIAG_WITH", new Dictionary<string, string> { { "DIAG_DO", name }, { "DIAG_WITH", with } }, "tool", log => Changing = false); }
+        catch { Changing = false; throw; }
+    }
+    internal bool Changing { get; private set; }
+
+    // Запускает скрипт и передаёт странице его строки: engineLine или toolLine — каждую, engineEnd или toolEnd — в конце.
+    void Start(string script, string arguments, Dictionary<string, string> vars, string listener, Action<string> done)
+    {
+        var folder = Unpack();
+        var start = new ProcessStartInfo(PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + Command.Replace("ARGS", arguments) + "\"")
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory,
             RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,
             RedirectStandardError = true, StandardErrorEncoding = Encoding.GetEncoding(GetOEMCP())
         };
-        start.EnvironmentVariables["DIAG_FILE"] = Path.Combine(scripts, "diag.ps1");
-        start.EnvironmentVariables["DIAG_OUT"] = FileOf(id, ".html");
-        start.EnvironmentVariables["DIAG_DAYS"] = days;
-        start.EnvironmentVariables["DIAG_WINDOWS"] = windows ?? "";
-        start.EnvironmentVariables["DIAG_LINUX"] = linux ?? "";
-        start.EnvironmentVariables["TEMP"] = start.EnvironmentVariables["TMP"] = scripts;   // если писать во временную папку нельзя, PowerShell запрещает скриптам почти всё, а сюда точно можно
-        if (!string.IsNullOrEmpty(user))
-        {   // В том же виде, что у ConvertFrom-SecureString: прочесть может только этот пользователь.
-            start.EnvironmentVariables["DIAG_USER"] = user;
-            start.EnvironmentVariables["DIAG_PASSWORD"] = BitConverter.ToString(ProtectedData.Protect(Encoding.Unicode.GetBytes(password ?? ""), null, DataProtectionScope.CurrentUser)).Replace("-", "");
-        }
+        foreach (var v in vars) start.EnvironmentVariables[v.Key] = v.Value ?? "";   // пустые строки приходят со страницы как null
+        start.EnvironmentVariables["DIAG_FILE"] = Path.Combine(folder, script);
+        start.EnvironmentVariables["TEMP"] = start.EnvironmentVariables["TMP"] = folder;   // если писать во временную папку нельзя, PowerShell запрещает скриптам почти всё, а сюда точно можно
         var p = Process.Start(start);
         AssignProcessToJobObject(job, p.Handle);
         var errors = new StringBuilder();
         p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { errors.AppendLine(e.Data); };
         p.BeginErrorReadLine();
-        unsaved = null;
         reader = new Thread(delegate()
         {
             var log = new StringBuilder();
             for (string line; (line = p.StandardOutput.ReadLine()) != null; )
-                if (line.StartsWith("{")) { log.AppendLine(line); window.Call("engineLine", line); }
+                if (line.StartsWith("{")) { log.AppendLine(line); window.Call(listener + "Line", line); }
             p.WaitForExit();
-            Try(() => Directory.Delete(scripts, true));
-            Save(id, ".log", log.ToString());
-            window.Call("engineEnd", errors.ToString().Trim());
+            Try(() => Directory.Delete(folder, true));
+            done(log.ToString());
+            window.Call(listener + "End", errors.ToString().Trim());
         });
         reader.Start();
-        return id;
     }
 
     public void Stop() { TerminateJobObject(job, 1); }
@@ -153,7 +170,7 @@ public class Bridge
         var why = "";
         foreach (var root in new[] { Path.GetTempPath(), AppDomain.CurrentDomain.BaseDirectory })
         {
-            var folder = Path.Combine(root, "it-helper-" + Guid.NewGuid().ToString("N"));
+            var folder = Path.Combine(root, "it-csl-helper-" + Guid.NewGuid().ToString("N"));
             try { Unpack(folder); return folder; }
             catch (Exception e) { why += root + ": " + e.Message.Trim() + " "; Try(() => Directory.Delete(folder, true)); }
         }
@@ -167,7 +184,7 @@ public class Bridge
         rights.SetAccessRuleProtection(true, false);
         rights.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         Directory.CreateDirectory(folder, rights);
-        foreach (var name in new[] { "diag.ps1", "diag.sh" })
+        foreach (var name in new[] { "diag.ps1", "diag.sh", "tools.ps1" })
             using (var from = Program.Resource(name))
             using (var to = File.Create(Path.Combine(folder, name))) from.CopyTo(to);
     }
@@ -217,13 +234,21 @@ public class Bridge
         else Process.Start(PowerShell, "-NoExit -Command \"Enter-PSSession -ComputerName '" + target + "'" + (string.IsNullOrEmpty(user) ? "" : " -Credential '" + user.Replace("'", "''").Replace("\"", "") + "'") + "\"");
     }
 
+    // Оснастки и окна Windows: services.msc, ncpa.cpl, regedit.exe. Есть ли такое на этой Windows, знает Has.
+    public bool Has(string name) { return File.Exists(Tool(name)) || File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), name)); }
+    public void OpenTool(string name)
+    {
+        var file = File.Exists(Tool(name)) ? Tool(name) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), name);
+        if (name.EndsWith(".msc")) Process.Start(Tool("mmc.exe"), "\"" + file + "\""); else if (name.EndsWith(".cpl")) Process.Start(Tool("control.exe"), "\"" + file + "\""); else Process.Start(file);
+    }
+
     public void Elevate()
     {
         try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { Verb = "runas" }); window.BeginInvoke((Action)window.Close); }
         catch (Win32Exception) { }   // в запросе прав нажали «Нет»
     }
 
-    // Полный путь: иначе Windows сначала ищет программу рядом с it-helper.exe, а там может лежать чужая.
+    // Полный путь: иначе Windows сначала ищет программу рядом с собой, а там может лежать чужая.
     static string Tool(string name) { return Path.Combine(Environment.SystemDirectory, name); }
     static string PowerShell { get { return Tool(@"WindowsPowerShell\v1.0\powershell.exe"); } }
     static void Try(Action action) { try { action(); } catch (IOException) { } catch (UnauthorizedAccessException) { } }

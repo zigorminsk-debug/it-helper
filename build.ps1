@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-  Собирает it-helper.exe из app, diag.ps1 и diag.sh. Нужна только Windows: компилятор C# в ней уже есть.
+  Собирает it-csl-helper.exe из app, diag.ps1, diag.sh и tools.ps1. Нужна только Windows: компилятор C# в ней уже есть.
 .PARAMETER Number
   Номер сборки. Его выдаёт GitHub Actions, без номера получится пробная сборка.
 .PARAMETER Out
-  Папка для готовых файлов: it-helper.exe, diag.ps1 и diag.sh с тем же номером, они же вместе с diag.cmd в it-helper-scripts.zip.
+  Папка для готовых файлов: it-csl-helper.exe, diag.ps1 и diag.sh с тем же номером, они же вместе с diag.cmd и tools.ps1 в it-csl-helper-scripts.zip.
 .EXAMPLE
-  .\build.ps1; .\dist\it-helper.exe
+  .\build.ps1; .\dist\it-csl-helper.exe
 #>
 param([int]$Number = 0, [string]$Out = "$PSScriptRoot\dist")
 $ErrorActionPreference = 'Stop'
@@ -19,15 +19,17 @@ foreach ($f in 'diag.ps1', 'diag.sh') {   # номер попадает и в о
     [IO.File]::WriteAllText("$Out\$f", $line.Replace($text, "`${1}$Number"), (New-Object Text.UTF8Encoding ($f -like '*.ps1')))   # PowerShell 5.1 без метки BOM не поймёт русский текст, а bash не поймёт её
 }
 
-$info = "$env:TEMP\it-helper-info.cs"
+$info = "$env:TEMP\it-csl-helper-info.cs"
 Set-Content -LiteralPath $info -Encoding UTF8 "using System.Reflection;
-[assembly: AssemblyTitle(`"IT Helper: диагностика Windows и Linux`")]
-[assembly: AssemblyProduct(`"IT Helper, сборка $Number`")]
+[assembly: AssemblyTitle(`"IT CSL Helper: диагностика и обслуживание компьютеров`")]
+[assembly: AssemblyProduct(`"IT CSL Helper, сборка $Number`")]
+[assembly: AssemblyCompany(`"Группа компаний «Компьютерная безопасность», csl.by`")]
+[assembly: AssemblyCopyright(`"© $((Get-Date).Year) Группа компаний «Компьютерная безопасность»`")]
 [assembly: AssemblyVersion(`"$Number.0.0.0`")]"
-& "$env:windir\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /optimize /warnaserror /codepage:65001 "/out:$Out\it-helper.exe" `
+& "$env:windir\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /optimize /warnaserror /codepage:65001 "/out:$Out\it-csl-helper.exe" `
     /r:System.dll,System.Core.dll,System.Drawing.dll,System.Security.dll,System.Windows.Forms.dll "/win32manifest:$app\app.manifest" "/win32icon:$app\app.ico" `
-    "/resource:$app\app.html,app.html" "/resource:$app\app.ico,app.ico" "/resource:$Out\diag.ps1,diag.ps1" "/resource:$Out\diag.sh,diag.sh" "$app\app.cs" $info
+    "/resource:$app\app.html,app.html" "/resource:$app\app.ico,app.ico" "/resource:$Out\diag.ps1,diag.ps1" "/resource:$Out\diag.sh,diag.sh" "/resource:$PSScriptRoot\tools.ps1,tools.ps1" "$app\app.cs" $info
 if ($LASTEXITCODE) { throw 'Компилятор нашёл ошибки' }
 Remove-Item -LiteralPath $info
-Compress-Archive "$Out\diag.ps1", "$Out\diag.sh", "$PSScriptRoot\diag.cmd" "$Out\it-helper-scripts.zip" -Force
-"Готово: $Out\it-helper.exe, сборка $Number"
+Compress-Archive "$Out\diag.ps1", "$Out\diag.sh", "$PSScriptRoot\tools.ps1", "$PSScriptRoot\diag.cmd" "$Out\it-csl-helper-scripts.zip" -Force
+"Готово: $Out\it-csl-helper.exe, сборка $Number"

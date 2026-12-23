@@ -724,7 +724,7 @@ print_text() {
     (( n )) || printf '\nСбоев не найдено.\n'
     (( ${#SKIPPED[@]} )) && { printf '\n%sНе проверено%s\n' "$bold" "$off"; for s in "${SKIPPED[@]}"; do printf '   %s\n' "$s" | sed -E "$cmd"; done; }
     [[ $OTHER ]] && { printf '\n%sДругие частые ошибки в журнале%s\n' "$bold" "$off"; printf '%s\n' "$OTHER" | while IFS=$'\t' read -r c _ s x; do printf '   %s, %s: %s\n' "$(times "$c")" "$s" "$x"; done; }
-    printf '\n%sВ порядке: %d%s%s\n' "$dim" "${#OK[@]}" "$( (( BUILD )) && echo ". Сборка it-helper: $BUILD")" "$off"
+    printf '\n%sВ порядке: %d%s%s\n' "$dim" "${#OK[@]}" "$( (( BUILD )) && echo ". IT CSL Helper, сборка $BUILD, csl.by")" "$off"
     [[ $(date +%s) -gt $(date -d "$TABLES_CHECKED +6 months" +%s) ]] && printf 'Сроки поддержки сверялись %s. Обновите diag.sh.\n' "$TABLES_CHECKED"
     return 0
 }
