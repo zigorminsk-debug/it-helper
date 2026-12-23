@@ -96,6 +96,16 @@ switch ($Part) {
     Test-Here; $f = $r.Findings | Where-Object Key -eq 'smb-net'; Want 'сервер с папками не отвечает' ("$($f.Seen)" -match '10\.0\.2\.2' -and "$($f.Fix)" -match 'Test-NetConnection 10\.0\.2\.2 -Port 445') "$($f | ConvertTo-Json -Compress)"
 }
 
+'pc-ivan' { Set-Logon CORP ivan; shutdown.exe /r /t 3 /f }   # за компьютером обычный пользователь, программу открывает специалист: имя и пароль Windows спросит на защищённом экране, их вводит tests/vm.py
+'ivan-open' {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent(); Want 'Иван не администратор' ($me.Name -eq 'CORP\ivan' -and -not (New-Object Security.Principal.WindowsPrincipal $me).IsInRole([Security.Principal.WindowsBuiltInRole]'Administrator')) $me.Name
+    Start-Process powershell.exe '-NoProfile -WindowStyle Hidden -Command Start-Process C:\it-helper\dist\it-csl-helper.exe -Verb RunAs'
+}
+'ivan-see' {
+    Get-Process it-csl-helper, consent -ErrorAction SilentlyContinue | ForEach-Object { "        $($_.Name) $($_.Id), сеанс $($_.SessionId)" }
+    $z = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains'; "        надёжные узлы Ивана: $((Get-ChildItem $z -ErrorAction SilentlyContinue).PSChildName -join ', ')"
+}
+
 default { throw "нет части $Part" }
 }
 "Сбоев: $failed"; exit [int]($failed -gt 0)
