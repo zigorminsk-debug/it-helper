@@ -2085,7 +2085,14 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
             foreach ($c in $online | Where-Object { -not $done[$_] }) {
                 $m = $bad | Where-Object { "$($_.TargetObject)" -eq $c -or "$($_.OriginInfo.PSComputerName)" -eq $c } | Select-Object -First 1
                 $why = "$($m.Exception.Message)".Trim()
-                New-Offline $c 'Машина на связи, но проверку не запустила', $why "Нужны права администратора на той машине. Другая учётная запись: $(if ($Live) { 'впишите её вместе с паролем на первой странице программы' } else { '`-Credential (Get-Credential)`' }).", "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``."
+$other = "Другая учётная запись: $(if ($Live) { 'впишите её вместе с паролем на первой странице программы' } else { '`-Credential (Get-Credential)`' })."
+                $fix = switch ([int]$m.Exception.ErrorCode) {
+                    5 { "Нужны права администратора на той машине. $other", "Учётная запись её собственная, не доменная: Windows пускает так только встроенного администратора. Остальным администраторам разрешите вход, на той машине: ``reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v LocalAccountTokenFilterPolicy /t REG_DWORD /d 1 /f``."; break }
+                    1326 { "Имя или пароль не подошли. Перед именем нужен домен, а у собственной учётной записи той машины — её имя, например ``$c\Администратор``."; break }
+                    -2144108316 { "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``.", "Затем войдите под её администратором. $other"; break }   # 0x803380E4
+                    default { "Нужны права администратора на той машине. $other", "Машина не в домене: добавьте её в доверенные, ``Set-Item WSMan:\localhost\Client\TrustedHosts -Value $c -Concatenate``." }
+                }
+                New-Offline $c 'Машина на связи, но проверку не запустила', $why $fix
             }
         }
     }

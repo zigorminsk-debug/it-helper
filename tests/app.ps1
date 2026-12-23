@@ -125,8 +125,11 @@ Part 'Прошлые проверки' {
 Part 'Машины в сети' {
     Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
     $password = "Пароль-$([guid]::NewGuid())"; $null = New-LocalUser diagadmin -Password (ConvertTo-SecureString $password -AsPlainText -Force); Add-LocalGroupMember -SID S-1-5-32-544 -Member diagadmin
-    Type-In 'names' 'localhost\nnohost.invalid\nroot@nohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1'
-    Click 'fleet'; Start-Sleep 2; Shot '6-fleet-progress'; $text = Wait-Result; Shot '7-fleet'
+    $fill = { Type-In 'names' 'localhost\nnohost.invalid\nroot@nohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1' }
+    $uac = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Set-ItemProperty $uac LocalAccountTokenFilterPolicy 0 -Type DWord   # так в обычной Windows: своему администратору по сети отказано
+    & $fill; Click 'fleet'; $null = Wait-Result; Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page; Want 'почему отказано в доступе' ($text -match 'LocalAccountTokenFilterPolicy') $text
+    Set-ItemProperty $uac LocalAccountTokenFilterPolicy 1 -Type DWord; Click 'tab-home'; $null = Wait-For 'первая страница' { Test-Part 'fleet' }
+    & $fill; Click 'fleet'; Start-Sleep 2; Shot '6-fleet-progress'; $text = Wait-Result; Shot '7-fleet'
     Want 'сводка по трём машинам' ($text -match 'Проверено: 3 машины' -and $text -match '(?m)^nohost\.invalid.*Не удалось подключиться' -and $text -match '(?m)^root@nohost\.invalid.*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению|Сбоев не найдено)') $text
     Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page
     Want 'подробности машины из сводки' ($text -match 'Windows' -and $text -notmatch 'Не удалось подключиться') $text
