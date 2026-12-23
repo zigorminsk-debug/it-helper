@@ -1491,10 +1491,10 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $left = if ($row) { [math]::Ceiling(([datetime]$row.end - $now).TotalDays) } else { -1 }
         $stale = $state.updated -and ($now - $state.updated).Days -gt 45
         if ($left -le 180) {
-            $paid = $left -lt -60 -and $row.esu -and [datetime]$row.esu -gt $now -and $state.updated -and -not $stale   # обновления идут и после срока
+            $paid = if ($left -ge 0) { $false } elseif ([int]$os.BuildNumber -eq 19045) { Test-Esu } else { $left -lt -60 -and $row.esu -and [datetime]$row.esu -gt $now -and $state.updated -and -not $stale }   # не Windows 10: обновления идут и после срока
             Found @{ key = 'eol'; level = $(if ($left -gt 90 -or $paid) { 'info' } else { 'warn' }); title = $(if ($left -lt 0) { 'Поддержка этой Windows закончилась' } else { "Поддержка этой Windows закончится через $left дн." })
                 url = "https://endoflife.date/windows$(if (-not $isPC) { '-server' })"
-                seen = "$($os.Caption), сборка $($os.BuildNumber)$(if ($row) { ", поддержка до $(Day $row.end)" })", $(if ($paid) { 'Обновления продолжают ставиться: похоже, куплено продление ESU' })
+                seen = "$($os.Caption), сборка $($os.BuildNumber)$(if ($row) { ", поддержка до $(Day $row.end)" })", $(if ($paid) { 'Продление ESU есть: заплатки для неё ещё выходят' })
                 why = 'После этой даты Microsoft не закрывает новые уязвимости.'
                 fix = $(if ($isPC) { 'Обновите до Windows 11 25H2 или 26H2. Подходит ли ПК, покажет приложение PC Health Check: нужны TPM 2.0 и новый процессор.' } else { 'Запланируйте переход на Windows Server 2022 или 2025. Контроллер домена не обновляйте поверх: поднимите новый и передайте роли.' }),
                     $(if ($row.esu -and [datetime]$row.esu -gt $now -and -not $paid) { "Не успеваете: купите продление ESU, оно действует до $(Day $row.esu)." }) }

@@ -16,7 +16,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '{"Error":
 # Помощники и таблицы общие с diag.ps1. Он подключается как текст: политика может запрещать файлы скриптов.
 $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path $env:DIAG_FILE }
 $env:DIAG_TEST = 1; . ([scriptblock]::Create([IO.File]::ReadAllText("$here\diag.ps1"))); Remove-Item Env:DIAG_TEST
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'; $WarningPreference = 'SilentlyContinue'   # предупреждения вроде «ожидание остановки службы» ломают строки JSON
 
 function Step([string]$Name, [double]$Part) { Send $(if ($PSBoundParameters.ContainsKey('Part')) { @{ Step = $Name; Part = $Part } } else { @{ Step = $Name } }) }
 function Say([string]$Text) { Send @{ Text = $Text } }
@@ -354,7 +354,17 @@ $Tools = @{
         Send @{ Data = @{ Restart = -not $all } }
     }
     'defender-update' = {
-        Step 'Обновляю базы и ядро Защитника'; Update-MpSignature -ErrorAction Stop; $m = Get-MpComputerStatus
+        Step 'Обновляю базы и ядро Защитника'
+        try { Update-MpSignature -ErrorAction Stop } catch {   # Центр обновления отключён, закрыт политикой или Защитник слишком старый: тот же файл лежит на сайте Microsoft
+            Say "Обычным путём не вышло: $(Get-Reason $_)$(if ("$($_.FullyQualifiedErrorId)" -match '0x[0-9a-fA-F]{8}') { " Код $($Matches[0])." })"
+            $dir = (New-Item "$env:windir\Temp\it-csl-$([guid]::NewGuid().ToString('N'))" -ItemType Directory).FullName; $file = "$dir\mpam-fe.exe"
+            try {
+                Step 'Скачиваю базы с сайта Microsoft' 0; Save-Web "https://go.microsoft.com/fwlink/?LinkID=121721&arch=$(switch -Regex ("$env:PROCESSOR_ARCHITEW6432 $env:PROCESSOR_ARCHITECTURE") { 'ARM64' { 'arm64'; break } '64' { 'x64'; break } default { 'x86' } })" $file 0 1; Say "Скачано: $(Format-Size (Get-Item $file).Length)"
+                $s = Get-AuthenticodeSignature $file; if ("$($s.Status)" -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'Скачался не тот файл: подписи Microsoft на нём нет. Проверьте прокси и антивирусный шлюз.' }
+                Step 'Ставлю базы, это до 5 минут' 0; $code = Invoke-Program $file '-q'; if ($code) { throw "Базы не поставились, $(Get-Code $code)" }
+            } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        $m = Get-MpComputerStatus
         Say "Ядро $($m.AMEngineVersion), программа $($m.AMProductVersion), базы от $('{0:dd.MM.yyyy HH:mm}' -f $m.AntivirusSignatureLastUpdated)."
         Say 'Сама программа обновляется через Центр обновления Windows: «Обновление платформы защиты от вредоносных программ», KB4052623.'
     }

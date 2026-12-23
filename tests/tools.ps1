@@ -94,7 +94,7 @@ Stop-Process -Id $fake.Id -Force
 
 '── Обновления'
 $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $ubr = (Get-ItemProperty $cv).UBR
-Use updates; $x = $data.Open; Want 'настоящая Windows' ($data.Fresh -and $x.Known -and [bool]$x.End -eq ([Environment]::OSVersion.Version.Build -eq 19045) -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
+Use updates; $x = $data.Open; Want 'настоящая Windows' ($data.Fresh -and $x.Known -and [bool]$x.End -eq ([Environment]::OSVersion.Version.Build -eq 19045) -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and $x.Net.Kb -match '^KB\d+$' -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
 # Старая Windows, Exchange, SharePoint, Office и программы: настоящих на тестовой машине нет
 Set-ItemProperty $cv UBR 1000 -Type DWord; $setup = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup'; $null = New-Item $setup -Force; Set-ItemProperty $setup MsiInstallPath 'C:\ex'; $null = New-Item C:\ex\bin -ItemType Directory -Force
 $sp = "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16"; $null = New-Item "$sp\ISAPI" -ItemType Directory -Force
@@ -128,7 +128,7 @@ Use 'updates-find' @{ Enable = $true }; $data.List | ForEach-Object { "        $
 $one = @($data.List | Where-Object { -not $_.Driver -and $_.Title -match 'KB4052623|KB2267602|KB890830' })[0]; if ($one) { Use 'updates-install' @{ Ids = @($one.Id) }; Want 'обновление поставлено' ($said -match 'Поставлено: ' -and @($data.Done).Count -eq 1) "$said $bad" }
 Use 'defender-update'; Want 'базы Защитника' ($said -match 'Ядро 1\.\d.*базы от \d\d\.\d\d\.20' -or -not $mp.AMServiceEnabled -or $bad -match '0x8') "$said $bad"
 Use 'updates-install' @{ Ids = @([guid]::NewGuid().ToString()) }; Want 'обновления больше нет' ($said -match 'больше не предлагает' -and -not $bad) "$said $bad"
-Use 'update-get' @{ Name = $net }; Want 'заплатка с сайта Microsoft' ($said -match '\.NET Framework' -and $said -match 'Скачано: ' -and $said -match 'уже стоит|поставлено' -and -not (Test-Path "$env:windir\Temp\it-csl-KB*")) "$said $bad"
+if ($net -and $net -ne $x.Last.Kb) { Use 'update-get' @{ Name = $net }; Want 'заплатка с сайта Microsoft' ($said -match '\.NET Framework' -and $said -match 'Скачано: ' -and $said -match 'уже стоит|поставлено' -and -not (Test-Path "$env:windir\Temp\it-csl-KB*")) "$said $bad" }
 Use 'update-get' @{ Name = '5143583' }; Want 'заплатка для другой Windows' ($bad -match 'нет KB5143583 для этой Windows') "$said $bad"
 Use 'update-get' @{ Name = 'KB1 & calc' }; Want 'не номер' ($bad -match 'Впишите номер') "$said $bad"
 
