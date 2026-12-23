@@ -368,7 +368,7 @@ $Tools = @{
         try {
             Step 'Обновляю базы и ядро Защитника'
             try { Update-MpSignature -ErrorAction Stop } catch { Say "Обычным путём не вышло: $(Get-Reason $_)$(if ("$($_.FullyQualifiedErrorId)" -match '0x[0-9a-fA-F]{8}') { " Код $($Matches[0])." })"; & $take 121721 'mpam-fe.exe' '-q' }
-            if (& $old) { & $take 870379 'updateplatform.exe' ''; for ($i = 0; $i -lt 30 -and (& $old); $i++) { Start-Sleep 2 } }   # сама программа, KB4052623: её дыры базы не закрывают
+            if (& $old) { try { & $take 870379 'updateplatform.exe' '' } catch { Say "$_" }; for ($i = 0; $i -lt 30 -and (& $old); $i++) { Start-Sleep 2 } }   # сама программа, KB4052623: её дыры базы не закрывают
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $m = Get-MpComputerStatus; Say "Ядро $($m.AMEngineVersion), программа $($m.AMProductVersion), базы от $('{0:dd.MM.yyyy HH:mm}' -f $m.AntivirusSignatureLastUpdated)."
         if (& $old) { Say 'Сама программа осталась старой. Поставьте обновления Windows и повторите: её пакет, KB4052623, требует их.' }
