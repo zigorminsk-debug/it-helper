@@ -665,7 +665,7 @@ function Get-Threats {
         param($Rows)
         foreach ($r in $Rows) {
             foreach ($k in $r.kbArticles) {
-                if ("$($k.fixedBuildNumber)" -notmatch '^\d+\.\d+\.(\d+)\.(\d+)$') { continue }
+                if ("$($k.fixedBuildNumber)" -notmatch '^\d+\.\d+\.(\d{4,})\.(\d+)$') { continue }
                 $build = [int]$Matches[1]; $rev = [int]$Matches[2]; $server = [int]($r.product -match 'Server'); $id = "$build $server KB$($k.articleName)"
                 if (-not $win[$id]) { $win[$id] = [ordered]@{ B = $build; Srv = $server; U = $rev; K = "KB$($k.articleName)"; D = & $day $r; Hot = [int]($k.downloadName -match 'Hotpatch'); C = @() } }
                 $w = $win[$id]; if ((& $day $r) -lt $w.D) { $w.D = & $day $r }
@@ -673,9 +673,9 @@ function Get-Threats {
             }
         }
     }
-    $rows = @(& $ask affectedProduct "productFamily eq 'Windows' and $ids"); & $take $rows
-    $new = @(& $ask affectedProduct "productFamily eq 'Windows' and $(& $after 45)" '&$orderby=releaseDate desc&$top=500'); & $take $new   # самое свежее обновление каждой Windows, даже если атак ещё нет
-    foreach ($b in $rows.baseProductVersion | Select-Object -Unique | Where-Object { $_ -notin $new.baseProductVersion }) { & $take @(& $ask affectedProduct "productFamily eq 'Windows' and baseProductVersion eq '$b' and $(& $after 100)" '&$orderby=releaseDate desc&$top=50') }
+    $os = "(productFamily eq 'Windows' or productFamily eq 'ESU')"   # ESU — Windows на платном продлении: Windows 10 22H2, Server 2016
+    $rows = @(& $ask affectedProduct "$os and $ids"); & $take $rows
+    foreach ($b in $rows.baseProductVersion | Select-Object -Unique) { & $take @(& $ask affectedProduct "$os and baseProductVersion eq '$b' and $(& $after 100)" '&$orderby=releaseDate desc&$top=40') }   # самое свежее обновление каждой Windows, даже если атак ещё нет
 
     $net = foreach ($r in & $ask affectedProduct "productFamily eq 'Developer Tools' and $ids" | Where-Object product -like '*.NET Framework*') {
         foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '\b(4\.\d+)\.(\d+)') { [ordered]@{ P = $r.platform; V = $r.product -replace '^.*Framework\s*'; U = [int]$Matches[2]; F = "$($k.fixedBuildNumber)"; K = "KB$($k.articleName)"; D = & $day $r; C = @($r.cveNumber) } } }
