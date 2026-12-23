@@ -40,6 +40,7 @@ param(
 )
 
 $Build = 0   # номер сборки подставляет build.ps1
+$Threats = ''   # и таблицу уязвимостей, для машин без интернета. Как она устроена, написано у Get-Threats
 
 # ═══ БАЗА ЗНАНИЙ ═══ Чтобы добавить правило, допишите запись по образцу соседних.
 
@@ -85,6 +86,27 @@ major;name;end;esu
 15;2019;2030-01-08;
 16;2022;2033-01-11;
 17;2025;2036-01-06;
+'@ | ConvertFrom-Csv -Delimiter ';'
+
+$Impacts = @{ 'Remote Code Execution' = 'удалённый запуск кода'; 'Elevation of Privilege' = 'повышение прав'; 'Information Disclosure' = 'утечка данных'; 'Security Feature Bypass' = 'обход защиты'; 'Spoofing' = 'подмена'; 'Denial of Service' = 'отказ в обслуживании'; 'Tampering' = 'изменение данных' }
+
+# Чужие программы, на которые уже нападали: с какой версии дыра закрыта. Несколько версий — по одной на ветку. kev — «производитель:продукт» в каталоге CISA.
+# Появится там запись новее $TablesChecked — отчёт скажет о ней сам, но версию впишите сюда: её называет services.nvd.nist.gov.
+$AppFixes = @'
+name;match;fixed;cve;kev;url
+Google Chrome;^Google Chrome$;157.0.8103.50;CVE-2026-125350;^Google:.*Chrom;https://www.google.com/chrome/
+Mozilla Firefox;^Mozilla Firefox;115.16.1 128.3.1 131.0.2;CVE-2024-9680;^Mozilla:.*Firefox;https://www.mozilla.org/firefox/
+Adobe Acrobat;^Adobe (Acrobat|Reader);24.001.30362 26.001.21411;CVE-2026-34621;^Adobe:.*(Acrobat|Reader);https://get.adobe.com/reader/enterprise/
+WinRAR;^WinRAR;7.13;CVE-2025-8088;WinRAR;https://www.rarlab.com/download.htm
+7-Zip;^7-Zip;24.09;CVE-2025-0411;7-Zip;https://www.7-zip.org/
+Notepad++;^Notepad\+\+;8.8.9;CVE-2025-15556;Notepad\+\+;https://notepad-plus-plus.org/downloads/
+TrueConf;^TrueConf(?!.*Server);8.5.3.884;CVE-2026-3502;TrueConf;https://trueconf.ru/downloads/windows.html
+VMware Tools;^VMware Tools;12.5.4 13.0.5;CVE-2025-41244;VMware.*Tools;https://packages.vmware.com/tools/releases/latest/windows/
+VMware Workstation;^VMware Workstation;17.6.3;CVE-2025-22224;VMware.*Workstation;https://support.broadcom.com/
+Veeam Backup & Replication;^Veeam Backup & Replication;12.2.0.334;CVE-2024-40711;^Veeam:.*Backup;https://www.veeam.com/download-version.html
+PaperCut;^PaperCut (NG|MF);24.1.10 25.0.13 26.0.5;CVE-2026-81578;PaperCut;https://www.papercut.com/kb/Main/security-bulletin-27-aug-2026-urgent-security-advisory/
+Apache HTTP Server;^Apache HTTP Server$;2.4.60;CVE-2024-38474;^Apache:HTTP Server;https://www.apachelounge.com/download/
+PHP;^PHP$;8.2.35 8.3.36 8.4.27 8.5.12;CVE-2026-109618;^PHP Group:PHP;https://windows.php.net/download/
 '@ | ConvertFrom-Csv -Delimiter ';'
 
 $OfficeEnd = @{ '2016' = '2025-10-14'; '2019' = '2025-10-14'; '2021' = '2026-10-13' }
@@ -677,6 +699,152 @@ function New-Blank([string]$Name, [string]$OS, [string]$Title, [string[]]$Seen, 
         Findings = @([pscustomobject]@{ N = 0; Key = 'offline'; Level = 'crit'; Title = $Title; Seen = @($Seen | Where-Object { $_ }); Why = $Why; Fix = $Fix; Url = $Url; After = '' }) }
 }
 
+# ── Уязвимости, которыми уже пользуются ──
+
+function Get-Web([string]$Url, [string]$Post, [int]$Timeout = 30000) {
+    # Не Invoke-WebRequest: в 5.1 он не понимает сжатых ответов и просит настроенный Internet Explorer.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072   # TLS 1.2, старые Windows сами его не предлагают
+    $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = $Timeout; $q.AutomaticDecompression = 'GZip, Deflate'; $q.UserAgent = 'it-csl-helper'
+    if ($q.Proxy) { $q.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
+    if ($Post) { $b = [Text.Encoding]::UTF8.GetBytes($Post); $q.Method = 'POST'; $q.ContentType = 'application/x-www-form-urlencoded'; $s = $q.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close() }
+    $r = $q.GetResponse()
+    try { (New-Object IO.StreamReader $r.GetResponseStream(), ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $r.Close() }
+}
+
+function Get-Threats {
+    # Скачивает таблицу: какими уязвимостями пользуются в атаках и с какой сборки они закрыты. Источники открытые, без ключей.
+    # Сама Microsoft отмечает атаки не всегда: у CVE-2026-145705 о них сказано только в истории правок. Поэтому список дополняет каталог CISA.
+    $from = (Get-Date).AddDays(-400)
+    $ask = {
+        param($Table, $Filter, $Tail)
+        $next = "https://api.msrc.microsoft.com/sug/v2.0/en-US/${Table}?`$filter=$([uri]::EscapeDataString($Filter))$Tail"
+        while ($next) { $r = Get-Web $next | ConvertFrom-Json; $r.value; $next = if (-not $Tail) { $r.'@odata.nextLink' } }
+    }
+    $after = { param($Days) "releaseDate gt $('{0:yyyy-MM-dd}' -f (Get-Date).AddDays(-$Days))T00:00:00Z" }
+    $day = { param($Value) if ($Value -is [datetime]) { '{0:yyyy-MM-dd}' -f $Value } else { "$Value".Substring(0, 10) } }
+    $null = Get-Web 'https://api.msrc.microsoft.com/sug/v2.0/en-US/vulnerability?$top=1' -Timeout 10000   # нет связи — узнаем сразу
+    $list = @(& $ask vulnerability "exploited eq 'Yes' and $(& $after 400)")
+    $kev = @(try { Get-Web 'https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.csv' | ConvertFrom-Csv | Where-Object { [datetime]$_.dateAdded -gt $from } } catch { })   # без каталога остаётся то, что отметила Microsoft
+    $more = @(($kev | Where-Object vendorProject -eq 'Microsoft').cveID | Where-Object { $_ -and $_ -notin $list.cveNumber })
+    if ($more) { $list += @(& $ask vulnerability "cveNumber in ('$($more -join "','")') and $(& $after 400)") }
+    $cve = [ordered]@{}
+    foreach ($v in $list | Sort-Object releaseDate -Descending) {
+        $name = "$($v.cveTitle)" -replace '\s*Vulnerability\s*$'; foreach ($i in $Impacts.Keys) { $name = $name -replace " $i`$", ": $($Impacts[$i])" }
+        $cve[$v.cveNumber] = [ordered]@{ T = $name; S = "$($v.baseScore)"; D = & $day $v.releaseDate }
+    }
+    $ids = "cveNumber in ('$($cve.Keys -join "','")')"
+
+    $win = [ordered]@{}   # накопительное обновление Windows закрывает всё, что закрыли прежние, поэтому хватает номера сборки
+    $take = {
+        param($Rows)
+        foreach ($r in $Rows) {
+            $d = & $day $r.releaseDate
+            foreach ($k in $r.kbArticles) {
+                if ("$($k.fixedBuildNumber)" -notmatch '^\d+\.\d+\.(\d{4,})\.(\d+)$') { continue }
+                $build = [int]$Matches[1]; $rev = [int]$Matches[2]; $server = [int]($r.product -match 'Server'); $id = "$build $server KB$($k.articleName)"
+                if (-not $win[$id]) { $win[$id] = [ordered]@{ B = $build; Srv = $server; U = $rev; K = "KB$($k.articleName)"; D = @{}; Hot = [int]($k.downloadName -match 'Hotpatch'); C = @() } }
+                $w = $win[$id]; $w.D[$d]++
+                if ($cve.Contains($r.cveNumber) -and $w.C -notcontains $r.cveNumber) { $w.C += $r.cveNumber }
+            }
+        }
+    }
+    $os = "(productFamily eq 'Windows' or productFamily eq 'ESU')"   # ESU — платное продление: Windows 10 22H2, Server 2016, а также Exchange 2016 и 2019
+    $rows = @(& $ask affectedProduct "$os and $ids"); & $take $rows
+    foreach ($b in $rows.baseProductVersion | Select-Object -Unique) { & $take @(& $ask affectedProduct "$os and baseProductVersion eq '$b' and $(& $after 100)" '&$orderby=releaseDate desc&$top=40') }   # самое свежее обновление каждой Windows, даже если атак ещё нет
+    foreach ($w in $win.Values) { $w.D = ($w.D.GetEnumerator() | Sort-Object @{ Expression = 'Value'; Descending = $true }, Name | Select-Object -First 1).Name }   # день выпуска: тот, на который приходится больше всего записей
+
+    $net = foreach ($r in & $ask affectedProduct "productFamily eq 'Developer Tools' and $ids" | Where-Object product -like '*.NET Framework*') {
+        foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '\b(4\.\d+)\.(\d+)') { [ordered]@{ P = $r.platform; V = $Matches[1]; N = $r.product -replace '^.*Framework\s*' -replace '^.*AND\s*'; U = [int]$Matches[2]; K = "KB$($k.articleName)"; D = & $day $r.releaseDate; C = @($r.cveNumber) } } }
+    }
+    $mail = foreach ($r in & $ask affectedProduct "productFamily eq 'Server Software' and $ids" | Where-Object product -like '*Exchange*') {
+        $k = @($r.kbArticles)[0]; [ordered]@{ P = $r.product; F = "$($k.fixedBuildNumber)"; K = "$(if ($k) { "KB$($k.articleName)" })"; D = & $day $r.releaseDate; C = @($r.cveNumber) }
+    }
+    $edge = @(foreach ($c in @(($kev | Where-Object product -like '*Chromium*' | Sort-Object dateAdded -Descending).cveID | Select-Object -First 3)) {   # Edge из Chromium: первая безопасная версия каждого канала
+        $x = @(& $ask affectedProduct "productFamily eq 'Browser' and cveNumber eq '$c'" | ForEach-Object { $r = $_; foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '^\d+(\.\d+){3}$') { [ordered]@{ V = "$($k.fixedBuildNumber)"; C = $c; D = & $day $r.releaseDate } } } })
+        if ($x) { $x; break }
+    })
+    $office = @(try {   # выпуски Office по каналам обновления: сборка и день
+        foreach ($c in Get-Web 'https://clients.config.office.net/releases/v1.0/OfficeReleases' | ConvertFrom-Json) {
+            $id = "$(@($c.officeVersions)[0].cdnBaseUrl)" -replace '^.*/'; if ($id) { [ordered]@{ Id = $id; N = $c.channelId; V = @($c.officeVersions | Select-Object -First 60 | ForEach-Object { "$($_.buildVersion) $(& $day $_.availabilityDate) $(& $day $_.endOfSupportDate)" }) } }
+        }
+    } catch { })
+    $new = @(foreach ($a in $AppFixes) { foreach ($k in $kev | Where-Object { [datetime]$_.dateAdded -gt $TablesChecked -and "$($_.vendorProject):$($_.product)" -match $a.kev }) { [ordered]@{ N = $a.name; C = $k.cveID; D = $k.dateAdded } } })
+    [ordered]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail); Edge = $edge; Office = $office; New = $new } | ConvertTo-Json -Depth 6 -Compress
+}
+
+function Get-Table {   # свежая таблица, а без интернета — та, что лежит в программе. Fresh — таблица сегодняшняя, Why — почему нет
+    $text = $Threats; $why = ''
+    if (-not $text -or ($text | ConvertFrom-Json).Date -ne '{0:yyyy-MM-dd}' -f (Get-Date)) { try { $text = Get-Threats } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $why = "$($e.Message)".Trim() } }
+    if (-not $text) { throw "Таблица уязвимостей не скачалась с api.msrc.microsoft.com: $why" }
+    [pscustomobject]@{ Text = $text; T = $text | ConvertFrom-Json; Fresh = -not $why; Why = $why }
+}
+
+function Set-Table([string]$Script, [string]$Table) {   # вписать таблицу в текст diag.ps1. Кириллица и кавычки уходят в \u0000, чтобы строка не зависела от кодировки
+    $i = $Script.IndexOf("`n`$Threats = '"); $j = $Script.IndexOf("`n", $i + 1); if ($i -lt 0) { throw 'В diag.ps1 нет строки $Threats' }
+    $Script.Substring(0, $i + 1) + "`$Threats = '" + [regex]::Replace($Table, "[^\x20-\x7E]|'", { '\u{0:x4}' -f [int][char]$args[0].Value }) + "'" + $Script.Substring($j)
+}
+
+function Test-Fixed([string]$Have, [string]$Fixed) {
+    # У программы может быть несколько веток, и каждую закрывает своя версия: «128.3.1 131.0.2». Сравниваем с самой похожей, а если такой нет — с последней.
+    if ($Have -notmatch '\d+(\.\d+){1,3}') { return $true }; $v = [version]$Matches[0]; $p = $Matches[0] -split '\.' | ForEach-Object { [int]$_ }
+    $best = $Fixed -split '\s+' | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt @($p).Count -and [int]$x -eq @($p)[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
+    $v -ge [version]$best
+}
+
+function Get-Exposure($T) {
+    # Что из таблицы открыто на этом компьютере и чем закрыть. Из этого получаются находки проверки и страница «Обновления».
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $server = [int]("$($cv.InstallationType)" -ne 'Client'); $build = [int]$cv.CurrentBuildNumber; $rev = [int]$cv.UBR
+    $odd = { param($d) $x = [datetime]$d; -not ("$($x.DayOfWeek)" -eq 'Tuesday' -and $x.Day -in 8..14) }   # плановые обновления выходят во второй вторник месяца
+    $mine = @($T.Win | Where-Object { $_.B -eq $build -and $_.Srv -eq $server } | Sort-Object U); $hot = @($mine | Where-Object Hot | ForEach-Object U)
+    $line = if ($rev -in $hot) { @($mine | Where-Object Hot) } else { @($mine | Where-Object { -not $_.Hot }) }   # «горячие» обновления Server 2025 и Enterprise нумеруются отдельно
+    $last = $line | Select-Object -Last 1; $iis = [bool](Get-Service W3SVC -ErrorAction SilentlyContinue)
+    $all = foreach ($id in $mine | ForEach-Object C | Select-Object -Unique) {
+        $by = @($mine | Where-Object { $_.C -contains $id }); $c = $T.Cve.$id; $shut = @($by | Where-Object { $rev -ge $_.U -and (-not $_.Hot -or $rev -in $hot) })
+        $fix = @($by | Where-Object { $_.Hot -eq [int]($rev -in $hot) })[0]; if (-not $fix) { $fix = $by[0] }
+        [pscustomobject]@{ Id = $id; Name = $c.T; Score = $c.S; Day = $c.D; Open = -not $shut; By = $fix.K; Odd = & $odd $fix.D; Note = "$(if ($c.T -match 'Internet Information Services' -and -not $iis) { 'IIS здесь не установлен' })" }
+    }
+    $out = [ordered]@{ Date = $T.Date; System = "$build.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; Net = $null; Exchange = $null; Office = $null; Apps = @() }
+    if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$build.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U } }
+
+    # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
+    $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
+    $files = Get-ChildItem "$env:windir\Microsoft.NET\Framework*\v4.0.30319\*" -Include 'System*.dll', 'webengine4.dll', 'clr*.dll', 'mscor*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -ge 6) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } | Sort-Object | Select-Object -Last 1
+    $full = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release; $kind = if ($full -ge 533320) { '4.8.1' } elseif ($full -ge 528040) { '4.8' } else { '4.7.2' }
+    $rows = @($T.Net | Where-Object { $_.P -match "^$name( $(if ($server) { '\(' })|`$)" -and ($_.N -eq $kind -or ($kind -eq '4.7.2' -and $_.N -match '4\.7')) -and $files -and $_.V -eq "$($files.Major).$($files.Minor)" } | Sort-Object U)
+    if ($rows) { $r = $rows[-1]; $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $r.K; Day = $r.D; Open = $files.Build -lt $r.U; Cve = @($rows | Where-Object { $files.Build -lt $_.U } | ForEach-Object C | Select-Object -Unique) } }
+
+    $ex = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup' -ErrorAction SilentlyContinue
+    if ($ex) {
+        $exe = Get-Item "$($ex.MsiInstallPath)\bin\ExSetup.exe" -ErrorAction SilentlyContinue; $v = if ($exe) { [version]("{0}.{1}.{2}.{3}" -f $exe.VersionInfo.FileMajorPart, $exe.VersionInfo.FileMinorPart, $exe.VersionInfo.FileBuildPart, $exe.VersionInfo.FilePrivatePart) } else { [version]"$($ex.MsiProductMajor).$($ex.MsiProductMinor).$($ex.MsiBuildMajor).$($ex.MsiBuildMinor)" }
+        $own = @($T.Win | Where-Object B -eq $v.Build) + @($T.Exch | Where-Object { $_.F -match '^\d+\.\d+\.(\d+)\.(\d+)$' -and [int]$Matches[1] -eq $v.Build } | ForEach-Object { $_.F -match '\.(\d+)$' | Out-Null; [pscustomobject]@{ U = [int]$Matches[1]; K = $_.K; D = $_.D; C = $_.C } }) | Sort-Object U
+        $bare = @($T.Exch | Where-Object { -not $_.F -and $_.P -like "*$(switch ($v.Build) { 2507 { '2016' } { $_ -in 1544, 1748 } { '2019' } default { 'Subscription' } })*" })   # заплатки ещё нет
+        $need = @($own)[-1]; $out.Exchange = [ordered]@{ Have = "$v"; Kb = $need.K; Day = $need.D; Open = [bool]($need -and $v.Revision -lt $need.U); Cve = @($own | Where-Object { $v.Revision -lt $_.U } | ForEach-Object C | Select-Object -Unique); Bare = @($bare | ForEach-Object C); Guard = "$((Get-Service MSExchangeMitigation -ErrorAction SilentlyContinue).Status)" -eq 'Running' }
+    }
+
+    $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'; $gone = @{}
+    $have = @(Get-ItemProperty (@("HKLM:\SOFTWARE\$u", "HKLM:\SOFTWARE\WOW6432Node\$u") + @(Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object PSChildName -match '^S-1-5-21-[\d-]+$' | ForEach-Object { "Registry::$($_.Name)\SOFTWARE\$u" })) -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayVersion } | ForEach-Object { [pscustomobject]@{ Name = "$($_.DisplayName)"; Version = "$($_.DisplayVersion)" } })
+    foreach ($s in Get-CimInstance Win32_Service | Where-Object PathName -match '\\httpd\.exe') { if ($s.PathName -match '^"?(.+?\\httpd\.exe)') { $f = Get-Item -LiteralPath $Matches[1] -ErrorAction SilentlyContinue; if ($f) { $have += [pscustomobject]@{ Name = 'Apache HTTP Server'; Version = "$($f.VersionInfo.ProductVersion)" } } } }
+    $php = @("$env:SystemDrive\php*\php.exe", "$env:SystemDrive\xampp\php\php.exe", "$env:ProgramFiles\PHP\*\php.exe", "${env:ProgramFiles(x86)}\PHP\*\php.exe") + @(Select-String 'fullPath="([^"]+)\\php-cgi\.exe"' "$env:windir\System32\inetsrv\config\applicationHost.config" -AllMatches -ErrorAction SilentlyContinue | ForEach-Object Matches | ForEach-Object { "$([Environment]::ExpandEnvironmentVariables($_.Groups[1].Value))\php.exe" })
+    foreach ($f in Get-Item $php -ErrorAction SilentlyContinue | Sort-Object FullName -Unique) { $have += [pscustomobject]@{ Name = 'PHP'; Version = "$($f.VersionInfo.ProductVersion)" } }
+    $list = @($AppFixes | Select-Object name, match, fixed, cve, url); if ($T.Edge) { $list += [pscustomobject]@{ name = 'Microsoft Edge'; match = '^Microsoft Edge$'; fixed = $T.Edge.V -join ' '; cve = @($T.Edge)[0].C; url = 'https://www.microsoft.com/edge/business/download' } }
+    $out.Apps = @(foreach ($a in $list) {
+        foreach ($h in $have | Where-Object { $_.Name -match $a.match -and -not $gone["$($_.Name)|$($_.Version)"] }) {
+            $gone["$($h.Name)|$($h.Version)"] = 1; $late = @($T.New | Where-Object N -eq $a.name)
+            [ordered]@{ Name = $h.Name; Have = $h.Version; Need = $a.fixed -replace ' ', ' или '; Cve = $a.cve; Url = $a.url; Open = -not (Test-Fixed $h.Version $a.fixed); New = @($late | ForEach-Object C) }
+        }
+    })
+
+    $c2r = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue
+    if ("$($c2r.VersionToReport)" -match '^16\.0\.(\d+\.\d+)$') {   # Office, который обновляется сам
+        $v = [version]$Matches[1]; $ch = $T.Office | Where-Object Id -eq ("$($c2r.UpdateChannel)$(if (-not $c2r.UpdateChannel) { $c2r.CDNBaseUrl })" -replace '/+$' -replace '^.*/') | Select-Object -First 1
+        $all = @($ch.V | ForEach-Object { $x = $_ -split ' '; [pscustomobject]@{ V = [version]$x[0]; D = $x[1]; End = $x[2] } } | Sort-Object V)
+        $next = @($all | Where-Object { $_.V -gt $v }); $same = @($next | Where-Object { $_.V.Major -eq $v.Major }); $live = $all | Where-Object { $_.V.Major -eq $v.Major -and ($_.End -like '0001*' -or $_.End -gt $T.Date) }
+        if ($live) { $next = $same }   # у канала бывает несколько ветвей сразу, и каждая получает исправления
+        if ($all) { $out.Office = [ordered]@{ Name = "Office $($ch.N)"; Have = "$v"; Last = "$($all[-1].V)"; Since = "$(if ($next) { @($next | Sort-Object D)[0].D })" } }
+    }
+    $out
+}
+
 # ═══ ПРОВЕРКА ОДНОГО КОМПЬЮТЕРА ═══
 
 function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
@@ -1153,7 +1321,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 fix = $(if ($UpdateFix[$c]) { $UpdateFix[$c] } else { "Перезагрузите и повторите. Не помогло. $DismFix" }), 'Подробности: `Get-WindowsUpdateLog` и `C:\Windows\Logs\CBS\CBS.log`.' }
         }
         $au = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-        $wsus = "$((Get-ItemProperty $au -ErrorAction SilentlyContinue).WUServer)"
+        $wsus = $state.wsus = "$((Get-ItemProperty $au -ErrorAction SilentlyContinue).WUServer)"
         if ($wsus -and (Get-ItemProperty "$au\AU" -ErrorAction SilentlyContinue).UseWUServer -eq 1 -and (Get-DeadPorts "$(([uri]$wsus).Host):$(([uri]$wsus).Port)")) {
             Found @{ key = 'wsus'; level = 'warn'; title = 'Сервер WSUS недоступен'; seen = "$wsus не принимает подключения"; url = "$MS/mem/configmgr/update-management/windows-server-update-services-best-practices"
                 why = 'Компьютер настроен брать обновления только оттуда, поэтому не получает их вовсе.'
@@ -1196,6 +1364,54 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $ids = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue).ProductReleaseIds)"
         if ($ids -match '(20\d\d)' -and $OfficeEnd[$Matches[1]] -and [datetime]$OfficeEnd[$Matches[1]] -lt $now) {
             Found @{ key = 'eol-office'; level = 'info'; url = 'https://endoflife.date/office'; title = "Office $($Matches[1]): поддержка закончилась"; seen = "$ids, поддержка до $(Day $OfficeEnd[$Matches[1]])"; why = 'Новые уязвимости в документах и почте не закрываются.'; fix = 'Перейдите на Office LTSC 2024 или Microsoft 365.' }
+        }
+    }
+
+    Check 'Уязвимости, которыми уже пользуются' {
+        $t = Get-Table; if (-not $t.Fresh) { $skipped.Add("Самые новые уязвимости: таблица от $(Day $t.T.Date), свежую скачать не удалось. $($t.Why)") }
+        $x = $state.open = Get-Exposure $t.T; $web = [bool](Get-Service W3SVC -ErrorAction SilentlyContinue)
+        if (-not $x.Known) { throw "для сборки $($os.BuildNumber) Microsoft заплаток не выпускает" }
+        $open = @($x.Cve | Where-Object Open); $boot = 'Перезагрузите компьютер: до перезагрузки защиты нет.'
+        $get = { param($Kb) if ($state.wsus) { "Обновления идут через WSUS: одобрите $Kb там." }; "Windows его не предлагает: скачайте $Kb с сайта Microsoft, ссылка ниже. Там же видно, какой файл для этой Windows." }
+        if ($open) {
+            $hot = $open | Where-Object { -not $_.Note -and ($_.Odd -or [double]$_.Score -ge 9 -or [datetime]$_.Day -lt $now.AddDays(-30)) }   # срочно: Microsoft не стала ждать планового вторника, дыра опаснее 9 баллов или ей больше месяца
+            Found @{ key = 'cve'; level = $(if ($hot) { 'crit' } else { 'warn' }); title = "Не закрыты уязвимости, которыми уже пользуются: $($open.Count)"; url = "https://www.catalog.update.microsoft.com/Search.aspx?q=$($x.Last.Kb)"
+                seen = @("Сборка Windows $($x.System), последняя $($x.Last.Build)") + @($open | Select-Object -First 8 | ForEach-Object { "$($_.Id) от $(Day $_.Day), $($_.Name). Закрывает $($_.By)$(if ($_.Odd) { ', внеплановое' })$(if ($_.Note) { ". $($_.Note)" })" }) + $(if ($open.Count -gt 8) { "и ещё $($open.Count - 8)" })
+                why = 'Об атаках через эти дыры сообщили Microsoft или агентство CISA. Искать их на вашем компьютере будут первыми.'
+                fix = @("Поставьте $($x.Last.Kb) от $(Day $x.Last.Day)$(if ($x.Last.Odd) { ', внеплановое' }). Оно накопительное, закрывает всё сразу: Параметры → Центр обновления Windows → Проверить наличие обновлений.") + @(& $get $x.Last.Kb) + $boot }
+        }
+        $n = $x.Net
+        if ($n.Open) {
+            Found @{ key = 'cve-net'; level = $(if ($web) { 'crit' } else { 'warn' }); title = "$($n.Name): не закрыта уязвимость, которой уже пользуются"; url = "https://www.catalog.update.microsoft.com/Search.aspx?q=$($n.Kb)"
+                seen = @("Версия файлов $($n.Have), безопасна с $($n.Need)") + @($n.Cve | ForEach-Object { "$_ от $(Day $t.T.Cve.$_.D), $($t.T.Cve.$_.T)" }) + $(if (-not $web) { 'IIS здесь не установлен' })
+                why = 'Обновление .NET Framework ставится отдельно: накопительное обновление Windows его не содержит. Опаснее всего это для сайтов на ASP.NET.'; fix = @("Поставьте $($n.Kb) от $(Day $n.Day): Параметры → Центр обновления Windows.") + @(& $get $n.Kb) + $boot }
+        }
+        $n = $x.Exchange
+        if ($n.Open) {
+            Found @{ key = 'cve-exchange'; level = 'crit'; title = 'Exchange Server: не закрыты уязвимости, которыми уже пользуются'; url = 'https://learn.microsoft.com/en-us/exchange/new-features/build-numbers-and-release-dates'
+                seen = "Версия $($n.Have), заплатка $($n.Kb) от $(Day $n.Day)", ($n.Cve -join ', '); why = 'Почтовый сервер виден из интернета, и через него попадают во всю сеть.'; fix = "Поставьте $($n.Kb) из командной строки администратора.", 'После установки прогоните Exchange HealthChecker с сайта Microsoft: он назовёт оставшиеся шаги.' }
+        }
+        if ($n.Bare) {
+            Found @{ key = 'cve-guard'; level = $(if ($n.Guard) { 'info' } else { 'crit' }); title = 'Exchange Server: заплатки ещё нет, есть только временная защита'; url = "https://msrc.microsoft.com/update-guide/vulnerability/$($n.Bare[0])"
+                seen = ($n.Bare -join ', '), $(if ($n.Guard) { 'Служба временной защиты работает' } else { 'Служба временной защиты MSExchangeMitigation не работает' }); why = 'Этими уязвимостями уже пользуются, а обновления Microsoft ещё не выпустила.'
+                fix = $(if (-not $n.Guard) { 'Запустите службу: `Set-Service MSExchangeMitigation -StartupType Automatic; Start-Service MSExchangeMitigation`. Серверу нужен доступ к `officeclient.microsoft.com`.' }), 'Проверьте, что защита применилась: `Get-ExchangeServer | Format-List Name, MitigationsApplied`.', 'Сервер без интернета: выполните на нём скрипт EOMT с сайта Microsoft.' }
+        }
+    }
+
+    Check 'Программы с известными уязвимостями' {
+        $x = $state.open; if (-not $x) { throw 'нет таблицы уязвимостей' }; $bad = @($x.Apps | Where-Object Open); $new = @($x.Apps | Where-Object { -not $_.Open -and $_.New })
+        if ($bad) {
+            Found @{ key = 'cve-app'; level = 'warn'; title = "Программы с уязвимостями, которыми уже пользуются: $($bad.Count)"; url = $bad[0].Url; seen = $bad | ForEach-Object { "$($_.Name) $($_.Have): $($_.Cve), безопасна с $($_.Need)" }
+                why = 'Чтобы заразить компьютер, достаточно открыть в такой программе присланный файл или чужой сайт.'; fix = @($bad | ForEach-Object { "$($_.Name): поставьте новую версию, $($_.Url)" }) + 'Программа не нужна: удалите её.' }
+        }
+        if ($new) {
+            Found @{ key = 'cve-new'; level = 'info'; title = "Свежие уязвимости в программах: $($new.Count)"; url = $new[0].Url; seen = $new | ForEach-Object { "$($_.Name) $($_.Have): $($_.New -join ', ')" }
+                why = 'Об атаках через них сообщило агентство CISA уже после выхода этой сборки. Какая версия безопасна, программа ещё не знает.'; fix = $new | ForEach-Object { "$($_.Name): поставьте последнюю версию, $($_.Url)" } }
+        }
+        $o = $x.Office
+        if ($o.Since -and ($now - [datetime]$o.Since).Days -gt 30) {
+            Found @{ key = 'cve-office'; level = 'warn'; title = "Office не обновлялся: пропущены выпуски с $(Day $o.Since)"; url = 'https://learn.microsoft.com/en-us/officeupdates/microsoft365-apps-security-updates'; seen = "$($o.Name), стоит $($o.Have), последняя сборка $($o.Last)"
+                why = 'Вирусы приходят в документах и письмах, а дыры в Office закрывают каждый месяц.'; fix = 'Обновите: в Word «Файл» → «Учётная запись» → «Параметры обновления» → «Обновить».', 'Для всех пользователей компьютера: `& "$env:CommonProgramFiles\microsoft shared\ClickToRun\OfficeC2RClient.exe" /update user displaylevel=false forceappshutdown=true`. Открытые документы закроются.' }
         }
     }
 
@@ -1648,7 +1864,8 @@ function Invoke-Fleet {   # Target в результате — имя, по ко
         }
         $online = @($ComputerName | Where-Object { $_ -notin $dead })
         if ($online) {
-            $code = [scriptblock]::Create("param(`$d, `$s) & {`n$(Get-Content -LiteralPath $self -Raw -Encoding UTF8)`n} -Json -Days `$d -Seconds `$s")
+            $text = Get-Content -LiteralPath $self -Raw -Encoding UTF8; try { $text = Set-Table $text (Get-Table).Text } catch { }   # у серверов часто нет интернета: таблицу уязвимостей везём с собой
+            $code = [scriptblock]::Create("param(`$d, `$s) & {`n$text`n} -Json -Days `$d -Seconds `$s")
             $a = @{ ComputerName = $online; ScriptBlock = $code; ArgumentList = $Days, $Seconds; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'bad' }
             if ($Credential) { $a.Credential = $Credential }
             $done = @{}

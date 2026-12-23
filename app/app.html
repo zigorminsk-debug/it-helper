@@ -400,7 +400,7 @@ function tool(name, args, title, done) {   // done получает { data, line
   job.timer = setInterval(function () { job.clock.textContent = Math.round((new Date() - job.began) / 1000); }, 500);
 }
 function toolLine(text) {   // вызывает программа: очередная строка из tools.ps1
-  var m = JSON.parse(text);
+  var m = JSON.parse(text, function (k, v) { return v && typeof v === 'object' && !(v instanceof Array) && !Object.keys(v).length ? null : v; });   // пустое значение PowerShell 5.1 иногда отдаёт как {}
   if (!job) return;
   if (m.Step) { job.step.textContent = m.Step; if (m.Part === undefined) job.fill.style.width = '2%'; }
   if (m.Part !== undefined) job.fill.style.width = Math.max(2, Math.round(100 * m.Part)) + '%';

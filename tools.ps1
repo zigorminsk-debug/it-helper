@@ -138,9 +138,9 @@ function Get-Print {
     $data.Drivers = @($drv | Group-Object Name | ForEach-Object {
         $g = $_; $d = $g.Group[0]; $box = $oem["$($d.InfPath)"]; $use = @($rows | Where-Object Driver -eq $g.Name)
         [ordered]@{ Name = $g.Name; Maker = $(if ($box) { $box.ProviderName } else { "$($d.Manufacturer)" }); Version = $(if ($box) { $box.Version }); Used = @($use | ForEach-Object Name)
-            Own = -not $box -and ("$($d.InfPath)" -like '*\FileRepository\*' -or "$($d.Manufacturer)" -like 'Microsoft*') }   # часть самой Windows: таких с десяток, и мусором их считать нельзя
+            Own = $(if ($box) { $box.ProviderName -eq 'Microsoft' } else { "$($d.InfPath)" -like '*\FileRepository\*' -or "$($d.Manufacturer)" -like 'Microsoft*' }) }   # часть самой Windows: таких с десяток, и мусором их считать нельзя
     })
-    $data.Packages = @($oem.Values | Where-Object { $_.OriginalFileName -notin $drv.InfPath } | Sort-Object ProviderName, Driver | ForEach-Object { [ordered]@{ Inf = $_.Driver; File = Split-Path $_.OriginalFileName -Leaf; Maker = $_.ProviderName; Version = $_.Version; Date = '{0:dd.MM.yyyy}' -f $_.Date } })
+    $data.Packages = @($oem.Values | Where-Object { $_.OriginalFileName -notin $drv.InfPath -and $_.ProviderName -ne 'Microsoft' } | Sort-Object ProviderName, Driver | ForEach-Object { [ordered]@{ Inf = $_.Driver; File = Split-Path $_.OriginalFileName -Leaf; Maker = $_.ProviderName; Version = $_.Version; Date = '{0:dd.MM.yyyy}' -f $_.Date } })
     $data
 }
 

@@ -113,7 +113,7 @@ Use 'gp-update'; Want 'групповые политики' ($said.Trim() -and -
 
 '── Сведения'
 Copy-Item "$env:windir\System32\where.exe" "$env:ProgramData\odd.exe"; [IO.File]::WriteAllBytes("$env:ProgramData\odd.exe", [byte[]](77, 90) + [byte[]]::new(500))
-Set-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' 'Проверка' "`"$env:ProgramData\odd.exe`" -x"
+$run = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; if (-not (Test-Path $run)) { $null = New-Item $run -Force }; Set-ItemProperty $run 'Проверка' "`"$env:ProgramData\odd.exe`" -x"
 Use 'info-autorun'; Want 'подозрительное в автозапуске' ($said -match '(?s)Подозрительно.*Автозапуск: Проверка — .*odd\.exe.*\(без подписи\)' -and -not $bad) "$said $bad"
 Use 'info-apps'; Want 'программы' ($said -match '7-Zip' -and $said -match 'Всего: \d+' -and -not $bad) "$said $bad"
 Use 'info-users'; Want 'администраторы' ($said -match "(?m)^    $env:USERNAME\b" -and $said -match 'Включённые локальные' -and -not $bad) "$said $bad"

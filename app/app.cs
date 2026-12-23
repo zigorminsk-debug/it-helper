@@ -153,7 +153,9 @@ public class Bridge
             for (string line; (line = p.StandardOutput.ReadLine()) != null; )
                 if (line.StartsWith("{")) { log.AppendLine(line); window.Call(listener + "Line", line); }
             p.WaitForExit();
-            for (var i = 0; i < 40 && Directory.Exists(folder); i++) { if (i > 0) Thread.Sleep(250); Try(() => Directory.Delete(folder, true)); }   // остановленные DISM и его помощник отпускают файлы не сразу
+            foreach (var helper in Process.GetProcessesByName("DismHost"))   // помощник DISM живёт вне задания и держит временную папку
+                try { if (helper.MainModule.FileName.IndexOf(Path.GetFileName(folder), StringComparison.OrdinalIgnoreCase) >= 0) helper.Kill(); } catch (Win32Exception) { } catch (InvalidOperationException) { }
+            for (var i = 0; i < 40 && Directory.Exists(folder); i++) { if (i > 0) Thread.Sleep(250); Try(() => Directory.Delete(folder, true)); }   // остановленные процессы отпускают файлы не сразу
             done(log.ToString());
             window.Call(listener + "End", errors.ToString().Trim());
         });

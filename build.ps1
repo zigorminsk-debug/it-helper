@@ -13,8 +13,15 @@ $ErrorActionPreference = 'Stop'
 $app = "$PSScriptRoot\app"
 $Out = (New-Item -ItemType Directory $Out -Force).FullName
 
+# Таблица уязвимостей на день сборки: для машин без интернета. В своей области видимости, потому что diag.ps1 приносит и свои параметры.
+$script = & {
+    $env:DIAG_TEST = 1; . "$PSScriptRoot\diag.ps1"; Remove-Item Env:DIAG_TEST; $text = [IO.File]::ReadAllText("$PSScriptRoot\diag.ps1")
+    foreach ($try in 1..5) { try { return Set-Table $text (Get-Threats) } catch { $why = $_; Start-Sleep (10 * $try) } }
+    if ($Number) { throw "Таблица уязвимостей не скачалась: $why" }; Write-Warning "Сборка без таблицы уязвимостей: $why"; $text
+}
+
 foreach ($f in 'diag.ps1', 'diag.sh') {   # номер попадает и в отчёты
-    $text = [IO.File]::ReadAllText("$PSScriptRoot\$f"); $line = [regex]'(?m)^(\$Build = |BUILD=)0(?=\s)'
+    $text = if ($f -eq 'diag.ps1') { $script } else { [IO.File]::ReadAllText("$PSScriptRoot\$f") }; $line = [regex]'(?m)^(\$Build = |BUILD=)0(?=\s)'
     if ($line.Matches($text).Count -ne 1) { throw "В $f должна быть одна строка с номером сборки 0" }
     [IO.File]::WriteAllText("$Out\$f", $line.Replace($text, "`${1}$Number"), (New-Object Text.UTF8Encoding ($f -like '*.ps1')))   # PowerShell 5.1 без метки BOM не поймёт русский текст, а bash не поймёт её
 }

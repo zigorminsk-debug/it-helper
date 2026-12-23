@@ -139,13 +139,13 @@ Part 'Машины в сети' {
 Part 'Печать' {
     Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-PrinterPort -Name 'nul:'; Add-Printer -Name 'Склад' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'; Add-Printer -Name 'Архив' -DriverName 'Microsoft Print To PDF' -PortName testport
     Click 'tab-print'; $null = Wait-For 'страница печати' { Test-Part 'printers-drop' } 90; $text = Read-Page; Shot '13-print'
-    Want 'служба, принтеры и связь с ними' ($text -match 'Работает' -and $text -match '(?s)Архив.*не отвечает' -and $text -match 'Склад' -and $text -match 'Лишние драйверы: \d+') $text
+    Want 'служба, принтеры и связь с ними' ($text -notmatch 'object' -and $text -match 'Работает' -and $text -match '(?s)Архив.*не отвечает' -and $text -match 'Склад' -and $text -match 'Лишние драйверы: \d+') $text
     Click 'rights-all'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Shot '14-ask'; Click 'no'; Start-Sleep 1; Want 'отказ ничего не меняет' (-not (Test-Part 'ask') -and (Read-Page) -match 'права обычные')
     Click 'rights-all'; Click 'yes'; $null = Wait-For 'права для всех' { Test-Part 'rights-back' } 60; Want 'полные права для всех' ((Read-Page) -match 'полные права есть у всех' -and "$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -match 'FA;;;WD') (Read-Page)
     Click 'rights-back'; $null = Wait-For 'обычные права' { Test-Part 'rights-all' } 60; Want 'обычные права вернулись' ("$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -notmatch ';;;WD')
     Click 'printers-drop'; Start-Sleep 1; Want 'без галочек ничего не удаляется' (-not (Test-Part 'ask'))
     Invoke-Page "[].forEach.call(document.querySelectorAll('.pick input'), function (b) { b.checked = b.title === 'Склад' || b.title === 'Архив'; })"; Click 'printers-drop'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'
-    $null = Wait-For 'итог удаления' { Test-Part 'said' } 60; $text = Read-Page; Shot '15-removed'
+    $null = Wait-For 'итог удаления' { (Read-Page) -match 'далён принтер' } 60; $text = Read-Page; Shot '15-removed'
     Want 'отмеченные принтеры удалены' ($text -match 'Удалён принтер «Склад»' -and $text -match 'Удалён принтер «Архив»' -and -not (Get-Printer | Where-Object Name -in 'Склад', 'Архив')) $text
 }
 Part 'Инструменты' {
@@ -157,7 +157,7 @@ Part 'Инструменты' {
     Click 'copy'; Start-Sleep 1; Want 'ответ копируется' ([Windows.Forms.Clipboard]::GetText() -match 'имени nohost\.invalid нет')
     Click 'back'; Click 'tool-win-repair'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'; $null = Wait-For 'DISM' { Get-Child 'cleanup-image /restorehealth' } 60; Start-Sleep 2
     Want 'пока инструмент работает, других страниц нет' ([Page]::Call((Get-Part 'tab-print'), 'disabled'))
-    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) "процессов: $(@(Get-Child 'cleanup-image /restorehealth').Count), папок: $(@(Get-Item $garbage).Count). $(Read-Page)"
+    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) "процессов: $(@(Get-Child 'cleanup-image /restorehealth').Count), папок: $(@(Get-Item $garbage).Count), держит: $((Get-Process | Where-Object Path -like '*\it-csl-helper-*').Name). $(Read-Page)"
 }
 Part 'О программе' {
     Click 'tab-about'; $null = Wait-For 'страница' { (Read-Page) -match 'Разработчик' }; $text = Read-Page; Shot '18-about'; $about = (Get-Item $Exe).VersionInfo
