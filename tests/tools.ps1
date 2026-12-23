@@ -19,7 +19,7 @@ function Use([string]$Name, $Arguments) {   # как программа: отд�
 
 '── Имена'
 $page = Get-Content "$root\app\app.html" -Raw -Encoding UTF8; . $toolsFile
-$need = @([regex]::Matches($page, "id: '([\w-]+)', title:|printing\('([\w-]+)'") | ForEach-Object { "$($_.Groups[1])$($_.Groups[2])" }) + 'print' | Select-Object -Unique
+$need = @([regex]::Matches($page, "id: '([\w-]+)', title:|\b(?:tool|printing|portals)\((?:name \|\| )?'([\w-]+)'|'(portal-[\w-]+)': \[") | ForEach-Object { "$($_.Groups[1])$($_.Groups[2])$($_.Groups[3])" }) + 'print' | Select-Object -Unique
 $odd = @($need | Where-Object { -not $Tools[$_] }) + @($Tools.Keys | Where-Object { $_ -notin $need }); Want 'инструменты на странице и в скрипте одни и те же' ($need.Count -gt 15 -and -not $odd) ($odd -join ', ')
 
 '── Подготовка'
@@ -62,6 +62,7 @@ $vals = @(& $pair (ConvertTo-Ber 0x41 ([byte[]](1, 176, 64)))) + @(& $pair (& $s
 $ans = ConvertTo-Ber 0x30 ([byte[]](@(2, 1, 1) + @(& $str 'public') + @(ConvertTo-Ber 0xA2 ([byte[]](@(2, 1, 1, 2, 1, 0, 2, 1, 0) + @(ConvertTo-Ber 0x30 $vals))))))
 Set-Content "$env:TEMP\printer.ps1" "`$l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]'127.0.0.2'), 9100; `$l.Start(); `$u = New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]'127.0.0.2'), 161); `$b = [Convert]::FromBase64String('$([Convert]::ToBase64String([byte[]]$ans))'); while (1) { `$from = New-Object Net.IPEndPoint ([Net.IPAddress]::Any), 0; try { `$null = `$u.Receive([ref]`$from); `$null = `$u.Send(`$b, `$b.Length, `$from) } catch { } }"
 $fake = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$env:TEMP\printer.ps1" -WindowStyle Hidden -PassThru
+foreach ($i in 1..60) { try { (New-Object Net.Sockets.TcpClient '127.0.0.2', 9100).Close(); break } catch { Start-Sleep 1 } }   # PowerShell запускается не сразу
 Add-PrinterPort -Name net-live -PrinterHostAddress 127.0.0.2; Add-PrinterPort -Name net-dead -PrinterHostAddress 192.0.2.50; $driver = ''
 foreach ($d in @('CSL Test Printer') + (Get-PrinterDriver).Name) { try { Add-Printer -Name 'Живой' -DriverName $d -PortName net-live; $driver = $d; break } catch { } }   # на ARM принтер с этим драйвером не создаётся, берём любой
 Add-Printer -Name 'Молчит [2]' -DriverName $driver -PortName net-dead; Add-PrinterPort -Name 'nul:'; Add-Printer -Name 'Файл' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'

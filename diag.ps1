@@ -1416,7 +1416,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $x = $state.open; if (-not $x) { throw 'нет таблицы уязвимостей' }; $bad = @($x.Apps | Where-Object Open); $new = @($x.Apps | Where-Object { -not $_.Open -and $_.New })
         if ($bad) {
             Found @{ key = 'cve-app'; level = 'warn'; title = "Программы с уязвимостями, которыми уже пользуются: $($bad.Count)"; url = $bad[0].Url; seen = $bad | ForEach-Object { "$($_.Name) $($_.Have): $($_.Cve), безопасна с $($_.Need)" }
-                why = 'Чтобы заразить компьютер, достаточно открыть в такой программе присланный файл или чужой сайт.'; fix = @($bad | ForEach-Object { "$($_.Name): поставьте новую версию, $($_.Url)" }) + 'Программа не нужна: удалите её.' }
+                why = 'Через них заражают компьютер: присланным файлом или чужим сайтом, а серверные программы — прямо по сети.'; fix = @($bad | ForEach-Object { "$($_.Name): поставьте новую версию, $($_.Url)" }) + 'Программа не нужна: удалите её.' }
         }
         if ($new) {
             Found @{ key = 'cve-new'; level = 'info'; title = "Свежие уязвимости в программах: $($new.Count)"; url = $new[0].Url; seen = $new | ForEach-Object { "$($_.Name) $($_.Have): $($_.New -join ', ')" }
