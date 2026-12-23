@@ -205,9 +205,21 @@ Part 'PowerShell в ограниченном режиме' {
     try { Click 'local'; $text = Wait-Message; Click 'tab-print'; $null = Wait-For 'ответ печати' { Test-Part 'said' } 60; $print = Read-Page } finally { [Environment]::SetEnvironmentVariable($lock, $null, 'Machine') }
     Want 'ограниченный режим PowerShell назван' ($text -match 'ограничен политикой \(AppLocker' -and $print -match 'ограничен политикой \(AppLocker') "$text $print"
 }
+Part 'Настоящий AppLocker' {   # скрипты разрешены только из папки Windows, программы — любые
+    $rule = '<FilePathRule Id="fd686d83-a829-4351-8ff4-27c7de5755d2" Name="Windows" Description="" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\System32\*" /></Conditions></FilePathRule>'
+    $policy = { param($Mode, $Rules) Set-Content "$env:TEMP\applocker.xml" "<AppLockerPolicy Version=`"1`"><RuleCollection Type=`"Script`" EnforcementMode=`"$Mode`">$Rules</RuleCollection></AppLockerPolicy>" -Encoding UTF8; Set-AppLockerPolicy -XmlPolicy "$env:TEMP\applocker.xml" }
+    $mode = { "$(& powershell.exe -NoProfile -Command '$ExecutionContext.SessionState.LanguageMode')" }
+    & $policy Enabled $rule; $null = sc.exe start AppIDSvc
+    try {
+        $null = Wait-For 'политика действует' { (& $mode) -eq 'ConstrainedLanguage' } 90
+        Click 'local'; $text = Wait-Message; Want 'настоящий AppLocker назван' ($text -match 'ограничен политикой \(AppLocker') $text
+    } finally { & $policy NotConfigured ''; $null = Wait-For 'политика снята' { (& $mode) -eq 'FullLanguage' } 90 }
+}
 Part 'Служба WMI зависла' {
-    [Diagnostics.Process]::EnterDebugMode(); $wmi = Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Winmgmt'").ProcessId
-    "        вместе с ней живёт служб: $(@(Get-CimInstance Win32_Service -Filter "ProcessId=$($wmi.Id)").Count)"; $null = [Page]::NtSuspendProcess($wmi.Handle)   # как зависшая: жива, но не отвечает
+    $own = { (Get-CimInstance Win32_Service -Filter "Name='Winmgmt'").ProcessId }
+    if (@(Get-CimInstance Win32_Service -Filter "ProcessId=$(& $own)").Count -gt 1) { $null = sc.exe config Winmgmt type= own; Restart-Service Winmgmt -Force; Start-Sleep 5 }   # на Server 2016 в одном процессе с ней ещё десяток служб, без них не запустится и PowerShell
+    [Diagnostics.Process]::EnterDebugMode(); $wmi = Get-Process -Id (& $own)
+    $null = [Page]::NtSuspendProcess($wmi.Handle)   # как зависшая: жива, но не отвечает
     try {
         Click 'local'; $null = Wait-For 'проверка запустилась' { Test-Part 'stop' }; Start-Sleep 5; $clock = [Diagnostics.Stopwatch]::StartNew()
         Click 'stop'; $null = Wait-For 'возврат на первую страницу' { Test-Part 'local' }; Want 'при зависшей WMI проверка останавливается сразу' ($clock.Elapsed.TotalSeconds -lt 5) "$($clock.Elapsed.TotalSeconds) с"
