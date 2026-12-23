@@ -110,10 +110,17 @@ Want 'Exchange и SharePoint' ($x.Exchange.Open -and $x.Exchange.Kb -and $x.Shar
 Want 'программы' (-not ($apps | Where-Object { $o = $_; $r = $x.Apps | Where-Object Name -eq $o[0]; if ($o[2]) { -not $r.Open -or $r.Need -ne $o[2] } else { $r.Open } }) -and $x.Office.Since) "$($x.Apps, $x.Office | ConvertTo-Json -Depth 3 -Compress)"
 $sql = $x.Sql | Where-Object Name -eq 'SQL Server 2022, экземпляр BUH'; Want 'SQL Server' ($sql.Late -and $sql.Need -match '^16\.0\.4\d{3}\.\d+$' -and $sql.Kb -match '^KB\d+$') "$($x.Sql | ConvertTo-Json -Compress)"
 $mp = try { Get-MpComputerStatus -ErrorAction Stop } catch { $null }; "        Защитник: $($x.Defender | ConvertTo-Json -Compress)"; Want 'Защитник' (-not $mp.AMServiceEnabled -or $mp.AMProductVersion -notmatch '^4\.' -or ($x.Defender.Have -match '^4\.\d.*ядро 1\.\d' -and $x.Defender.Need -match '4\.18\.\d+\.\d+.*ядро 1\.1\.\d+\.\d+')) "$($mp.AMServiceEnabled) $($mp.AMProductVersion) $($x.Defender | ConvertTo-Json -Compress)"
-# Windows 10 без продления ESU: заплатки для неё выходят, но не ставятся
-$was = Get-ItemProperty $cv; Set-ItemProperty $cv CurrentBuildNumber '19045'; Set-ItemProperty $cv InstallationType 'Client'; Set-ItemProperty $cv EditionID 'Professional'; Set-ItemProperty $cv UBR 6456 -Type DWord
-try { Use updates } finally { foreach ($n in 'CurrentBuildNumber', 'InstallationType', 'EditionID') { Set-ItemProperty $cv $n $was.$n }; Set-ItemProperty $cv UBR $ubr -Type DWord }
-Want 'Windows 10 без продления' ($data.Open.Known -and $data.Open.End.Paid -and $data.Open.End.Day -eq '2025-10-14' -and -not $data.Open.Last.Have -and -not $bad) "$($data.Open.End, $data.Open.Last | ConvertTo-Json -Compress) $bad"
+# Windows 10: заплатки для неё выходят, но без продления ESU не ставятся. Последнее обновление для всех — KB5066791, сборка 6456
+$was = Get-ItemProperty $cv; Set-ItemProperty $cv CurrentBuildNumber '19045'; Set-ItemProperty $cv InstallationType 'Client'; Set-ItemProperty $cv EditionID 'Professional'
+$esu = "$cv\SoftwareProtectionPlatform\ESU"; $had = Test-Path $esu; $ten = @{}
+try {
+    foreach ($n in 2006, 6456) { Set-ItemProperty $cv UBR $n -Type DWord; Use updates; $ten[$n] = $data.Open; if ($bad) { "        $bad" } }
+    $null = New-Item $esu -Force; Set-ItemProperty $esu Win10CommercialW365ESUEligible 1 -Type DWord; Set-ItemProperty $cv UBR 2006 -Type DWord; Use updates; $ten.esu = $data.Open
+} finally { foreach ($n in 'CurrentBuildNumber', 'InstallationType', 'EditionID') { Set-ItemProperty $cv $n $was.$n }; Set-ItemProperty $cv UBR $ubr -Type DWord; if ($had) { Remove-ItemProperty $esu Win10CommercialW365ESUEligible -ErrorAction SilentlyContinue } else { Remove-Item $esu -Recurse -ErrorAction SilentlyContinue } }
+$show = ($ten.Values | ForEach-Object { "$($_.System) $($_.End, $_.Last | ConvertTo-Json -Depth 4 -Compress)" }) -join ' '
+Want 'Windows 10 без продления: сначала последнее обновление для всех' ($ten[2006].Known -and $ten[2006].End.Paid -and $ten[2006].End.Day -eq '2025-10-14' -and $ten[2006].End.Free.Kb -eq 'KB5066791' -and -not $ten[2006].Last.Have) $show
+Want 'Windows 10 без продления: больше ставить нечего' ($ten[6456].End.Paid -and -not $ten[6456].End.Free -and -not $ten[6456].Last.Have) $show
+Want 'Windows 10 с продлением' (-not $ten.esu.End -and $ten.esu.Last.Before -eq 'KB5066791') $show
 Remove-Item C:\ex, $sp, $setup, $office, "$ms\MSSQL16.BUH" -Recurse -Force; Remove-ItemProperty "$ms\Instance Names\SQL" BUH; foreach ($o in $apps) { Remove-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])" }
 
 Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue; Use 'updates-find'; Want 'отключённая служба обновления' ($data.Off -and -not $bad) "$said $bad"

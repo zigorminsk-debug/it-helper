@@ -327,18 +327,27 @@ $Tools = @{
     }
     'update-get' = {   # Name — номер KB: скачать с сайта Microsoft и поставить. Нужно, когда Центр обновления эту заплатку не предлагает
         if ("$($a.Name)" -notmatch '^\s*(?:KB)?(\d{6,8})\s*$') { throw 'Впишите номер обновления, например KB5143579.' }; $kb = "KB$($Matches[1])"
-        Step "Ищу $kb в Каталоге Центра обновления"; $p = Find-Package $kb; Say $p.Title
-        Get-Item "$env:windir\Temp\it-csl-KB*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        $dir = (New-Item "$env:windir\Temp\it-csl-$kb-$([guid]::NewGuid().ToString('N'))" -ItemType Directory).FullName; $code = 0; $build = [Environment]::OSVersion.Version.Build
-        try {
-            $n = 0; $files = @(foreach ($u in $p.Files) { $file = "$dir\$(($u -split '/')[-1])"; Step "Скачиваю $(($u -split '/')[-1])" ($n / $p.Files.Count); Save-Web $u $file ($n / $p.Files.Count) (1 / $p.Files.Count); $n++; $file })
-            Say "Скачано: $(Format-Size (Get-Item $files | Measure-Object Length -Sum).Sum)"
-            Step "Ставлю $kb, это от минуты до получаса" 0
-            if ($build -ge 26100) { $code = Invoke-Program dism.exe "/online /add-package /packagepath:`"$($files[-1])`" /norestart" -Quiet }   # промежуточное DISM найдёт в той же папке
-            else { foreach ($file in $files) { $code = if ($file -like '*.msu') { Invoke-Program wusa.exe "`"$file`" /quiet /norestart" -Quiet } else { Invoke-Program dism.exe "/online /add-package /packagepath:`"$file`" /norestart" -Quiet } } }
-        } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
-        $x = '0x{0:x8}' -f [int]$code; $all = $x -in '0x00240006', '0x800f0a82'
-        if ($all) { Say "$kb уже стоит." } elseif ($code -in 0, 3010) { Say "$kb поставлено. Перезагрузите компьютер: до перезагрузки защиты нет." } elseif ($x -in '0x80240017', '0x800f081e') { throw "$kb к этой Windows не подходит: оно для другой версии, или уже стоит более новое." } else { throw "$kb не поставилось, $(Get-Code $code)" }
+        $stack = try { Get-Stack @(Get-StackList) } catch { }   # Server 2016: без нового стека обслуживания накопительное не встанет, поэтому сначала он
+        $build = [Environment]::OSVersion.Version.Build; $code = 0
+        foreach ($one in @(@($stack, $kb) | Where-Object { $_ } | Select-Object -Unique)) {
+            Step "Ищу $one в Каталоге Центра обновления"; $p = Find-Package $one; Say $p.Title
+            Get-Item "$env:windir\Temp\it-csl-KB*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            $dir = (New-Item "$env:windir\Temp\it-csl-$one-$([guid]::NewGuid().ToString('N'))" -ItemType Directory).FullName
+            try {
+                $n = 0; $files = @(foreach ($u in $p.Files) { $file = "$dir\$(($u -split '/')[-1])"; Step "Скачиваю $(($u -split '/')[-1])" ($n / $p.Files.Count); Save-Web $u $file ($n / $p.Files.Count) (1 / $p.Files.Count); $n++; $file })
+                Say "Скачано: $(Format-Size (Get-Item $files | Measure-Object Length -Sum).Sum)"
+                Step "Ставлю $one, это от минуты до получаса" 0
+                if ($build -ge 26100) { $code = Invoke-Program dism.exe "/online /add-package /packagepath:`"$($files[-1])`" /norestart" -Quiet }   # промежуточное DISM найдёт в той же папке
+                else { foreach ($file in $files) { $code = if ($file -like '*.msu') { Invoke-Program wusa.exe "`"$file`" /quiet /norestart" -Quiet } else { Invoke-Program dism.exe "/online /add-package /packagepath:`"$file`" /norestart" -Quiet } } }
+            } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+            $x = '0x{0:x8}' -f [int]$code; $all = $x -in '0x00240006', '0x800f0a82'
+            if ($all) { Say "$one уже стоит." }
+            elseif ($code -in 0, 3010) { Say "$one поставлено.$(if ($one -eq $kb) { ' Перезагрузите компьютер: до перезагрузки защиты нет.' })" }
+            else {
+                $esu = if ($build -eq 19045 -and -not (Test-Esu)) { ' На этом компьютере не видно платного продления ESU: без него Windows 10 берёт заплатки только до 14.10.2025.' }
+                throw "$(if ($x -in '0x80240017', '0x800f081e') { "$one к этой Windows не подходит: оно для другой версии, или уже стоит более новое." } else { "$one не поставилось, $(Get-Code $code)" })$esu"
+            }
+        }
         Send @{ Data = @{ Restart = -not $all } }
     }
     'defender-update' = {
