@@ -111,8 +111,15 @@ class Machine:
         """Выполняет сценарий PowerShell и возвращает его вывод. restart — сценарий сам перезагружает машину."""
         self.out, self.code, self.job = [], None, script
         self.hello.clear()
-        until = time.time() + minutes * 60
+        until, look, last, still = time.time() + minutes * 60, 0, None, 0
         while time.time() < until:
+            if time.time() > look:   # на экране часы: не меняется четверть часа — машина зависла
+                self.shot('look')
+                now, look = (self.files / 'look.png').read_bytes(), time.time() + 180
+                still, last = (still + 1 if now == last else 0), now
+                if still == 5:
+                    self.process.kill()
+                    raise RuntimeError('машина зависла')
             if self.hello.wait(1) if restart else self.code is not None:
                 break
             if restart and self.code:   # до перезагрузки не дошло
@@ -223,7 +230,7 @@ def serve():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-def part(system, name, *steps, memory='4G'):
+def part(system, name, *steps, memory='4G', again=True):
     """Одна часть испытаний в своей чистой копии машины."""
     try:
         m = Machine(name, copy(WORK / f'{system}.qcow2', name), memory).start()
@@ -234,6 +241,9 @@ def part(system, name, *steps, memory='4G'):
                 fail(name, f'{step}: код {m.code}')
         m.shot('end')
         m.stop()
+    except RuntimeError as e:   # изредка виртуальная машина на GitHub встаёт насмерть
+        say(f'{name}: {e}')
+        part(system, name, *steps, memory=memory, again=False) if again else fail(name, f'{e} дважды')
     except BaseException as e:
         fail(name, f'{type(e).__name__}: {e}')
 

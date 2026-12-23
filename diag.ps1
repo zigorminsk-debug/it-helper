@@ -1412,6 +1412,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         }
         foreach ($s in $services | Where-Object { $_.StartMode -eq 'Auto' -and $_.State -eq 'Stopped' -and $_.Name -notmatch $IdleServices }) {
             if (Test-Path -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)\TriggerInfo") { continue }   # запускается по событию, стоять ей нормально
+            if ((Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)" -ErrorAction SilentlyContinue).Type -band 0x80) { continue }   # своя у каждого, кто вошёл: CDPUserSvc_1a2b3 на Server 2016 падает всегда и ничему не мешает
             $failed = $s.ExitCode -notin 0, 1077
             if (-not $failed -and $s.DelayedAutoStart) { continue }
             $e = if ($last[$s.DisplayName]) { $last[$s.DisplayName] } else { $last[$s.Name] }

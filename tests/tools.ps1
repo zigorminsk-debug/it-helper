@@ -126,7 +126,7 @@ Remove-Item C:\ex, $sp, $setup, $office, "$ms\MSSQL16.BUH" -Recurse -Force; Remo
 Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue; Use 'updates-find'; Want 'отключённая служба обновления' ($data.Off -and -not $bad) "$said $bad"
 Use 'updates-find' @{ Enable = $true }; $data.List | ForEach-Object { "        $($_.Title) | $($_.Size) | драйвер: $($_.Driver) | отмечено: $($_.On)" }; Want 'поиск обновлений' ($null -ne $data.List -and -not $data.Off -and -not $bad) "$said $bad"
 $one = @($data.List | Where-Object { -not $_.Driver -and $_.Title -match 'KB4052623|KB2267602|KB890830' })[0]; if ($one) { Use 'updates-install' @{ Ids = @($one.Id) }; Want 'обновление поставлено' ($said -match 'Поставлено: ' -and @($data.Done).Count -eq 1) "$said $bad" }
-Use 'defender-update'; Want 'базы Защитника' ($said -match 'Ядро 1\.\d.*базы от \d\d\.\d\d\.20' -or -not $mp.AMServiceEnabled -or $bad -match '0x8') "$said $bad"
+Use 'defender-update'; Want 'базы и программа Защитника' (($said -match 'Ядро 1\.\d.*программа 4\.18\..*базы от \d\d\.\d\d\.20' -and $said -notmatch 'осталась старой') -or -not $mp.AMServiceEnabled -or $bad -match '0x8') "$said $bad"
 Use 'updates-install' @{ Ids = @([guid]::NewGuid().ToString()) }; Want 'обновления больше нет' ($said -match 'больше не предлагает' -and -not $bad) "$said $bad"
 if ($net -and $net -ne $x.Last.Kb) { Use 'update-get' @{ Name = $net }; Want 'заплатка с сайта Microsoft' ($said -match '\.NET Framework' -and $said -match 'Скачано: ' -and $said -match 'уже стоит|поставлено' -and -not (Test-Path "$env:windir\Temp\it-csl-KB*")) "$said $bad" }
 Use 'update-get' @{ Name = '5143583' }; Want 'заплатка для другой Windows' ($bad -match 'нет KB5143583 для этой Windows') "$said $bad"
