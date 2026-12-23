@@ -1,7 +1,7 @@
 # После каждой отправки кода: собрать it-csl-helper.exe, испытать на настоящих поломках и опубликовать под следующим номером.
 # Номер достаётся только сборке, прошедшей все задания. Как с этим работать, написано в AGENTS.md.
 name: Сборка
-on: workflow_dispatch   # ВРЕМЕННО: идёт разработка, вернуть push
+on: { push: { branches: ['**'] } }
 concurrency: { group: 'build-${{ github.ref }}', cancel-in-progress: true }   # новая отправка отменяет сборку прежней
 permissions: { contents: read }
 

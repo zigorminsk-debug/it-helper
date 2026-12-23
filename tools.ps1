@@ -172,7 +172,7 @@ function Find-Package([string]$Kb) {
     if (-not $all) { throw "В Каталоге Центра обновления $Kb нет" }
     $one = $all | Where-Object { $_.Title -match $mine -and $_.Title -match "\b$cpu\b" } | Select-Object -First 1
     if (-not $one) { throw "В Каталоге нет $Kb для этой Windows. Есть: $(($all.Title | Select-Object -First 6) -join '; ')" }
-    $ask = '[{"size":0,"languages":"","uidInfo":"ID","updateID":"ID"}]' -replace 'ID', $one.Id; $page = Get-Web 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' "updateIDs=$([uri]::EscapeDataString($ask))"
+    $ask = '[{"size":0,"languages":"","uidInfo":"GUID","updateID":"GUID"}]'.Replace('GUID', $one.Id); $page = Get-Web 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' "updateIDs=$([uri]::EscapeDataString($ask))"
     $files = @([regex]::Matches($page, "\.url\s*=\s*'(https?://[\w.-]+\.(?:microsoft|windowsupdate)\.com/[^']+\.(?:msu|cab))'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
     if (-not $files) { throw "Каталог не дал ссылок на файлы $Kb" }
     [pscustomobject]@{ Title = $one.Title; Files = @($files | Where-Object { $_ -notmatch "$($Kb.Substring(2))" }) + @($files | Where-Object { $_ -match "$($Kb.Substring(2))" }) }   # нужное — последним: перед ним в списке бывает обязательное промежуточное
@@ -218,9 +218,16 @@ function Test-Trusted([string]$Hive, [string]$Name) {   # адрес в зоне
 }
 function Read-Store([string]$Hive, [string]$Store, [string]$Folder) {
     # Сертификаты и списки отзыва. Чужое хранилище Windows не покажет, а файлы и реестр читаются: личные сертификаты лежат в профиле, остальное в реестре.
-    $blobs = @(Get-ChildItem "$Hive\Software\Microsoft\SystemCertificates\$Store" -ErrorAction SilentlyContinue | ForEach-Object { , [byte[]]$_.GetValue('Blob') }) + @(if ($Folder) { Get-ChildItem "$Folder\AppData\Roaming\Microsoft\SystemCertificates\$Store" -File -Force -ErrorAction SilentlyContinue | ForEach-Object { , [IO.File]::ReadAllBytes($_.FullName) } })
+    $blobs = @(foreach ($k in Get-ChildItem "$Hive\Software\Microsoft\SystemCertificates\$Store" -ErrorAction SilentlyContinue) {   # больше полумегабайта Windows делит на части. Нам хватит первой: издатель и сроки в начале
+        $v = $k.GetValue('Blob'); if (-not $v) { $k = Get-Item -LiteralPath "$($k.PSPath)\Blob0" -ErrorAction SilentlyContinue; if ($k) { $v = $k.GetValue($k.GetValueNames()[0]) } }; if ($v) { , [byte[]]$v }
+    }) + @(if ($Folder) { Get-ChildItem "$Folder\AppData\Roaming\Microsoft\SystemCertificates\$Store" -File -Force -ErrorAction SilentlyContinue | ForEach-Object { , [IO.File]::ReadAllBytes($_.FullName) } })
     foreach ($b in $blobs) {   # записи подряд: вид, флаги, длина, содержимое. Вид 32 — сертификат, 33 — список отзыва
-        $i = 0; while ($b -and $i + 12 -le $b.Length) { $id = [BitConverter]::ToInt32($b, $i); $n = [BitConverter]::ToInt32($b, $i + 8); if ($n -lt 0) { break }; if ($id -in 32, 33 -and $i + 12 + $n -le $b.Length) { , [byte[]]$b[($i + 12)..($i + 11 + $n)] }; $i += 12 + $n }
+        $i = 0
+        while ($i + 12 -le $b.Length) {
+            $n = [BitConverter]::ToInt32($b, $i + 8); if ($n -lt 0) { break }
+            if ([BitConverter]::ToInt32($b, $i) -in 32, 33) { $x = New-Object byte[] ([math]::Min($n, $b.Length - $i - 12)); [Array]::Copy($b, $i + 12, $x, 0, $x.Length); , $x }
+            $i += 12 + $n
+        }
     }
 }
 function Read-CrlEnd([byte[]]$Raw) {   # до какого числа действует список отзыва: вторая дата в начале файла

@@ -543,7 +543,7 @@ function patches(j) {
   function state(level, text) { return el('div', null, el('span', { className: 'dot ' + level }, text)); }
   function get(kb, late) {   // поставить обновление с сайта Microsoft
     return [button('Поставить', function () {
-      ask('Поставить ' + kb + '?', ['Программа скачает его с сайта Microsoft и установит. Файл бывает до 5 ГБ, установка идёт от минуты до получаса.', 'Компьютер сам не перезагрузится, но защита заработает после перезагрузки.'], 'Поставить', function () { tool('update-get', { Name: kb }, 'Ставлю ' + kb, function (r) { fixes.offer = null; updates(r); }); });
+      ask('Поставить ' + kb + '?', ['Программа скачает его с сайта Microsoft и установит. Файл бывает до 5 ГБ, установка идёт от минуты до получаса.', 'Компьютер сам не перезагрузится, но защита заработает после перезагрузки.', 'Какие сбои за этим обновлением уже известны, Microsoft пишет по ссылке «описание».'], 'Поставить', function () { tool('update-get', { Name: kb }, 'Ставлю ' + kb, function (r) { fixes.offer = null; updates(r); }); });
     }, late ? 'main' : '', 'get-' + kb), el('div', null, link(CATALOG + kb, 'Каталог'), ' · ', link('https://support.microsoft.com/help/' + kb.slice(2), 'описание'))];
   }
   function cves(all) {
