@@ -89,6 +89,8 @@ major;name;end;esu
 
 $OfficeEnd = @{ '2016' = '2025-10-14'; '2019' = '2025-10-14'; '2021' = '2026-10-13' }
 
+$Impacts = @{ 'Remote Code Execution' = 'удалённый запуск кода'; 'Elevation of Privilege' = 'повышение прав'; 'Information Disclosure' = 'утечка данных'; 'Security Feature Bypass' = 'обход защиты'; 'Spoofing' = 'подмена'; 'Denial of Service' = 'отказ в обслуживании'; 'Tampering' = 'изменение данных' }
+
 # Правила по журналам событий.
 #   key  связывает причины со следствиями и одинаковые проблемы на разных машинах
 #   ev   источник = номера событий; '*' — любой источник, подходящий под match
@@ -621,6 +623,67 @@ function Measure-Load([int]$Seconds, [int]$Cores) {
             Ms = $(if ($n) { 1000 * $t / $d.Frequency_PerfTime / $n } else { 0 }); Busy = [math]::Max(0, [math]::Min(100, 100 - $idle)) }
     }
     [pscustomobject]@{ Cpu = [math]::Max(0, 100 * (1 - ($b.cpu.PercentProcessorTime - $a.cpu.PercentProcessorTime) / $time)); Apps = @($apps); Disks = @($disks) }
+}
+
+# ── Уязвимости, которые уже используют в атаках ──
+
+function Get-Web([string]$Url, [string]$Post) {
+    # Не Invoke-WebRequest: в 5.1 он не понимает сжатых ответов и просит настроенный Internet Explorer.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072   # TLS 1.2, старые Windows сами его не предлагают
+    $q = [Net.WebRequest]::CreateHttp($Url); $q.Timeout = $q.ReadWriteTimeout = 30000; $q.AutomaticDecompression = 'GZip, Deflate'; $q.UserAgent = 'it-csl-helper'
+    if ($q.Proxy) { $q.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
+    if ($Post) { $b = [Text.Encoding]::UTF8.GetBytes($Post); $q.Method = 'POST'; $q.ContentType = 'application/x-www-form-urlencoded'; $s = $q.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close() }
+    $r = $q.GetResponse()
+    try { (New-Object IO.StreamReader $r.GetResponseStream(), ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $r.Close() }
+}
+
+function Get-Threats {
+    # Таблица: какие уязвимости Microsoft используют в атаках и с какой сборки они закрыты. Её же build.ps1 кладёт в программу для машин без интернета.
+    # Сама Microsoft отмечает атаки не всегда: у CVE-2026-145705 о них сказано только в истории правок. Поэтому список дополняет каталог CISA.
+    $from = (Get-Date).AddDays(-400)
+    $ask = {
+        param($Table, $Filter, $Tail)
+        $next = "https://api.msrc.microsoft.com/sug/v2.0/en-US/${Table}?`$filter=$([uri]::EscapeDataString($Filter))$Tail"
+        while ($next) { $r = Get-Web $next | ConvertFrom-Json; $r.value; $next = if (-not $Tail) { $r.'@odata.nextLink' } }
+    }
+    $after = { param($Days) "releaseDate gt $('{0:yyyy-MM-dd}' -f (Get-Date).AddDays(-$Days))T00:00:00Z" }
+    $list = @(& $ask vulnerability "exploited eq 'Yes' and $(& $after 400)")
+    $more = try {
+        @(Get-Web 'https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.csv' | ConvertFrom-Csv | Where-Object { $_.vendorProject -eq 'Microsoft' -and [datetime]$_.dateAdded -gt $from }).cveID | Where-Object { $_ -notin $list.cveNumber }
+    } catch { }   # без каталога остаётся то, что отметила Microsoft
+    if ($more) { $list += @(& $ask vulnerability "cveNumber in ('$($more -join "','")') and $(& $after 400)") }
+    $cve = [ordered]@{}
+    foreach ($v in $list | Sort-Object releaseDate -Descending) {
+        $name = "$($v.cveTitle)" -replace '\s*Vulnerability\s*$'; foreach ($i in $Impacts.Keys) { $name = $name -replace " $i`$", ": $($Impacts[$i])" }
+        $cve[$v.cveNumber] = [ordered]@{ T = $name; S = "$($v.baseScore)"; D = "$($v.releaseDate)".Substring(0, 10) }
+    }
+    $ids = "cveNumber in ('$($cve.Keys -join "','")')"
+    $day = { param($Row) if ($Row.releaseDate -is [datetime]) { '{0:yyyy-MM-dd}' -f $Row.releaseDate } else { "$($Row.releaseDate)".Substring(0, 10) } }
+
+    $win = [ordered]@{}   # накопительное обновление Windows закрывает всё, что закрыли прежние, поэтому хватает номера сборки
+    $take = {
+        param($Rows)
+        foreach ($r in $Rows) {
+            foreach ($k in $r.kbArticles) {
+                if ("$($k.fixedBuildNumber)" -notmatch '^\d+\.\d+\.(\d+)\.(\d+)$') { continue }
+                $build = [int]$Matches[1]; $rev = [int]$Matches[2]; $server = [int]($r.product -match 'Server'); $id = "$build $server KB$($k.articleName)"
+                if (-not $win[$id]) { $win[$id] = [ordered]@{ B = $build; Srv = $server; U = $rev; K = "KB$($k.articleName)"; D = & $day $r; Hot = [int]($k.downloadName -match 'Hotpatch'); C = @() } }
+                $w = $win[$id]; if ((& $day $r) -lt $w.D) { $w.D = & $day $r }
+                if ($cve.Contains($r.cveNumber) -and $w.C -notcontains $r.cveNumber) { $w.C += $r.cveNumber }
+            }
+        }
+    }
+    $rows = @(& $ask affectedProduct "productFamily eq 'Windows' and $ids"); & $take $rows
+    $new = @(& $ask affectedProduct "productFamily eq 'Windows' and $(& $after 45)" '&$orderby=releaseDate desc&$top=500'); & $take $new   # самое свежее обновление каждой Windows, даже если атак ещё нет
+    foreach ($b in $rows.baseProductVersion | Select-Object -Unique | Where-Object { $_ -notin $new.baseProductVersion }) { & $take @(& $ask affectedProduct "productFamily eq 'Windows' and baseProductVersion eq '$b' and $(& $after 100)" '&$orderby=releaseDate desc&$top=50') }
+
+    $net = foreach ($r in & $ask affectedProduct "productFamily eq 'Developer Tools' and $ids" | Where-Object product -like '*.NET Framework*') {
+        foreach ($k in $r.kbArticles) { if ("$($k.fixedBuildNumber)" -match '\b(4\.\d+)\.(\d+)') { [ordered]@{ P = $r.platform; V = $r.product -replace '^.*Framework\s*'; U = [int]$Matches[2]; F = "$($k.fixedBuildNumber)"; K = "KB$($k.articleName)"; D = & $day $r; C = @($r.cveNumber) } } }
+    }
+    $mail = foreach ($r in & $ask affectedProduct "productFamily eq 'Server Software' and $ids" | Where-Object product -like '*Exchange*') {
+        $k = @($r.kbArticles)[0]; [ordered]@{ P = $r.product; F = "$($k.fixedBuildNumber)"; K = $(if ($k) { "KB$($k.articleName)" }); D = & $day $r; C = @($r.cveNumber) }
+    }
+    [pscustomobject]@{ Date = '{0:yyyy-MM-dd}' -f (Get-Date); Cve = $cve; Win = @($win.Values); Net = @($net); Exch = @($mail) }
 }
 
 function Send($Line) {
