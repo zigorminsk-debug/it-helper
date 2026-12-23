@@ -25,7 +25,7 @@ switch ($Part) {
     Invoke-Sql 'CREATE DATABASE [Без копии]'
     foreach ($m in 'SIMPLE', 'FULL') {   # сначала кончается файл данных, 1101, потом журнал, 9002
         Invoke-Sql "ALTER DATABASE [Склад 1С] SET RECOVERY $m; BACKUP DATABASE [Склад 1С] TO DISK = 'stock.bak'"
-        try { Invoke-Sql 'SELECT TOP 1000000 REPLICATE(''x'', 4000) AS t INTO big FROM sys.all_columns a CROSS JOIN sys.all_columns b' 'Склад 1С' } catch { "        $(Get-Reason $_)" }
+        try { Invoke-Sql 'DROP TABLE IF EXISTS big; SELECT TOP 1000000 REPLICATE(''x'', 4000) AS t INTO big FROM sys.all_columns a CROSS JOIN sys.all_columns b' 'Склад 1С' } catch { "        $(Get-Reason $_)" }
     }
     try { Invoke-Sql "BACKUP DATABASE [Склад 1С] TO DISK = 'Z:\none\stock.bak'" } catch { "        $(Get-Reason $_)" }
     Invoke-Sql "CREATE TABLE t (a char(8000)); INSERT t VALUES (REPLICATE('Q', 8000)); CHECKPOINT" 'Без копии'; $file = (Invoke-Sql 'SELECT physical_name AS f FROM sys.database_files WHERE type = 0' 'Без копии').f
@@ -60,9 +60,10 @@ switch ($Part) {
     $null = Install-WindowsFeature Windows-Server-Backup; Set-Content C:\dp.txt 'create vdisk file=C:\b.vhdx maximum=8000 type=expandable', 'select vdisk file=C:\b.vhdx', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=Backup', 'assign letter=B' -Encoding ASCII; $null = diskpart.exe /s C:\dp.txt; Start-Sleep 5
     wbadmin.exe start backup -backupTarget:B: -include:C:\it-helper -quiet | Select-Object -Last 3 | ForEach-Object { "        $_" }; Test-Here
     Want 'удачная копия видна' ($r.Ok -contains 'Резервное копирование сервера') ($keys -join ', ')
-    Set-Content C:\dp.txt 'select vdisk file=C:\b.vhdx', 'detach vdisk' -Encoding ASCII; $null = diskpart.exe /s C:\dp.txt; wbadmin.exe start backup -backupTarget:B: -include:C:\it-helper -quiet | Select-Object -Last 2 | ForEach-Object { "        $_" }
+    Set-Content C:\dp.txt 'create vdisk file=C:\s.vhdx maximum=400 type=expandable', 'select vdisk file=C:\s.vhdx', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=Small', 'assign letter=S' -Encoding ASCII; $null = diskpart.exe /s C:\dp.txt; Start-Sleep 5
+    wbadmin.exe start backup -backupTarget:S: -include:C:\Windows\System32 -quiet | Select-Object -Last 3 | ForEach-Object { "        $_" }   # столько туда не войдёт
     Get-WinEvent Microsoft-Windows-Backup -MaxEvents 4 | ForEach-Object { "        событие $($_.Id), уровень $($_.Level): $($_.Message)" }
-    Test-Here; $f = Get-Found backup '.'; "        $(Show $f)"
+    Test-Here; $f = Get-Found backup '.'; Want 'неудачная копия названа, причина — место' ($f.Level -eq 'crit' -and "$($f.Seen)" -match 'Последняя удачная: сегодня' -and "$($f.Seen)" -match 'событие \d+') (Show $f)
 }
 
 'rds-add' { $x = Install-WindowsFeature RDS-RD-Server; "$($x.ExitCode)"; shutdown.exe /r /t 3 /f }

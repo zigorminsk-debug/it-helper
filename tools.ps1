@@ -488,6 +488,15 @@ $Tools = @{
 
 # ═══ СЕТЬ, РЕМОНТ, СВЕДЕНИЯ ═══ Пишут на экран строками.
 
+function Get-ServerShares([string]$Server) {   # папки, которые раздаёт сервер. Не net view: в английской Windows он портит русские имена
+    Add-Type -Namespace Csl -Name Shares -MemberDefinition '[DllImport("netapi32.dll", CharSet = CharSet.Unicode)] public static extern int NetShareEnum(string server, int level, out IntPtr list, int max, out int read, out int total, IntPtr resume); [DllImport("netapi32.dll")] public static extern int NetApiBufferFree(IntPtr list);'
+    $list = [IntPtr]::Zero; $n = $total = 0; if ([Csl.Shares]::NetShareEnum("\\$Server", 1, [ref]$list, -1, [ref]$n, [ref]$total, [IntPtr]::Zero)) { return }
+    for ($i = 0; $i -lt $n; $i++) {   # имя, вид, примечание: 0 — папка, 0x80000000 — служебная
+        $at = [IntPtr]::Add($list, $i * 3 * [IntPtr]::Size); if ([Runtime.InteropServices.Marshal]::ReadInt32($at, [IntPtr]::Size) -in 0, [int]::MinValue) { [Runtime.InteropServices.Marshal]::PtrToStringUni([Runtime.InteropServices.Marshal]::ReadIntPtr($at)) }
+    }
+    $null = [Csl.Shares]::NetApiBufferFree($list)
+}
+
 function Get-ShareAdvice([string]$Hex, [string]$Server) {   # почему не открылась сетевая папка. Hex — код ошибки восемью цифрами
     switch -regex ($Hex) {
         '^(c000|c007|d000)a000$' { "Сервер не подписывает SMB, а эта Windows без подписи не работает: так с Windows 11 24H2 и Server 2025. Включите на сервере подпись SMB и вход по паролю, обновите прошивку NAS. Временно, пока сервер не исправлен: Set-SmbClientConfiguration -RequireSecuritySignature `$false. Это ослабит защиту всех сетевых папок компьютера."; break }
@@ -556,7 +565,7 @@ $Tools += @{
         } catch {
             $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $code = '{0:x8}' -f $x.HResult
             Say "Папка не открылась от имени ${who}: $("$($x.Message)".Trim()) Код 0x$code."; $why = Get-ShareAdvice $code $h; if ($why) { Say $why }
-            if ($code -eq '80070043') { Say 'Что сервер раздаёт:'; $null = Invoke-Program net.exe "view \\$h /all" }
+            if ($code -eq '80070043') { $all = @(try { Get-ServerShares $h } catch { }); if ($all) { Say "Что раздаёт этот сервер: $($all -join ', ')" } }
         }
         foreach ($c in @(Get-SmbConnection -ServerName $h -ErrorAction SilentlyContinue | Sort-Object UserName, Dialect -Unique)) {
             Say "Соединение: SMB $($c.Dialect), вход как $($c.UserName)$(if ($null -ne $c.Signed) { ", подпись $(if ($c.Signed) { 'есть' } else { 'нет' })" })$(if ($null -ne $c.Encrypted) { ", шифрование $(if ($c.Encrypted) { 'есть' } else { 'нет' })" })"
@@ -642,7 +651,7 @@ public class Tree {
             Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue
             & $drop 'Скачанные установщики обновлений' @(Get-ChildItem "$env:windir\SoftwareDistribution\Download" -Recurse -File -Force -ErrorAction SilentlyContinue)
         }
-        try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop *> $null } catch { }
+        $null = Invoke-Program powershell.exe '-NoProfile -Command "Delete-DeliveryOptimizationCache -Force"' -Quiet   # отдельно: на Windows 10 пишет прямо в консоль, посреди наших строк
         Step 'Убираю замещённые компоненты Windows, это несколько минут'; $code = Invoke-Program dism.exe '/online /cleanup-image /startcomponentcleanup' -Quiet
         if ($code -notin 0, 3010) { Say "Замещённые компоненты Windows остались: $(if (Test-Restart) { 'сначала перезагрузите компьютер' } else { Get-Code $code })" }
         $after = & $free; Say "Освободилось $(Format-Size ([math]::Max([double]$done.Size, $after - $before))), теперь свободно $(Format-Size $after)."

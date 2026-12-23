@@ -1,0 +1,31 @@
+# Windows, которых у GitHub нет: русские Server 2016, 2019 и 2022, Windows 10 и настоящий домен. tests/vm.py ставит их с пробных образов Microsoft в виртуальные машины и испытывает в них программу.
+# Идёт до трёх часов, поэтому отдельно от сборки и выпуск не держит: когда менялись сами испытания, 16-го числа каждого месяца, после очередных обновлений Microsoft, и кнопкой Run workflow.
+name: Виртуальные машины
+on:
+  push: { paths: ['tests/vm.*', 'tests/domain.ps1', 'tests/patch.ps1', 'tests/roles.ps1', '.github/workflows/vm.yml'] }
+  schedule: [{ cron: '0 3 16 * *' }]
+  workflow_dispatch:
+concurrency: { group: 'vm-${{ github.ref }}', cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  vm:
+    strategy: { fail-fast: false, matrix: { what: [server-2016-ru, server-2019-ru, server-2022-ru, windows-10, domain] } }
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env: { VM_DIR: /opt/vm }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Виртуализация и место на диске
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) > 90 )) || sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup
+          sudo mkdir -p "$VM_DIR"; sudo chown "$USER" "$VM_DIR"; df -h /
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage dnsmasq-base > /dev/null
+      - name: Испытания
+        run: python3 tests/vm.py ${{ matrix.what }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'vm-${{ matrix.what }}', path: /opt/vm/files, retention-days: 14 }
