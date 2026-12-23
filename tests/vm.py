@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Испытывает программу в виртуальных машинах с Windows, которых на GitHub нет: русская, старая, без обновлений, в домене.
 
-Ставит Windows с пробного образа Microsoft без участия человека, снимает с неё чистые копии и в каждой запускает задание.
+Ставит Windows с пробного образа Microsoft без участия человека, снимает с неё чистые копии и в каждой выполняет свою часть испытаний.
 Внутри машины задания выполняет vm.ps1: берёт их отсюда по HTTP и отдаёт всё, что они напечатали.
+Запуск: tests/vm.py server-2019-ru (или другая Windows из списка WINDOWS), tests/vm.py domain. Снимки экрана и журналы остаются в папке files.
 Нужны KVM, qemu-system-x86, qemu-utils, genisoimage, 40 ГБ на диске, а для домена ещё sudo и dnsmasq-base."""
-import getpass, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time, traceback
+import concurrent.futures, getpass, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time, traceback
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(os.environ.get('VM_DIR', '/mnt/vm'))
@@ -17,10 +18,19 @@ WINDOWS = {   # образ, язык, какая редакция в образ�
     'windows-10': ('https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso', 'en-US', 1, 'Administrator'),
 }
 START = time.time()
+ITSELF = 'dc-make', 'pc-join', 'pc-ivan', 'rds-add', 'net-reset'   # эти части перезагружают машину сами
+KEYS = {' ': 'spc', '\n': 'ret', '\t': 'tab', '-': 'minus', '.': 'dot', '\\': 'backslash'}
+failed = []
 
 
 def say(text):
     print(f'[{(time.time() - START) / 60:5.1f}] {text}', flush=True)
+
+
+def fail(name, text):
+    failed.append(f'{name}: {text}')
+    if os.environ.get('GITHUB_ACTIONS'):
+        print(f'::error title={name}::{text.strip()[:900]}', flush=True)
 
 
 def sh(*args, **more):
@@ -112,8 +122,20 @@ class Machine:
             time.sleep(1)
         else:
             self.shot('timeout')
-            say(f'{self.name}: задание не закончилось за {minutes} мин')
+            fail(self.name, f'задание не закончилось за {minutes} мин')
         return ''.join(self.out)
+
+    def do(self, name, *args):
+        """Выполняет сценарий из папки tests или перезагружает машину: reboot."""
+        if name == 'reboot':
+            return self.run('shutdown.exe /r /t 3 /f; exit 0', 120, True)
+        return self.run(f'powershell -NoProfile -ExecutionPolicy Bypass -File C:\\it-helper\\tests\\{name}.ps1 {" ".join(args)}; exit $LASTEXITCODE', 180, bool(args) and args[0] in ITSELF)
+
+    def type(self, text):
+        """Нажимает клавиши, как человек: сценарию недоступен защищённый экран, где Windows спрашивает имя и пароль администратора."""
+        for c in text:
+            self.qmp('send-key', keys=[dict(type='qcode', data=k) for k in (['shift'] if c.isupper() else []) + [KEYS.get(c, c.lower())]])
+            time.sleep(.15)
 
     def stop(self):
         if self.process.poll() is None:
@@ -149,6 +171,8 @@ class Answers(http.server.BaseHTTPRequestHandler):
         elif what == 'out':
             m.out.append(body.decode(errors='replace'))
             print(f'{name}| {m.out[-1]}', end='', flush=True)
+            if m.out[-1].startswith('СБОЙ'):
+                fail(name, m.out[-1])
             with open(m.files / 'log.txt', 'a', encoding='utf-8') as log:
                 log.write(m.out[-1])
         elif what == 'file':
@@ -197,3 +221,79 @@ def serve():
     server = http.server.ThreadingHTTPServer(('0.0.0.0', 8000), Answers)
     server.handle_error = lambda *args: None if isinstance(sys.exc_info()[1], ConnectionError) else traceback.print_exc()   # машина выключилась, не договорив
     threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def part(system, name, *steps, memory='4G'):
+    """Одна часть испытаний в своей чистой копии машины."""
+    try:
+        m = Machine(name, copy(WORK / f'{system}.qcow2', name), memory).start()
+        m.ready(20)
+        for step in steps:
+            meet(m) if step == 'linux' else m.do(*step.split())
+            if m.code and name not in ' '.join(failed):
+                fail(name, f'{step}: код {m.code}')
+        m.shot('end')
+        m.stop()
+    except BaseException as e:
+        fail(name, f'{type(e).__name__}: {e}')
+
+
+def meet(m):
+    """Пускает машину по SSH на этот хост: он и есть настоящий Linux, который она проверит."""
+    key = re.search(r'ключ: (\S+ \S+)', m.do('roles', 'key')).group(1)
+    home = pathlib.Path.home() / '.ssh'
+    home.mkdir(mode=0o700, exist_ok=True)
+    with open(home / 'authorized_keys', 'a') as f:
+        f.write(f'{key} vm\n')
+    (home / 'authorized_keys').chmod(0o600)
+    sh('sudo', 'systemctl', 'start', 'ssh')
+    m.do('roles', f'linux={getpass.getuser()}@10.0.2.2')
+
+
+def prepare(system, name='PC1'):
+    m = install(system, name, '6G')
+    m.run('powershell -NoProfile -ExecutionPolicy Bypass -File C:\\it-helper\\build.ps1; exit $LASTEXITCODE', 20)
+    m.stop()
+
+
+def single(system):
+    prepare(system)
+    patch = ['patch get', 'reboot', 'patch after'] + (['patch paid', 'reboot', 'patch rolled'] if system == 'windows-10' else [])
+    parts = [('test', 'test'), ('tools', 'tools'), ('patch', *patch), ('app', 'app -Shots C:\\vm\\files')]
+    if system == 'server-2022-ru':
+        parts.append(('roles', 'linux', *(f'roles {p}' for p in ('iis', 'backup', 'sql', 'rds-add', 'rds', 'net-reset', 'net-after'))))
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:   # больше трёх машин сразу на GitHub не помещается: там 4 процессора и 16 ГБ памяти
+        list(pool.map(lambda p: part(system, *p), parts))
+
+
+def domain():
+    """Контроллер домена и компьютер в нём. Поломки настоящие, а чинят их команды из отчёта."""
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda p: prepare(*p), [('server-2022-ru', 'DC1'), ('windows-10', 'PC1')]))
+    dc = Machine('dc', copy(WORK / 'server-2022-ru.qcow2', 'dc'), lan=True).start()
+    dc.ready(20)
+    for step in 'dc-make', 'dc-fresh', 'dc-helpdesk':
+        dc.do('domain', step)
+    pc = Machine('pc', copy(WORK / 'windows-10.qcow2', 'pc'), lan=True).start()
+    pc.ready(20)
+    for m, step in ((pc, 'pc-join'), (pc, 'pc-fresh'), (pc, 'pc-dns'), (pc, 'pc-time'), (pc, 'pc-lock'), (dc, 'dc-unlock'), (pc, 'pc-lock'), (dc, 'dc-lock'), (pc, 'pc-smb'),
+                    (dc, 'dc-trust'), (pc, 'pc-trust'), (dc, 'dc-sysvol'), (pc, 'pc-ivan'), (pc, 'ivan-open')):
+        m.do('domain', step)
+    time.sleep(20)
+    pc.shot('uac')
+    pc.type(f'helpdesk\t{PASSWORD}\n')
+    pc.do('domain', 'ivan-see')
+    pc.shot('end')
+    pc.stop()
+    dc.stop()
+
+
+if __name__ == '__main__':
+    serve()
+    try:
+        domain() if sys.argv[1] == 'domain' else single(sys.argv[1])
+    except BaseException as e:
+        fail(sys.argv[1], f'{type(e).__name__}: {e}')
+    say(f'сбоев: {len(failed)}')
+    print('\n'.join(failed))
+    sys.exit(bool(failed))
