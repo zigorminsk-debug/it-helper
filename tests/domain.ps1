@@ -42,7 +42,7 @@ switch ($Part) {
     if ($keys -contains 'net-profile') { Invoke-Advice net-profile 'Restart-NetAdapter'; Start-Sleep 30; Test-Here; Want 'совет о профиле сети помогает' ($keys -notcontains 'net-profile') "$($r.Findings | Where-Object Key -eq 'net-profile' | ConvertTo-Json -Compress)" }
     Want 'проверки контроллера прошли' (@($r.Ok | Where-Object { $_ -in 'Репликация Active Directory', 'Папки SYSVOL и NETLOGON', 'Блокировки учётных записей', 'DNS' }).Count -eq 4) "$($r.Ok -join '; ') / $($r.Skipped -join '; ')"
     if ($keys -contains 'time') { Invoke-Advice time 'PDC'; Start-Sleep 20; w32tm.exe /resync /force | ForEach-Object { "          $_" }; Test-Here; Want 'совет о часах контроллера помогает' ($keys -notcontains 'time') "$(w32tm.exe /query /status)" }
-    Set-ADDefaultDomainPasswordPolicy $zone -LockoutThreshold 3 -LockoutDuration 0:30 -LockoutObservationWindow 0:30; New-ADUser ivan -AccountPassword $pass -Enabled $true -PasswordNeverExpires $true
+    Set-ADDefaultDomainPasswordPolicy $zone -LockoutThreshold 3 -LockoutDuration 0:30 -LockoutObservationWindow 0:30; if (-not (Get-ADUser -Filter "SamAccountName -eq 'ivan'")) { New-ADUser ivan -AccountPassword $pass -Enabled $true -PasswordNeverExpires $true }
     Use 'info-users'; Want 'кто администратор контроллера' ($said -match 'Администратор' -and -not $bad) "$said $bad"
     Use 'gp-update'; Want 'групповые политики' ($said.Trim() -and -not $bad) "$said $bad"
 }
