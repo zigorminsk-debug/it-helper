@@ -17,6 +17,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '{"Error":
 $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path $env:DIAG_FILE }
 $env:DIAG_TEST = 1; . ([scriptblock]::Create([IO.File]::ReadAllText("$here\diag.ps1"))); Remove-Item Env:DIAG_TEST
 $ErrorActionPreference = 'Stop'; $WarningPreference = 'SilentlyContinue'   # предупреждения вроде «ожидание остановки службы» ломают строки JSON
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072   # TLS 1.2, старые Windows сами его не предлагают
 
 function Step([string]$Name, [double]$Part) { Send $(if ($PSBoundParameters.ContainsKey('Part')) { @{ Step = $Name; Part = $Part } } else { @{ Step = $Name } }) }
 function Say([string]$Text) { Send @{ Text = $Text } }

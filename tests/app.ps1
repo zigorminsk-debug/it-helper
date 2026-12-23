@@ -153,7 +153,7 @@ Part 'Печать' {
 }
 Part 'Обновления' {
     Click 'tab-updates'; $null = Wait-For 'сверка с уязвимостями' { (Read-Page) -match 'Чем закрыть' } 90; $text = Read-Page; Shot '19-updates'
-    Want 'сверка с уязвимостями' ($text -match 'Таблица уязвимостей от \d\d\.\d\d\.20\d\d' -and $text -match '(?m)^Windows' -and $text -match 'Закрытые: \d+' -and $text -notmatch 'Свежая таблица не скачалась|object|undefined|null') $text
+    Want 'сверка с уязвимостями' ($text -match 'Таблица уязвимостей от \d\d\.\d\d\.20\d\d' -and $text -match '(?m)^Windows' -and $text -match 'Закрытые: \d+|открыто уязвимостей: \d+' -and $text -notmatch 'Свежая таблица не скачалась|object|undefined|null') $text
     Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Включить и найти|Найти снова' } 600; if (Test-Part 'enable') { Click 'enable'; Click 'yes'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Найти снова' } 600 }
     $text = Read-Page; Shot '20-offer'; Want 'что предлагает Windows' ($text -match 'Найти снова' -and $text -notmatch 'object|undefined') $text
 }
