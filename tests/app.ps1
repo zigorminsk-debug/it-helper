@@ -99,9 +99,9 @@ Part 'Окно' {
     Click 'build'; Want 'ссылка открывается в браузере' (Wait-For 'браузер' { Get-Child 'zigorminsk-debug/it-helper/releases' } 40)
 }
 Part 'Остановка' {
-    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 3; Shot '2-progress'
+    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child 'Live = ' }; Start-Sleep 3; Shot '2-progress'
     Click 'stop'; $null = Wait-For 'возврат на первую страницу' { Test-Part 'local' }
-    Want 'кнопка «Остановить»' ((Read-Page) -match 'Проверка остановлена' -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) (Read-Page)
+    Want 'кнопка «Остановить»' ((Read-Page) -match 'Проверка остановлена' -and -not (Get-Child 'Live = ') -and -not (Test-Path $garbage)) (Read-Page)
 }
 Part 'Этот компьютер' {
     Click 'local'; $text = Wait-Result; Shot '3-result'
@@ -137,7 +137,7 @@ Part 'Машины в сети' {
     Want 'неверный пароль назван, а проблемы не названы исправленными' ($text -match 'проверку не запустила' -and $text -notmatch '✓') $text
 }
 Part 'Печать' {
-    Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-Printer -Name 'Склад' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'; Add-Printer -Name 'Архив' -DriverName 'Microsoft Print To PDF' -PortName testport
+    Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-PrinterPort -Name 'nul:'; Add-Printer -Name 'Склад' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'; Add-Printer -Name 'Архив' -DriverName 'Microsoft Print To PDF' -PortName testport
     Click 'tab-print'; $null = Wait-For 'страница печати' { Test-Part 'printers-drop' } 90; $text = Read-Page; Shot '13-print'
     Want 'служба, принтеры и связь с ними' ($text -match 'Работает' -and $text -match '(?s)Архив.*не отвечает' -and $text -match 'Склад' -and $text -match 'Лишние драйверы: \d+') $text
     Click 'rights-all'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Shot '14-ask'; Click 'no'; Start-Sleep 1; Want 'отказ ничего не меняет' (-not (Test-Part 'ask') -and (Read-Page) -match 'права обычные')
@@ -157,16 +157,16 @@ Part 'Инструменты' {
     Click 'copy'; Start-Sleep 1; Want 'ответ копируется' ([Windows.Forms.Clipboard]::GetText() -match 'имени nohost\.invalid нет')
     Click 'back'; Click 'tool-win-repair'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'; $null = Wait-For 'DISM' { Get-Child 'cleanup-image /restorehealth' } 60; Start-Sleep 2
     Want 'пока инструмент работает, других страниц нет' ([Page]::Call((Get-Part 'tab-print'), 'disabled'))
-    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) (Read-Page)
+    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) "процессов: $(@(Get-Child 'cleanup-image /restorehealth').Count), папок: $(@(Get-Item $garbage).Count). $(Read-Page)"
 }
 Part 'О программе' {
     Click 'tab-about'; $null = Wait-For 'страница' { (Read-Page) -match 'Разработчик' }; $text = Read-Page; Shot '18-about'; $about = (Get-Item $Exe).VersionInfo
     Want 'разработчик на странице и в свойствах файла' ($text -match 'Группа компаний «Компьютерная безопасность»' -and $text -match 'csl\.by' -and $about.CompanyName -match 'Компьютерная безопасность' -and $about.ProductName -match '^IT CSL Helper' -and $app.MainWindowTitle -eq 'IT CSL Helper') "$text $($about.CompanyName) $($about.ProductName) $($app.MainWindowTitle)"
 }
 Part 'Закрытие во время проверки' {
-    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 2
+    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child 'Live = ' }; Start-Sleep 2
     $null = $app.CloseMainWindow(); $gone = $app.WaitForExit(20000)
-    Want 'за собой ничего не оставляет' ($gone -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) "закрылась: $gone, проверок: $(@(Get-Child '-Live').Count), папок: $(@(Get-Item $garbage).Count)"
+    Want 'за собой ничего не оставляет' ($gone -and -not (Get-Child 'Live = ') -and -not (Test-Path $garbage)) "закрылась: $gone, проверок: $(@(Get-Child 'Live = ').Count), папок: $(@(Get-Item $garbage).Count)"
 }
 Part 'Без прав администратора' -Weak {
     $text = Read-Page; Click 'local'; $result = Wait-Result; Shot '9-weak'

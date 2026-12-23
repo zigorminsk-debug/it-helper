@@ -64,7 +64,7 @@ Set-Content "$env:TEMP\printer.ps1" "`$l = New-Object Net.Sockets.TcpListener ([
 $fake = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$env:TEMP\printer.ps1" -WindowStyle Hidden -PassThru
 Add-PrinterPort -Name net-live -PrinterHostAddress 127.0.0.2; Add-PrinterPort -Name net-dead -PrinterHostAddress 192.0.2.50; $driver = ''
 foreach ($d in @('CSL Test Printer') + (Get-PrinterDriver).Name) { try { Add-Printer -Name 'Живой' -DriverName $d -PortName net-live; $driver = $d; break } catch { } }   # на ARM принтер с этим драйвером не создаётся, берём любой
-Add-Printer -Name 'Молчит [2]' -DriverName $driver -PortName net-dead; Add-Printer -Name 'Файл' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'
+Add-Printer -Name 'Молчит [2]' -DriverName $driver -PortName net-dead; Add-PrinterPort -Name 'nul:'; Add-Printer -Name 'Файл' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'
 $null = New-Item 'HKCU:\Printers\Connections\,,nohost,Склад' -Force; $dir = "$env:SystemRoot\System32\spool\PRINTERS"; Start-Sleep 3
 
 '── Печать'
