@@ -105,7 +105,7 @@ Stop-Process -Id $fake.Id -Force
 
 '── Обновления'
 $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $ubr = (Get-ItemProperty $cv).UBR
-Use updates; $x = $data.Open; Want 'обновлённая Windows' ($data.Fresh -and $x.Known -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
+Use updates; $x = $data.Open; Want 'обновлённая Windows' ($data.Fresh -and $x.Known -and -not $x.End -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
 # Старая Windows, Exchange, SharePoint, Office и программы: настоящих на тестовой машине нет
 Set-ItemProperty $cv UBR 1000 -Type DWord; $setup = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup'; $null = New-Item $setup -Force; Set-ItemProperty $setup MsiInstallPath 'C:\ex'; $null = New-Item C:\ex\bin -ItemType Directory -Force
 $sp = "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16"; $null = New-Item "$sp\ISAPI" -ItemType Directory -Force
@@ -118,6 +118,10 @@ Use updates; $x = $data.Open; Set-ItemProperty $cv UBR $ubr -Type DWord; $cve = 
 Want 'открытые уязвимости Windows и внеплановая заплатка' ($cve.Count -gt 5 -and ($cve | Where-Object Odd) -and $cve[0].By -match '^KB' -and -not $x.Last.Have) "$($x | ConvertTo-Json -Depth 3 -Compress)"
 Want 'Exchange и SharePoint' ($x.Exchange.Open -and $x.Exchange.Kb -and $x.SharePoint.Open -and $x.SharePoint.Need -like '16.0.10417.*' -and @($x.SharePoint.Cve).Count) "$($x.Exchange, $x.SharePoint | ConvertTo-Json -Depth 3 -Compress)"
 Want 'программы' (-not ($apps | Where-Object { $o = $_; $r = $x.Apps | Where-Object Name -eq $o[0]; if ($o[2]) { -not $r.Open -or $r.Need -ne $o[2] } else { $r.Open } }) -and $x.Office.Since) "$($x.Apps, $x.Office | ConvertTo-Json -Depth 3 -Compress)"
+# Windows 10 без продления ESU: заплатки для неё выходят, но не ставятся
+$was = Get-ItemProperty $cv; Set-ItemProperty $cv CurrentBuildNumber '19045'; Set-ItemProperty $cv InstallationType 'Client'; Set-ItemProperty $cv EditionID 'Professional'; Set-ItemProperty $cv UBR 6456 -Type DWord
+try { Use updates } finally { foreach ($n in 'CurrentBuildNumber', 'InstallationType', 'EditionID') { Set-ItemProperty $cv $n $was.$n }; Set-ItemProperty $cv UBR $ubr -Type DWord }
+Want 'Windows 10 без продления' ($data.Open.Known -and $data.Open.End.Paid -and $data.Open.End.Day -eq '2025-10-14' -and -not $data.Open.Last.Have -and -not $bad) "$($data.Open.End, $data.Open.Last | ConvertTo-Json -Compress) $bad"
 Remove-Item C:\ex, $sp, $setup, $office -Recurse -Force; foreach ($o in $apps) { Remove-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\t$($o[1])" }
 
 Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue; Use 'updates-find'; Want 'отключённая служба обновления' ($data.Off -and -not $bad) "$said $bad"

@@ -537,13 +537,13 @@ function find(args) {
   tool('updates-find', args, 'Ищу обновления', function (j) { if (j.data) { fixes.offer = j.data; fixes.from = args.From; } patches(j); });
 }
 function patches(j) {
-  var d = fixes.data, x = d && d.Open, offer = fixes.offer, rows = [], fine = [], open, shut, offers, pick, again = d && d.Restart || j.data && j.data.Restart;
+  var d = fixes.data, x = d && d.Open, offer = fixes.offer, rows = [], fine = [], open, shut, offers, pick, esu, again = d && d.Restart || j.data && j.data.Restart;
   tab = 'updates';
   if (!d) { show([button('Сверить снова', function () { updates(); }, 'act main', 'again')], [el('h1', null, 'Обновления'), said(j)]); return; }
   function state(level, text) { return el('div', null, el('span', { className: 'dot ' + level }, text)); }
   function get(kb, late) {   // поставить обновление с сайта Microsoft
     return [button('Поставить', function () {
-      ask('Поставить ' + kb + '?', ['Программа скачает его с сайта Microsoft и установит. Файл бывает до 5 ГБ, установка идёт от минуты до получаса.', 'Компьютер сам не перезагрузится, но защита заработает после перезагрузки.', 'Какие сбои за этим обновлением уже известны, Microsoft пишет по ссылке «описание».'], 'Поставить', function () { tool('update-get', { Name: kb }, 'Ставлю ' + kb, function (r) { fixes.offer = null; updates(r); }); });
+      ask('Поставить ' + kb + '?', [esu, 'Программа скачает его с сайта Microsoft и установит. Файл бывает до 5 ГБ, установка идёт от минуты до получаса.', 'Компьютер сам не перезагрузится, но защита заработает после перезагрузки.', 'Какие сбои за этим обновлением уже известны, Microsoft пишет по ссылке «описание».'], 'Поставить', function () { tool('update-get', { Name: kb }, 'Ставлю ' + kb, function (r) { fixes.offer = null; updates(r); }); });
     }, late ? 'main' : '', 'get-' + kb), el('div', null, link(CATALOG + kb, 'Каталог'), ' · ', link('https://support.microsoft.com/help/' + kb.slice(2), 'описание'))];
   }
   function cves(all) {
@@ -551,6 +551,7 @@ function patches(j) {
       return [[link('https://msrc.microsoft.com/update-guide/vulnerability/' + c.Id, c.Id), ' от ' + day(c.Day), el('div', null, c.Name), c.Note ? el('div', { className: 'sub' }, c.Note) : null], String(c.Score).replace('.', ',') + ' из 10', [c.By, c.Odd ? el('div', { className: 'dot warn' }, 'внеплановое') : null]];
     }));
   }
+  esu = x.End ? 'Поддержка этой Windows закончилась ' + day(x.End.Day) + '. ' + (x.End.Paid ? 'Новые заплатки получают только компьютеры с платным продлением ESU, без него Windows отменит установку при перезагрузке.' : 'Обновите её до следующей версии: заплатки выходят там.') : null;
   open = list(x.Cve).filter(function (c) { return c.Open; }); shut = list(x.Cve).filter(function (c) { return !c.Open; });
 
   if (x.Last) rows.push([[el('b', null, 'Windows'), open.length ? state('crit', 'открыто уязвимостей: ' + open.length) : x.Last.Have ? state('ok', 'всё закрыто') : state('warn', 'есть обновление новее')],
@@ -571,6 +572,7 @@ function patches(j) {
     el('h1', null, 'Обновления'), el('p', { className: 'sub' }, d.System + '. Таблица уязвимостей от ' + day(x.Date) + '.'), weak('ставить обновления Windows ей не даст.'),
     d.Fresh ? null : el('div', { className: 'warnbar' }, 'Свежая таблица не скачалась, поэтому самые новые уязвимости здесь не видны. ' + d.Why), said(j),
     again ? el('div', { className: 'warnbar', id: 'reboot' }, 'Обновления ждут перезагрузки: до неё защиты нет. ', button('Перезагрузить', function () { ask('Перезагрузить компьютер?', 'Через минуту закроются все программы у всех, кто сейчас работает на этом компьютере.', 'Перезагрузить', function () { tool('restart', null, 'Перезагрузка', patches); }); }, 'link', 'restart')) : null,
+    esu ? el('div', { className: 'warnbar', id: 'esu' }, esu) : null,
     x.Known ? null : el('div', { className: 'warnbar' }, 'Для этой Windows, сборка ' + x.System + ', Microsoft заплаток не выпускает: её поддержка закончилась или это предварительная версия.'),
     el('h2', null, 'Чем закрыть'), rows.length ? table(['Что', 'Стоит', 'Безопасно с', ''], rows, null, 'fix') : null,
     fine.length ? el('p', { className: 'sub' }, 'Без известных открытых уязвимостей: ' + fine.join(', ') + '.') : null,

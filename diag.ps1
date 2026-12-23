@@ -466,7 +466,7 @@ $StopCodes = @{
 $DismFix = 'Почините хранилище компонентов: `DISM /Online /Cleanup-Image /RestoreHealth`, затем `sfc /scannow`, и поставьте обновление снова.'
 $UpdateFix = @{
     '0x800f081f' = "$DismFix Нет доступа к Windows Update: добавьте к DISM ``/Source:\\СЕРВЕР\C`$\Windows /LimitAccess``, где та же версия Windows. Если на Windows 11 стоял KB5127936 (предварительное обновление октября 2026): Параметры → Система → Восстановление → «Переустановить сейчас», файлы и программы останутся."
-    '0x800f0922' = 'Не хватает места в системном разделе (нужно около 500 МБ) или мешает VPN. Отключите VPN и проверьте раздел.'
+    '0x800f0922' = 'На Windows 10 так заканчивается установка без платного продления ESU. На других: не хватает места в системном разделе (нужно около 500 МБ) или мешает VPN. Отключите VPN и проверьте раздел.'
     '0x80070070' = 'Нет места на диске C:. Освободите 20 ГБ.'
     '0x8024402c' = 'Не найден сервер обновлений: проверьте прокси и DNS. Прокси системы: `netsh winhttp show proxy`.'
     '0x80072ee2' = 'Сервер обновлений не ответил: проверьте сеть, прокси, брандмауэр и адрес WSUS.'
@@ -792,6 +792,11 @@ function Get-Safe([string]$Have, [string]$Fixed) {
     $Fixed -split '\s+' | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt $p.Count -and [long]$x -eq $p[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
 }
 
+function Get-Support {   # строка из $WindowsEnd для этой Windows: до какого дня заплатки выходят для всех и до какого продаётся продление
+    $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $type = if ("$($v.InstallationType)" -eq 'Client') { 'pc' } else { 'srv' }
+    $WindowsEnd | Where-Object { $_.build -eq $v.CurrentBuildNumber -and $_.type -eq $type -and $v.EditionID -match $_.edition } | Select-Object -First 1
+}
+
 function Get-Exposure($T) {
     # Что из таблицы открыто на этом компьютере и чем закрыть. Из этого получаются находки проверки и страница «Обновления».
     $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $server = [int]("$($cv.InstallationType)" -ne 'Client'); $base = [int]$cv.CurrentBuildNumber; $rev = [int]$cv.UBR
@@ -804,8 +809,9 @@ function Get-Exposure($T) {
         $fix = @($by | Where-Object { $_.Hot -eq [int]($rev -in $hot) })[0]; if (-not $fix) { $fix = $by[0] }
         [pscustomobject]@{ Id = $id; Name = $c.T; Score = $c.S; Day = $c.D; Open = -not $shut; By = $fix.K; Odd = & $odd $fix.D; Note = "$(if ($c.T -match 'Internet Information Services' -and -not $iis) { 'IIS здесь не установлен' })" }
     }
-    $out = [ordered]@{ Date = $T.Date; System = "$base.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Apps = @() }
+    $out = [ordered]@{ Date = $T.Date; System = "$base.$rev"; Known = [bool]$mine; Cve = @($all | Sort-Object Day -Descending); Last = $null; End = $null; Net = $null; Exchange = $null; SharePoint = $null; Office = $null; Apps = @() }
     if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$base.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U } }
+    $end = Get-Support; if ($end -and $last -and $last.D -gt $end.end) { $out.End = [ordered]@{ Day = $end.end; Paid = [bool]$end.esu -or $base -lt 22000 } }   # заплатка вышла уже после конца поддержки: без продления ESU Windows её откатит
 
     # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
     $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
@@ -1339,7 +1345,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
     }
 
     Check 'Срок поддержки Windows' {
-        $row = $WindowsEnd | Where-Object { $_.build -eq $os.BuildNumber -and $_.type -eq $(if ($isPC) { 'pc' } else { 'srv' }) -and $cv.EditionID -match $_.edition } | Select-Object -First 1
+        $row = Get-Support
         if (-not $row -and [int]$os.BuildNumber -ge 26100) { throw "сборки $($os.BuildNumber) нет в таблице, обновите diag.ps1" }
         $left = if ($row) { [math]::Ceiling(([datetime]$row.end - $now).TotalDays) } else { -1 }
         $stale = $state.updated -and ($now - $state.updated).Days -gt 45
@@ -1387,7 +1393,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Found @{ key = 'cve'; level = $(if ($hot) { 'crit' } else { 'warn' }); title = "Не закрыты уязвимости, которыми уже пользуются: $($open.Count)"; url = "https://www.catalog.update.microsoft.com/Search.aspx?q=$($x.Last.Kb)"
                 seen = @("Сборка Windows $($x.System), последняя $($x.Last.Build)") + @($open | Select-Object -First 8 | ForEach-Object { "$($_.Id) от $(Day $_.Day), $($_.Name). Закрывает $($_.By)$(if ($_.Odd) { ', внеплановое' })$(if ($_.Note) { ". $($_.Note)" })" }) + $(if ($open.Count -gt 8) { "и ещё $($open.Count - 8)" })
                 why = 'Об атаках через эти дыры сообщили Microsoft или агентство CISA. Искать их на вашем компьютере будут первыми.'
-                fix = @("Поставьте $($x.Last.Kb) от $(Day $x.Last.Day)$(if ($x.Last.Odd) { ', внеплановое' }). Оно накопительное, закрывает всё сразу: Параметры → Центр обновления Windows → Проверить наличие обновлений.") + @(& $get $x.Last.Kb) + $boot }
+                fix = @(if ($x.End) { "Поддержка этой Windows закончилась $(Day $x.End.Day). $(if ($x.End.Paid) { "$($x.Last.Kb) получают только компьютеры с платным продлением ESU, без него Windows отменит установку при перезагрузке. Нет продления: переходите на поддерживаемую версию." } else { 'Сначала обновите её до следующей версии: заплатки выходят там.' })" }) + @("Поставьте $($x.Last.Kb) от $(Day $x.Last.Day)$(if ($x.Last.Odd) { ', внеплановое' }). Оно накопительное, закрывает всё сразу: Параметры → Центр обновления Windows → Проверить наличие обновлений.") + @(& $get $x.Last.Kb) + $boot }
         }
         $n = $x.Net
         if ($n.Open) {

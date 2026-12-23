@@ -188,7 +188,7 @@ function powershell.exe { 'False' }
 function Get-SmbShare { }
 function Get-Table { [pscustomobject]@{ Fresh = $false; Why = 'Нет связи.'; T = [pscustomobject]@{ Date = '2026-12-01'; Cve = [pscustomobject]@{ 'CVE-2026-2' = [pscustomobject]@{ D = '2026-11-10'; T = '.NET Framework: удалённый запуск кода' } } } } }
 function Get-Exposure {   # открыто всё, что бывает
-    [pscustomobject]@{ System = '26100.1'; Known = $true; Last = [pscustomobject]@{ Kb = 'KB5143580'; Build = '26100.34034'; Day = '2026-12-10'; Odd = $true; Have = $false }; Cve = @([pscustomobject]@{ Id = 'CVE-2026-1'; Name = 'Windows HTTP.sys: утечка данных'; Score = '7.5'; Day = '2026-12-10'; Open = $true; By = 'KB5143580'; Odd = $true; Note = '' })
+    [pscustomobject]@{ System = '26100.1'; Known = $true; Last = [pscustomobject]@{ Kb = 'KB5143580'; Build = '26100.34034'; Day = '2026-12-10'; Odd = $true; Have = $false }; End = [pscustomobject]@{ Day = '2025-10-14'; Paid = $true }; Cve = @([pscustomobject]@{ Id = 'CVE-2026-1'; Name = 'Windows HTTP.sys: утечка данных'; Score = '7.5'; Day = '2026-12-10'; Open = $true; By = 'KB5143580'; Odd = $true; Note = '' })
         Net = [pscustomobject]@{ Name = '.NET Framework 4.8.1'; Have = '4.8.1'; Need = '4.8.9366'; Kb = 'KB5137282'; Day = '2026-12-08'; Open = $true; Cve = @('CVE-2026-2') }; Exchange = [pscustomobject]@{ Have = '15.2.1'; Kb = 'KB5094139'; Day = '2026-05-14'; Open = $true; Cve = @('CVE-2026-3'); Bare = @('CVE-2026-4'); Guard = $false }
         SharePoint = [pscustomobject]@{ Have = '16.0.1'; Need = '16.0.2'; Kb = 'KB5002894, KB5002896'; Day = '2026-08-11'; Open = $true; Cve = @('CVE-2026-5') }; Office = [pscustomobject]@{ Name = 'Office Current'; Have = '1.1'; Last = '2.2'; Since = '2026-01-01' }
         Apps = @([pscustomobject]@{ Name = 'WinRAR'; Have = '7.1'; Need = '7.13'; Cve = 'CVE-2025-8088'; Url = 'https://www.rarlab.com/'; Open = $true; New = @() }, [pscustomobject]@{ Name = '7-Zip'; Have = '26.06'; Need = '24.09'; Cve = 'CVE-2025-0411'; Url = 'https://www.7-zip.org/'; Open = $false; New = @('CVE-2026-6') }) }
@@ -248,6 +248,7 @@ foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member; sa
     foreach ($c in $case.say) { Want "$($case.name): команда $c" ($commands -contains $c) "$(($commands | Where-Object { $_ -like "$(($c -split ' ')[0])*" }) -join ' / ')" }
     $empty = @($commands | Where-Object { ($_ -replace 'ПАПКА|ПОЛЬЗОВАТЕЛЬ|УЧЁТКА|КЛЮЧ|\\\\СЕРВЕР\\C\$') -cmatch '[А-ЯЁ]{3,}' } | Select-Object -Unique)   # этого программа знать не может
     Want "$($case.name): в командах нет слов вместо известных имён" (-not $empty) ($empty -join ' / ')
+    Want "$($case.name): заплатка только с продлением ESU" ("$(($m.Findings | Where-Object Key -eq 'cve').Fix)" -match 'закончилась 14\.10\.2025.*KB5143580 получают только .*ESU') "$(($m.Findings | Where-Object Key -eq 'cve').Fix)"
     Want "$($case.name): старая таблица уязвимостей названа" (@($m.Skipped) -match 'таблица от 01\.12\.2026.*Нет связи') ($m.Skipped -join ' / ')
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
     Show ($m.Findings | Where-Object { $_.Key -in $case.keys })
