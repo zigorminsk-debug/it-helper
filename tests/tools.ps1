@@ -4,18 +4,7 @@ if (-not $env:CI) { throw 'Тест меняет настройки Windows. З�
 $ErrorActionPreference = 'Stop'; $failed = 0
 trap { "::error::Тест прервался на строке $($_.InvocationInfo.ScriptLineNumber): $_" -replace '\r?\n', ' '; break }
 $root = Split-Path $PSScriptRoot; $toolsFile = "$root\tools.ps1"; $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
-function Want([string]$Name, $Ok, [string]$Detail) { if ($Ok) { "  ок    $Name" } else { $script:failed++; "СБОЙ    $Name$(if ($Detail) { ": $Detail" })"; if ($env:GITHUB_ACTIONS) { "::error::${Name}: $($Detail -replace '\s+', ' ')" } } }
-function Use([string]$Name, $Arguments) {   # как программа: отдельный процесс, ответ строками JSON. В $said — весь текст, в $data — результат, в $bad — ошибка
-    $script:said = ''; $script:data = $null; $script:bad = ''; $clock = [Diagnostics.Stopwatch]::StartNew()
-    $env:DIAG_DO = $Name; $env:DIAG_FILE = $toolsFile; $env:DIAG_WITH = ConvertTo-Json -InputObject $(if ($Arguments) { $Arguments } else { @{} }) -Compress
-    [Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'   # иначе строка в потоке ошибок остановит тест
-    $lines = @(powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '$a = @{ Do = $env:DIAG_DO; With = $env:DIAG_WITH }; & $env:DIAG_FILE @a' 2>&1 | ForEach-Object { "$_" })
-    foreach ($l in $lines) {
-        if ($l -notmatch '^\{') { $script:bad += "$l "; continue }
-        $m = ConvertFrom-Json $l; if ($null -ne $m.Text) { $script:said += "$($m.Text)`n" }; if ($m.Data) { $script:data = $m.Data }; if ($m.Error) { $script:bad += $m.Error }
-    }
-    "── $Name, $([math]::Round($clock.Elapsed.TotalSeconds)) с$(if ($bad) { ", ОШИБКА: $bad" })"; ($said.Trim() -split "`n" | Select-Object -First 40 | ForEach-Object { "        $_" })
-}
+. "$PSScriptRoot\use.ps1"
 
 '── Имена'
 $page = Get-Content "$root\app\app.html" -Raw -Encoding UTF8; . $toolsFile
@@ -105,7 +94,7 @@ Stop-Process -Id $fake.Id -Force
 
 '── Обновления'
 $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $ubr = (Get-ItemProperty $cv).UBR
-Use updates; $x = $data.Open; Want 'обновлённая Windows' ($data.Fresh -and $x.Known -and -not $x.End -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
+Use updates; $x = $data.Open; Want 'настоящая Windows' ($data.Fresh -and $x.Known -and [bool]$x.End -eq ([Environment]::OSVersion.Version.Build -eq 19045) -and $x.Last.Kb -match '^KB\d+$' -and @($x.Cve).Count -gt 5 -and $x.Net.Need -and -not $bad) "$($data | ConvertTo-Json -Depth 3 -Compress)"; $net = $x.Net.Kb
 # Старая Windows, Exchange, SharePoint, Office и программы: настоящих на тестовой машине нет
 Set-ItemProperty $cv UBR 1000 -Type DWord; $setup = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup'; $null = New-Item $setup -Force; Set-ItemProperty $setup MsiInstallPath 'C:\ex'; $null = New-Item C:\ex\bin -ItemType Directory -Force
 $sp = "$env:CommonProgramFiles\Microsoft Shared\Web Server Extensions\16"; $null = New-Item "$sp\ISAPI" -ItemType Directory -Force
@@ -162,7 +151,8 @@ Use 'gp-update'; Want 'групповые политики' ($said.Trim() -and -
 Copy-Item "$env:windir\System32\where.exe" "$env:ProgramData\odd.exe"; [IO.File]::WriteAllBytes("$env:ProgramData\odd.exe", [byte[]](77, 90) + [byte[]]::new(500))
 $run = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; if (-not (Test-Path $run)) { $null = New-Item $run -Force }; Set-ItemProperty $run 'Проверка' "`"$env:ProgramData\odd.exe`" -x"
 Use 'info-autorun'; Want 'подозрительное в автозапуске' ($said -match '(?s)Подозрительно.*Автозапуск: Проверка — .*odd\.exe.*\(без подписи\)' -and -not $bad) "$said $bad"
-Use 'info-apps'; Want 'программы' ($said -match '7-Zip' -and $said -match 'Всего: \d+' -and -not $bad) "$said $bad"
+$k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\csl-test'; $null = New-Item $k -Force; Set-ItemProperty $k DisplayName 'Склад и касса'; Set-ItemProperty $k DisplayVersion '2.5'; Set-ItemProperty $k InstallDate '20260131'
+Use 'info-apps'; Want 'программы' ($said -match 'Склад и касса, 2\.5, поставлена 31\.01\.2026' -and $said -match 'Всего: \d+' -and -not $bad) "$said $bad"
 Use 'info-users'; Want 'администраторы' ($said -match "(?m)^    $env:USERNAME\b" -and $said -match 'Включённые локальные' -and -not $bad) "$said $bad"
 New-SmbShare -Name 'Обмен' -Path $env:TEMP -FullAccess (New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value | Out-Null
 Use 'info-shares'; Want 'общие папки' ($said -match 'Обмен — .*полный\. Полный доступ для всех' -and $said -match 'Подключено: \d' -and -not $bad) "$said $bad"

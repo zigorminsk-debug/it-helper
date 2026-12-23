@@ -151,11 +151,11 @@ $blamed = @($one.Findings | Where-Object { $_.Key -in 'backup', 'update', 'svc-d
 Want 'чужая причина не названа' (-not $blamed) (($blamed | ForEach-Object { "$($_.Title) <- $($_.After)" }) -join '; ')
 $one.Skipped | ForEach-Object { "        не проверено: $_" }
 Show $one.Findings
-Set-Culture ru-RU   # запятая в числах и другой порядок в датах, как в русской Windows
-$ru = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)" | ConvertFrom-Json; Set-Culture en-US
+$was = (Get-Culture).Name; Set-Culture $(if ($was -eq 'ru-RU') { 'en-US' } else { 'ru-RU' })   # запятая в числах и другой порядок в датах, как в русской Windows. В русской — наоборот
+$ru = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)" | ConvertFrom-Json; Set-Culture $was
 $names = { param($r) $r.Skipped; $r.Findings | Where-Object Key -ne 'av' | ForEach-Object Title }   # Defender на свежей машине ещё запускается и обновляется
 $diff = @(Compare-Object @(& $names $one) @(& $names $ru))
-Want 'с русскими числами и датами находки те же' (-not $diff) (($diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
+Want 'с другими числами и датами находки те же' (-not $diff) (($diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
 
 '── Домен, SMART, нагрузка: вместо настоящих данных образцы'
 $events = ${function:Get-Events}

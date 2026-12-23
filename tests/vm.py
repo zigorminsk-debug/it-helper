@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Испытывает программу в виртуальных машинах с Windows, которых на GitHub нет: русская, старая, без обновлений, в домене.
+
+Ставит Windows с пробного образа Microsoft без участия человека, снимает с неё чистые копии и в каждой запускает задание.
+Внутри машины задания выполняет vm.ps1: берёт их отсюда по HTTP и отдаёт всё, что они напечатали.
+Нужны KVM, qemu-system-x86, qemu-utils, genisoimage и 40 ГБ на диске."""
+import base64, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = pathlib.Path(os.environ.get('VM_DIR', '/mnt/vm'))
+PASSWORD = 'Vm-2026-pass'
+EVAL = 'https://go.microsoft.com/fwlink/p/?LinkID={}&clcid=0x419&culture=ru-ru&country=RU'
+WINDOWS = {   # образ, язык, какая редакция в образе, встроенный администратор
+    'server-2022-ru': (EVAL.format(2195280), 'ru-RU', 2, 'Администратор'),
+    'server-2019-ru': (EVAL.format(2195167), 'ru-RU', 2, 'Администратор'),
+    'server-2016-ru': (EVAL.format(2195174), 'ru-RU', 2, 'Администратор'),
+    'windows-10': ('https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso', 'en-US', 1, 'Administrator'),
+}
+START = time.time()
+
+
+def say(text):
+    print(f'[{(time.time() - START) / 60:5.1f}] {text}', flush=True)
+
+
+def sh(*args, **more):
+    return subprocess.run([str(a) for a in args], check=True, **more)
+
+
+class Machine:
+    all = {}
+
+    def __init__(self, name, disk, memory='4G', cpus=2, more=()):
+        self.name, self.disk, self.memory, self.cpus, self.more = name, disk, memory, cpus, list(more)
+        self.job, self.out, self.code, self.hello = '', [], None, threading.Event()
+        self.files = WORK / 'files' / name
+        self.files.mkdir(parents=True, exist_ok=True)
+        Machine.all[name] = self
+
+    def start(self, *more):
+        self.hello.clear()
+        self.control = WORK / f'{self.name}.qmp'
+        self.process = subprocess.Popen([
+            'qemu-system-x86_64', '-name', self.name, '-machine', 'q35,accel=kvm,hpet=off', '-smp', str(self.cpus), '-m', self.memory,
+            '-cpu', 'host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-synic,hv-stimer,hv-time,hv-frequencies',
+            '-smbios', f'type=1,serial={self.name}', '-rtc', 'base=utc,driftfix=slew', '-vga', 'std', '-display', 'none', '-usb', '-device', 'usb-tablet',
+            '-drive', f'file={self.disk},if=none,id=d0,cache=unsafe,discard=unmap,detect-zeroes=unmap', '-device', 'ide-hd,drive=d0,bus=ide.0,rotation_rate=1',
+            '-netdev', 'user,id=n0', '-device', f'e1000e,netdev=n0,mac=52:54:00:00:00:{len(Machine.all):02x}',
+            '-qmp', f'unix:{self.control},server=on,wait=off', *self.more, *more], stdout=sys.stdout, stderr=sys.stdout)
+        return self
+
+    def qmp(self, command, **arguments):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(20)
+            s.connect(str(self.control))
+            f = s.makefile('rw')
+            f.readline()
+            for line in {'execute': 'qmp_capabilities'}, {'execute': command, 'arguments': arguments}:
+                f.write(json.dumps(line) + '\n')
+                f.flush()
+                while 'event' in (answer := json.loads(f.readline())):
+                    pass
+        return answer
+
+    def shot(self, name):
+        try:
+            return self.qmp('screendump', filename=str(self.files / f'{name}.png'), format='png')
+        except (OSError, ValueError) as e:
+            say(f'{self.name}: снимка нет, {e}')
+
+    def ready(self, minutes, step=2):
+        """Ждёт, пока внутри запустится vm.ps1. По дороге снимает экран: если установка встала, видно, на чём."""
+        for i in range(int(minutes * 60 / 15)):
+            if self.hello.wait(15):
+                return self
+            if self.process.poll() is not None:
+                raise SystemExit(f'{self.name}: qemu закончил с кодом {self.process.returncode}')
+            if i % (4 * step) == 0:
+                self.shot('boot')
+        self.shot('stuck')
+        raise TimeoutError(f'{self.name}: Windows не ответила за {minutes} мин')
+
+    def run(self, script, minutes=60, restart=False):
+        """Выполняет сценарий PowerShell и возвращает его вывод. restart — сценарий сам перезагружает машину."""
+        self.out, self.code, self.job = [], None, script
+        self.hello.clear()
+        until = time.time() + minutes * 60
+        while time.time() < until:
+            if restart and self.hello.wait(1) or self.code is not None:
+                break
+            if self.process.poll() is not None:
+                raise SystemExit(f'{self.name}: qemu закончил с кодом {self.process.returncode}')
+            time.sleep(1)
+        else:
+            self.shot('timeout')
+            say(f'{self.name}: задание не закончилось за {minutes} мин')
+        return ''.join(self.out)
+
+    def stop(self):
+        if self.process.poll() is None:
+            self.job = 'Stop-Computer -Force'
+            try:
+                self.process.wait(240)
+            except subprocess.TimeoutExpired:
+                self.shot('shutdown')
+                self.process.kill()
+                self.process.wait()
+
+
+class Answers(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def send(self, body=b''):
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        m = Machine.all[self.path.split('/')[1]]
+        m.job, job = '', m.job
+        self.send(job.encode())
+
+    def do_POST(self):
+        _, name, what, *rest = self.path.split('/')
+        m, body = Machine.all[name], self.rfile.read(int(self.headers['Content-Length']))
+        if what == 'hello':
+            say(f'{name}: {body.decode()}')
+            m.hello.set()
+        elif what == 'out':
+            m.out.append(body.decode(errors='replace'))
+            print(f'{name}| {m.out[-1]}', end='', flush=True)
+            with open(m.files / 'log.txt', 'a', encoding='utf-8') as log:
+                log.write(m.out[-1])
+        elif what == 'file':
+            (m.files / pathlib.PurePosixPath(rest[0]).name).write_bytes(body)
+        elif what == 'end':
+            m.code = int(body)
+        self.send()
+
+    def log_message(self, *args):
+        pass
+
+
+def install(system, name='PC1', memory='8G', cpus=4):
+    """Ставит Windows и возвращает диск, с которого можно снимать копии."""
+    url, lang, image, admin = WINDOWS[system]
+    WORK.mkdir(parents=True, exist_ok=True)
+    disk, iso, answers = WORK / f'{system}.qcow2', WORK / f'{system}.iso', WORK / f'{system}-answers'
+    say(f'{system}: скачиваю образ')
+    sh('curl', '-sSL', '--fail', '--retry', 5, '-o', iso, url)
+    say(f'{system}: {iso.stat().st_size / 2**30:.1f} ГБ, ставлю')
+    shutil.rmtree(answers, ignore_errors=True)
+    answers.mkdir()
+    keys = '0409:00000409;0419:00000419' if lang == 'ru-RU' else '0409:00000409'
+    text = (ROOT / 'tests/vm.xml').read_text(encoding='utf-8')
+    for word, value in dict(LANG=lang, KEYS=keys, IMAGE=image, NAME=name, ADMIN=admin, PASSWORD=PASSWORD).items():
+        text = text.replace(f'%{word}%', str(value))
+    (answers / 'Autounattend.xml').write_text(text, encoding='utf-8')
+    shutil.copy(ROOT / 'tests/vm.ps1', answers)
+    shutil.copytree(ROOT, answers / 'repo', ignore=shutil.ignore_patterns('.git'))
+    sh('genisoimage', '-quiet', '-J', '-joliet-long', '-r', '-input-charset', 'utf-8', '-V', 'ANSWERS', '-o', WORK / f'{system}-answers.iso', answers)
+    sh('qemu-img', 'create', '-q', '-f', 'qcow2', disk, '64G')
+    m = Machine(f'{system}-setup', disk, memory, cpus)
+    m.start('-boot', 'order=c,once=d', '-drive', f'file={iso},if=none,id=c0,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c0,bus=ide.1',
+            '-drive', f'file={WORK}/{system}-answers.iso,if=none,id=c1,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c1,bus=ide.2')
+    m.ready(45)
+    return m
+
+
+def copy(base, name):
+    disk = WORK / f'{name}.qcow2'
+    sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', base, disk)
+    return disk
+
+
+def serve():
+    server = http.server.ThreadingHTTPServer(('0.0.0.0', 8000), Answers)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
