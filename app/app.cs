@@ -155,13 +155,18 @@ public class Bridge
             p.WaitForExit();
             foreach (var helper in Process.GetProcessesByName("DismHost"))   // помощник DISM живёт вне задания и держит временную папку
                 try { if (helper.MainModule.FileName.IndexOf(Path.GetFileName(folder), StringComparison.OrdinalIgnoreCase) >= 0) helper.Kill(); } catch (Win32Exception) { } catch (InvalidOperationException) { }
-            for (var i = 0; i < 40 && Directory.Exists(folder); i++) { if (i > 0) Thread.Sleep(250); Try(() => Directory.Delete(folder, true)); }   // остановленные процессы отпускают файлы не сразу
+            for (var i = 0; i < 40 && Directory.Exists(folder); i++) { if (i > 0) Thread.Sleep(250); Try(() => Drop(folder)); }   // остановленные процессы отпускают файлы не сразу
             done(log.ToString());
             window.Call(listener + "End", errors.ToString().Trim());
         });
         reader.Start();
     }
 
+    static void Drop(string folder)
+    {
+        foreach (var f in new DirectoryInfo(folder).GetFiles("*", SearchOption.AllDirectories)) f.Attributes = FileAttributes.Normal;   // DISM оставляет файлы «только для чтения»
+        Directory.Delete(folder, true);
+    }
     public void Stop() { TerminateJobObject(job, 1); }
     internal void Wait() { if (reader != null) reader.Join(10000); }
 

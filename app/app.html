@@ -425,12 +425,12 @@ function said(j) {   // что ответил инструмент — над с
 var TOOLS = [   // имена — из $Tools в tools.ps1; warn — вопрос перед запуском, input — что вписать
   ['Сеть', [
     { id: 'net-host', title: 'Проверить адрес', note: 'Имя в DNS, ping, открытые порты, срок сертификата. Для сервера, принтера, сайта.', input: 'Имя, адрес или имя:порт' },
-    { id: 'net-flush', title: 'Обновить кэш имён и адресов', note: 'Сайт или сервер переехал, а компьютер помнит старый адрес.' },
-    { id: 'time-sync', title: 'Сверить часы', note: 'Часы ушли: не пускает домен, не работают сайты и ЭЦП.' },
-    { id: 'gp-update', title: 'Применить групповые политики', note: 'Сразу, не дожидаясь перезагрузки.' },
+    { id: 'net-flush', title: 'Обновить кэш имён и адресов', note: 'Сайт или сервер переехал, а компьютер помнит старый адрес.', warn: 'Windows забудет найденные адреса и узнает их заново. Соединения не прервутся.' },
+    { id: 'time-sync', title: 'Сверить часы', note: 'Часы ушли: не пускает домен, не работают сайты и ЭЦП.', warn: 'Служба времени запустится и поставит точное время. Если часы сильно ушли, оно изменится сразу.' },
+    { id: 'gp-update', title: 'Применить групповые политики', note: 'Сразу, не дожидаясь перезагрузки.', warn: 'Применятся все политики компьютера и того, кто за ним работает. Займёт до минуты.' },
     { id: 'net-reset', title: 'Сбросить настройки сети', note: 'Сеть испортила чужая программа, остальное не помогло.', warn: 'Адреса, вписанные вручную, пропадут. Программа покажет их перед сбросом. Не делайте это на сервере и на компьютере, с которым вы связаны только по сети.' }]],
   ['Windows', [
-    { id: 'update-get', title: 'Поставить обновление по номеру', note: 'Скачает его с сайта Microsoft и установит. Нужные сейчас — на странице «Обновления».', input: 'Номер обновления, например KB5143579', verb: 'Поставить' },
+    { id: 'update-get', title: 'Поставить обновление по номеру', note: 'Скачает его с сайта Microsoft и установит. Нужные сейчас — на странице «Обновления».', input: 'Номер обновления, например KB5143579', verb: 'Поставить', warn: 'Файл бывает до 5 ГБ, установка идёт от минуты до получаса. Компьютер сам не перезагрузится.' },
     { id: 'disk-usage', title: 'Что занимает место', note: 'Самые большие папки и файлы на всех дисках.' },
     { id: 'disk-clean', title: 'Освободить место', note: 'Временные файлы, отчёты об ошибках, скачанные обновления.', warn: 'Удалятся временные файлы старше 3 дней, отчёты об ошибках программ, скачанные установщики обновлений и замещённые компоненты Windows. Документы, загрузки и корзина останутся.' },
     { id: 'win-repair', title: 'Восстановить файлы Windows', note: 'DISM и SFC. Когда Windows сбоит или не ставит обновления.', warn: 'Займёт от 10 до 40 минут и нагрузит диск. Работать за компьютером можно.' },
@@ -448,7 +448,7 @@ var CONSOLES = [['services.msc', 'Службы'], ['devmgmt.msc', 'Устрой�
 function tools(focus) {
   tab = 'tools';
   show(null, [
-    el('h1', null, 'Инструменты'), el('p', { className: 'sub' }, 'Для этого компьютера, ' + api.Host + '. Перед необратимым программа спросит.'),
+    el('h1', null, 'Инструменты'), el('p', { className: 'sub' }, 'Для этого компьютера, ' + api.Host + '. То, что меняет Windows, сначала спросит.'),
     weak('ремонт и часть сведений не сработают.'),
     TOOLS.map(function (g) {
       return [el('h2', null, g[0]), el('div', { className: 'tools' }, g[1].map(function (t) { return el('div', null, button(t.title, function () { begin(t); }, 'link', 'tool-' + t.id), el('div', { className: 'sub' }, t.note)); }))];
@@ -460,9 +460,9 @@ function tools(focus) {
 function begin(t, was) {
   var field;
   function go(args) { tool(t.id, args, t.title, function (j) { outcome(t, args, j); }); }
-  function send() { if (field.value.trim()) go({ Name: field.value }); else field.focus(); }
-  if (t.warn) { ask(t.title + '?', t.warn, 'Начать', function () { go(); }); return; }
-  if (!t.input) { go(); return; }
+  function start(args) { if (t.warn) ask((args ? t.verb + ' ' + args.Name : t.title) + '?', t.warn, t.verb || 'Начать', function () { go(args); }); else go(args); }
+  function send() { if (field.value.trim()) start({ Name: field.value.trim() }); else field.focus(); }
+  if (!t.input) { start(); return; }
   show(null, [back(t), el('h1', null, t.title), el('p', { className: 'sub' }, t.note), el('label', null, t.input, field = el('input', { id: 'field', value: was || '', spellcheck: false })), el('p', null, button(t.verb || 'Проверить', send, 'main', 'go'))]);
   field.onkeydown = function (e) { if (e.keyCode === 13) send(); };
   field.focus();
@@ -497,11 +497,11 @@ function printers(j) {
     el('h1', null, 'Печать'), weak('Windows не даст ей ничего изменить.'), said(j),
     el('h2', null, 'Служба печати'),
     el('p', null, el('b', { className: 'dot ' + (works ? 'ok' : 'crit') }, works ? 'Работает' : d.Start === 'Disabled' ? 'Отключена' : 'Не работает'), works ? '. Заданий на диске: ' + d.Files + (d.Files ? ', ' + d.Size : '') + '.' : '. Без неё не печатает ни один принтер.'),
-    el('p', { className: 'row' }, button(works ? 'Перезапустить' : 'Включить и запустить', function () { printing('spool-restart', null, 'Служба печати'); }, works ? '' : 'main', 'spool-restart'),
+    el('p', { className: 'row' }, button(works ? 'Перезапустить' : 'Включить и запустить', function () { ask(works ? 'Перезапустить службу печати?' : 'Включить службу печати?', works ? 'Печать прервётся на несколько секунд. Задания останутся в очереди.' : 'Она будет запускаться сама вместе с Windows.', works ? 'Перезапустить' : 'Включить', function () { printing('spool-restart', null, 'Служба печати'); }); }, works ? '' : 'main', 'spool-restart'),
       button('Очистить очередь', function () { ask('Очистить очередь печати?', 'Пропадут все задания всех принтеров, в том числе те, что ещё не напечатаны.', 'Очистить', function () { printing('spool-clean', null, 'Очередь печати'); }); }, '', 'spool-clean')),
     el('h3', null, 'Права на папку очереди'),
     el('p', null, el('code', null, d.Folder), d.Everyone === null ? ': прочитать права не удалось.' : d.Everyone ? ': полные права есть у всех.' : ': права обычные, полные только у системы и администраторов.'),
-    el('p', { className: 'row' }, d.Everyone ? button('Вернуть обычные права', function () { printing('spool-rights', { Everyone: false }, 'Права на папку очереди'); }, '', 'rights-back')
+    el('p', { className: 'row' }, d.Everyone ? button('Вернуть обычные права', function () { ask('Вернуть обычные права?', 'Полные останутся у системы и администраторов. Печатать смогут все, как и раньше.', 'Вернуть', function () { printing('spool-rights', { Everyone: false }, 'Права на папку очереди'); }); }, '', 'rights-back')
       : button('Дать полные права всем', function () { ask('Дать полные права всем?', ['Нужно, когда старая программа не печатает без прав администратора.', 'После этого любой пользователь сможет прочитать и удалить чужие задания печати. Вернуть обычные права можно здесь же.'], 'Дать права', function () { printing('spool-rights', { Everyone: true }, 'Права на папку очереди'); }); }, '', 'rights-all')),
     works ? [
       el('h2', null, 'Принтеры: ' + all.length),
@@ -512,7 +512,7 @@ function printers(j) {
       all.length ? el('p', { className: 'row' },
         button('Удалить выбранные', function () { chosen('удалить', function (n) { ask('Удалить принтеры: ' + n.length + '?', [n.join(', '), 'Их задания пропадут. Драйверы останутся, их можно удалить ниже.'], 'Удалить', function () { printing('print-remove', { Printers: n }, 'Удаляю принтеры'); }); }); }, '', 'printers-drop'),
         button('Пробная страница', function () { chosen('проверить', function (n) { printing('print-test', { Printers: n }, 'Пробная страница'); }); }, '', 'printers-test'),
-        button('Вернуть в работу', function () { chosen('вернуть в работу', function (n) { printing('print-online', { Printers: n }, 'Возвращаю в работу'); }); }, '', 'printers-online')) : null,
+        button('Вернуть в работу', function () { chosen('вернуть в работу', function (n) { ask('Вернуть в работу принтеры: ' + n.length + '?', [n.join(', '), 'Windows снимет с них паузу и режим «Работать автономно» и начнёт печатать то, что накопилось.'], 'Вернуть', function () { printing('print-online', { Printers: n }, 'Возвращаю в работу'); }); }); }, '', 'printers-online')) : null,
       el('h2', null, 'Лишние драйверы' + (d.Drivers ? ': ' + junk.length : '')),
       !d.Drivers ? el('p', null, 'Чтобы их найти, нужны права администратора.') : junk.length ? [el('p', { className: 'sub' }, 'Ими не пользуется ни один принтер этого компьютера. На сервере печати их могут брать другие компьютеры.'),
         table(['', 'Драйвер', 'Производитель', 'Версия'], junk.map(function (x, i) { return [drop.boxes[i]].concat(x.row); }), null, 'pick'),
@@ -559,14 +559,14 @@ function patches(j) {
   if (x.Exchange) rows.push([[el('b', null, 'Exchange Server'), x.Exchange.Open ? state('crit', 'открыты ' + list(x.Exchange.Cve).join(', ')) : null, list(x.Exchange.Bare).length ? state(x.Exchange.Guard ? 'warn' : 'crit', 'заплатки ещё нет: ' + list(x.Exchange.Bare).join(', ')) : null, !x.Exchange.Open && !list(x.Exchange.Bare).length ? state('ok', 'всё закрыто') : null],
     x.Exchange.Have, x.Exchange.Kb || '', link('https://learn.microsoft.com/exchange/new-features/build-numbers-and-release-dates', 'Обновления Exchange')]);
   if (x.SharePoint) rows.push([[el('b', null, 'SharePoint'), x.SharePoint.Open ? state('crit', 'открыты ' + list(x.SharePoint.Cve).join(', ')) : state('ok', 'всё закрыто')], x.SharePoint.Have, [x.SharePoint.Need, el('div', { className: 'sub' }, x.SharePoint.Kb)], link('https://learn.microsoft.com/officeupdates/sharepoint-updates', 'Обновления SharePoint')]);
-  if (x.Office) rows.push([[el('b', null, x.Office.Name), x.Office.Since ? state('warn', 'пропущены выпуски с ' + day(x.Office.Since)) : state('ok', 'обновлён')], x.Office.Have, x.Office.Last, x.Office.Since ? button('Обновить', function () { tool('office-update', null, 'Обновляю Office', patches); }, '', 'office-update') : null]);
+  if (x.Office) rows.push([[el('b', null, x.Office.Name), x.Office.Since ? state('warn', 'пропущены выпуски с ' + day(x.Office.Since)) : state('ok', 'обновлён')], x.Office.Have, x.Office.Last, x.Office.Since ? button('Обновить', function () { ask('Обновить Office?', 'Откроется окно его обновления. Word, Excel и Outlook оно попросит закрыть.', 'Обновить', function () { tool('office-update', null, 'Обновляю Office', patches); }); }, '', 'office-update') : null]);
   list(x.Apps).forEach(function (a) {
     if (a.Open || list(a.New).length) rows.push([[el('b', null, a.Name), a.Open ? state('crit', 'открыта ' + a.Cve) : state('warn', 'новая уязвимость ' + list(a.New).join(', '))], a.Have, a.Open ? a.Need : 'последней версии', link(a.Url, 'Сайт программы')]);
     else fine.push(a.Name + ' ' + a.Have);
   });
 
   offers = offer && list(offer.List); pick = picker((offers || []).map(function (u) { return { name: u.Id, on: u.On }; }));
-  function search(text, from, main, enable) { return button(text, function () { find({ From: from, Enable: !!enable }); }, main ? 'main' : '', 'find-' + from); }
+  function search(text, from, main) { return button(text, function () { find({ From: from }); }, main ? 'main' : '', 'find-' + from); }
   show([button('Сверить снова', function () { updates(); }, 'act', 'again')], [
     el('h1', null, 'Обновления'), el('p', { className: 'sub' }, d.System + '. Таблица уязвимостей от ' + day(x.Date) + '.'), weak('ставить обновления Windows ей не даст.'),
     d.Fresh ? null : el('div', { className: 'warnbar' }, 'Свежая таблица не скачалась, поэтому самые новые уязвимости здесь не видны. ' + d.Why), said(j),
@@ -578,7 +578,7 @@ function patches(j) {
     el('h2', null, 'Что предлагает Windows'),
     d.Wsus ? el('p', { className: 'sub' }, 'Обновления этого компьютера раздаёт сервер компании, ' + d.Wsus + '.') : null,
     !offer ? el('p', { className: 'row' }, search('Найти обновления', 'default', true), d.Wsus ? search('Найти на сайте Microsoft', 'microsoft') : null)
-      : offer.Off ? el('p', null, 'Служба Центра обновления Windows отключена. ', search('Включить и найти', fixes.from, false, true))
+      : offer.Off ? el('p', null, 'Служба Центра обновления Windows отключена. ', button('Включить и найти', function () { ask('Включить службу обновления?', 'Её отключили вручную или другой программой. Тип запуска станет «Вручную», и Windows снова сможет искать и ставить обновления, в том числе сама.', 'Включить', function () { find({ From: fixes.from, Enable: true }); }); }, 'main', 'enable'))
       : [offers.length ? table(['', 'Обновление', 'Размер'], offers.map(function (u, i) { return [pick.boxes[i], [u.Title, u.Driver ? el('div', { className: 'sub' }, 'драйвер') : null], u.Size]; }), [2], 'pick') : el('p', null, 'Ничего: всё, что она знает, уже стоит.' + (open.length ? ' Уязвимости при этом открыты, поставьте заплатку кнопкой выше.' : '')),
         el('p', { className: 'row' }, offers.length ? button('Установить выбранные', function () {
           var n = pick.list(); if (!n.length) { toast('Отметьте обновления, которые нужно установить'); return; }
@@ -596,7 +596,10 @@ function patches(j) {
 
 /* ── Госпорталы ── */
 
-var PORTAL_DO = { 'portal-crl': 'Скачать и импортировать', 'portal-zone': 'Настроить', 'portal-ie': 'Включить', 'portal-lna': 'Разрешить' };
+var PORTAL_DO = {   // кнопка и вопрос перед ней
+  'portal-crl': ['Скачать и импортировать', 'Импортировать списки отозванных сертификатов?'], 'portal-zone': ['Настроить', 'Настроить надёжные узлы?'],
+  'portal-ie': ['Включить', 'Включить режим Internet Explorer?'], 'portal-lna': ['Разрешить', 'Разрешить порталам доступ к программе на компьютере?']
+};
 function portals(name, args, title) {
   tool(name || 'portals', args, title || 'Госпорталы: проверяю настройки', gates);
 }
@@ -617,8 +620,8 @@ function gates(j) {
     el('h2', null, 'Что проверено'),
     table(['Настройка', 'Сейчас', 'Что сделать'], all.map(function (c) {
       return [[el('b', null, c.Name), el('div', { className: 'sub' }, who(c))], el('span', { className: 'dot ' + (c.Ok === false ? 'warn' : c.Ok === true ? 'ok' : '') }, c.Text),
-        [c.Fix ? el('div', null, rich(c.Fix)) : null, c.Fix && c.Url ? el('div', null, link(c.Url, 'Открыть сайт')) : null, c.Fix && c.Do ? el('p', null, button(PORTAL_DO[c.Do], function () { portals(c.Do, { On: true }, c.Name); }, '', c.Do)) : null,
-          c.Id === 'ie' && d.Mode ? el('p', null, button('Убрать настройку', function () { portals('portal-ie', { On: false }, c.Name); }, 'link', 'ie-off')) : null]];
+        [c.Fix ? el('div', null, rich(c.Fix)) : null, c.Fix && c.Url ? el('div', null, link(c.Url, 'Открыть сайт')) : null, c.Fix && c.Do ? el('p', null, button(PORTAL_DO[c.Do][0], function () { ask(PORTAL_DO[c.Do][1], c.Fix, PORTAL_DO[c.Do][0], function () { portals(c.Do, { On: true }, c.Name); }); }, '', c.Do)) : null,
+          c.Id === 'ie' && d.Mode ? el('p', null, button('Убрать настройку', function () { ask('Убрать режим Internet Explorer?', 'Edge снова будет открывать эти порталы обычным способом.', 'Убрать', function () { portals('portal-ie', { On: false }, c.Name); }); }, 'link', 'ie-off')) : null]];
     }), null, 'checks')
   ]);
 }
@@ -633,7 +636,7 @@ function about() {
     el('h2', null, 'Разработчик'), el('p', null, el('b', null, 'Группа компаний «Компьютерная безопасность»')),
     table(null, [['Сайт', link('https://csl.by', 'csl.by')], ['Телефон', '+375 29 337 14 12, пн–пт с 9:00 до 17:00'], ['Почта', 'info@csl.by'], ['Адрес', 'Минск, ул. Фабрициуса, 9'], ['Чем занимается', 'администрирование компьютеров и серверов, заправка картриджей, ремонт оргтехники, АТС, видеонаблюдение']], null, 'history plain'),
     el('h2', null, 'Что она меняет'),
-    el('p', null, 'Проверка только читает. «Обновления», «Печать», «Госпорталы» и «Инструменты» меняют Windows, но лишь когда вы нажали кнопку, а перед необратимым ещё и спрашивают.'),
+    el('p', null, 'Проверка только читает. «Обновления», «Печать», «Госпорталы» и «Инструменты» меняют Windows, только когда вы нажали кнопку и подтвердили.'),
     el('p', null, 'Прошлые проверки хранятся на этом компьютере. Пароли программа не записывает.')
   ]);
 }

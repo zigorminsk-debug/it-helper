@@ -266,7 +266,9 @@ function Get-Portals {
     $own = @(foreach ($f in Get-ChildItem "$env:SystemDrive\Users\*\AppData\Local\Microsoft\Edge\User Data\*\Preferences" -ErrorAction SilentlyContinue) { try { ([IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json).dual_engine.user_list_data_1.PSObject.Properties.Name } catch { } }) -join ' '
     $far = @(Get-Hosts ie | Where-Object { -not ($pol.InternetExplorerIntegrationLevel -eq 1 -and $text -match [regex]::Escape($_)) }); $hand = @($far | Where-Object { $own -match [regex]::Escape($_) }); $far = @($far | Where-Object { $_ -notin $hand })
     $theirs = $file -and $file -notlike '*it-csl-helper*'
-    & $add 'ie' 'Режим Internet Explorer в Edge' (-not $far) $(if ($far) { "не включён для $($far -join ', ')" } elseif ($hand) { 'включён вручную: через 30 дней Edge забудет адрес' } else { 'включён' }) $(if ($far -and $theirs) { "Список сайтов задан политикой компании, $file. Допишите эти адреса туда." } elseif ($far) { 'Программа включит его для этих порталов политикой: она не истекает. После этого Edge нужно закрыть и открыть снова.' }) '' $(if (-not $theirs) { 'portal-ie' })
+    $gone = -not (Test-Path "$env:ProgramFiles\Internet Explorer\iexplore.exe")
+    if ($gone) { & $add 'ie' 'Режим Internet Explorer в Edge' $false 'в Windows нет компонента Internet Explorer 11' "Верните его и перезагрузите компьютер: ``DISM /Online $(if ([Environment]::OSVersion.Version.Build -ge 22000) { '/Add-Capability /CapabilityName:Browser.InternetExplorer~~~~0.0.11.0' } else { '/Enable-Feature /FeatureName:Internet-Explorer-Optional-amd64' })``." }
+    else { & $add 'ie' 'Режим Internet Explorer в Edge' (-not $far) $(if ($far) { "не включён для $($far -join ', ')" } elseif ($hand) { 'включён вручную: через 30 дней Edge забудет адрес' } else { 'включён' }) $(if ($far -and $theirs) { "Список сайтов задан политикой компании, $file. Допишите эти адреса туда." } elseif ($far) { 'Программа включит его для этих порталов политикой: она не истекает. После этого Edge нужно закрыть и открыть снова.' }) '' $(if (-not $theirs) { 'portal-ie' }) }
     $ask = @(foreach ($k in $EdgeKey, 'HKLM:\SOFTWARE\Policies\Google\Chrome') { $i = Get-Item "$k\LocalNetworkAccessAllowedForUrls" -ErrorAction SilentlyContinue; if ($i) { $i.GetValueNames() | ForEach-Object { $i.GetValue($_) } } }) -join ' '; $far = @(Get-Hosts lna | Where-Object { $ask -notmatch [regex]::Escape($_) })
     & $add 'lna' 'Доступ порталов к программе на компьютере' $(if ($far) { $null } else { $true }) $(if ($far) { 'браузер спросит разрешения сам' } else { 'разрешён' }) $(if ($far) { 'На вопрос «Доступ к локальной сети» ответьте «Разрешить». Чтобы Edge и Chrome не спрашивали, программа разрешит это порталам политикой.' }) '' 'portal-lna'
 
@@ -426,11 +428,11 @@ $Tools = @{
     }
     'spool-clean' = {
         Step 'Очищаю очередь печати'
-        $more = @((Get-Service Spooler).DependentServices | Where-Object Status -eq 'Running'); Stop-Service Spooler -Force; Start-Sleep 1
-        $files = @(Get-ChildItem -LiteralPath (Get-SpoolFolder) -File -Force); $files | Remove-Item -Force -ErrorAction SilentlyContinue
+        $more = @((Get-Service Spooler).DependentServices | Where-Object Status -eq 'Running'); Stop-Service Spooler -Force
+        $files = @(Get-ChildItem -LiteralPath (Get-SpoolFolder) -File -Force); $rest = $files
+        foreach ($i in 1..10) { Get-Process printfilterpipelinesvc, PrintIsolationHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1; $rest | Remove-Item -Force -ErrorAction SilentlyContinue; $rest = @($rest | Where-Object { Test-Path -LiteralPath $_.FullName }); if (-not $rest) { break } }   # помощники службы живут дольше неё и держат файлы
         Start-Service Spooler; $more | Start-Service -ErrorAction SilentlyContinue
-        $rest = @($files | Where-Object { Test-Path -LiteralPath $_.FullName }).Count
-        Say $(if ($rest) { "Удалено файлов: $($files.Count - $rest), осталось ${rest}: их держит другая программа." } else { "Очередь пуста. Удалено заданий: $(@($files | Where-Object Extension -eq '.SPL').Count)." }); Send @{ Data = Get-Print }
+        Say $(if ($rest) { "Удалено файлов: $($files.Count - $rest.Count), осталось $($rest.Count): их держит другая программа." } else { "Очередь пуста. Удалено заданий: $(@($files | Where-Object Extension -eq '.SPL').Count)." }); Send @{ Data = Get-Print }
     }
     'spool-rights' = {   # Everyone: дать группе «Все» полные права или забрать их
         $dir = Get-SpoolFolder
@@ -507,29 +509,32 @@ $Tools += @{
     }
     'disk-usage' = {
         Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.IO;
+using System; using System.Collections.Generic; using System.Globalization; using System.IO; using System.Security; using System.Threading; using System.Threading.Tasks;
 public class Tree {
     public string Path; public long Size; public List<Tree> Inside = new List<Tree>();
-    public static List<FileInfo> Big = new List<FileInfo>();
+    public static List<FileInfo> Big = new List<FileInfo>(); public static long All, Seen, Last;   // All — занято на диске: по нему видно, сколько осталось
     public static Tree Walk(DirectoryInfo dir, int depth) {
-        var t = new Tree { Path = dir.FullName };
+        var t = new Tree { Path = dir.FullName }; var inside = new List<DirectoryInfo>();
         try {
             foreach (var e in dir.EnumerateFileSystemInfos()) {
                 var f = e as FileInfo;
-                if (f != null) { try { t.Size += f.Length; if (f.Length > 500L << 20) Big.Add(f); } catch (IOException) { } continue; }
-                if ((e.Attributes & FileAttributes.ReparsePoint) != 0) continue;   // ссылка на другую папку: её размер посчитан там
-                var x = Walk((DirectoryInfo)e, depth + 1); t.Size += x.Size; if (depth < 4) t.Inside.Add(x);
+                if (f == null) { if ((e.Attributes & FileAttributes.ReparsePoint) == 0) inside.Add((DirectoryInfo)e); continue; }   // ссылка на другую папку: её размер посчитан там
+                try { t.Size += f.Length; if (f.Length > 500L << 20) lock (Big) Big.Add(f); } catch (IOException) { }
             }
-        } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
+        } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (SecurityException) { }
+        var now = Math.Min(99, 100 * Interlocked.Add(ref Seen, t.Size) / Math.Max(1, All));
+        if (now > Last) lock (Big) if (now > Last) { Last = now; Console.WriteLine("{\"Part\":" + (now / 100.0).ToString(CultureInfo.InvariantCulture) + "}"); }
+        Action<DirectoryInfo> go = d => { var x = Walk(d, depth + 1); lock (t) { t.Size += x.Size; if (depth < 4) t.Inside.Add(x); } };
+        if (depth < 2) Parallel.ForEach(inside, new ParallelOptions { MaxDegreeOfParallelism = 4 }, go); else inside.ForEach(go);
         t.Inside.Sort((a, b) => b.Size.CompareTo(a.Size)); return t;
     }
 }
 '@
-        function Show($Node, [int]$Depth, [long]$Least) { foreach ($x in $Node.Inside | Where-Object Size -ge $Least | Select-Object -First 8) { Say "$('    ' * $Depth)$(Format-Size $x.Size)  $($x.Path)"; Show $x ($Depth + 1) ([math]::Max($Least, $x.Size / 5)) } }
+        function Show($Node, [int]$Depth, [long]$Least) { foreach ($x in $Node.Inside | Where-Object Size -ge $Least | Select-Object -First 8) { Say "$('    ' * $Depth)$(Format-Size $x.Size)  $($x.Path)"; Show $x ($Depth + 1) ([math]::Max([double]$Least, $x.Size / 5)) } }
         foreach ($d in [IO.DriveInfo]::GetDrives() | Where-Object { "$($_.DriveType)" -eq 'Fixed' -and $_.IsReady }) {
-            Step "Считаю папки на диске $($d.Name)"; [Tree]::Big.Clear()
+            Step "Считаю папки на диске $($d.Name.TrimEnd('\')), на большом сервере это несколько минут"; [Tree]::Big.Clear(); [Tree]::Seen = [Tree]::Last = 0; [Tree]::All = $d.TotalSize - $d.TotalFreeSpace
             $t = [Tree]::Walk($d.RootDirectory, 0); Say "Диск $($d.Name) занято $(Format-Size ($d.TotalSize - $d.TotalFreeSpace)) из $(Format-Size $d.TotalSize), свободно $(Format-Size $d.TotalFreeSpace)"
-            Show $t 1 ([math]::Max(100MB, $t.Size / 50))
+            Show $t 1 ([math]::Max([double]100MB, $t.Size / 50))
             $big = @([Tree]::Big | Sort-Object Length -Descending | Select-Object -First 8); if ($big) { Say 'Самые большие файлы:'; foreach ($f in $big) { Say "    $(Format-Size $f.Length)  $($f.FullName)" } }
         }
     }
@@ -543,8 +548,9 @@ public class Tree {
             Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue
             & $drop 'Скачанные установщики обновлений' @(Get-ChildItem "$env:windir\SoftwareDistribution\Download" -Recurse -File -Force -ErrorAction SilentlyContinue)
         }
-        try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop } catch { }
-        Step 'Убираю замещённые компоненты Windows, это несколько минут'; $null = Invoke-Program dism.exe '/online /cleanup-image /startcomponentcleanup' -Quiet
+        try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop *> $null } catch { }
+        Step 'Убираю замещённые компоненты Windows, это несколько минут'; $code = Invoke-Program dism.exe '/online /cleanup-image /startcomponentcleanup' -Quiet
+        if ($code -notin 0, 3010) { Say "Замещённые компоненты Windows остались: $(if (Test-Restart) { 'сначала перезагрузите компьютер' } else { Get-Code $code })" }
         $after = & $free; Say "Освободилось $(Format-Size ([math]::Max(0, $after - $before))), теперь свободно $(Format-Size $after)."
         $bin = Get-PathSize "$env:SystemDrive\`$Recycle.Bin"; if ($bin -gt 100MB) { Say "В корзинах пользователей ещё $(Format-Size $bin): их программа не трогает." }
     }

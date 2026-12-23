@@ -142,7 +142,7 @@ Part 'Печать' {
     Want 'служба, принтеры и связь с ними' ($text -notmatch 'object' -and $text -match 'Работает' -and $text -match '(?s)Архив.*не отвечает' -and $text -match 'Склад' -and $text -match 'Лишние драйверы: \d+') $text
     Click 'rights-all'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Shot '14-ask'; Click 'no'; Start-Sleep 1; Want 'отказ ничего не меняет' (-not (Test-Part 'ask') -and (Read-Page) -match 'права обычные')
     Click 'rights-all'; Click 'yes'; $null = Wait-For 'права для всех' { Test-Part 'rights-back' } 60; Want 'полные права для всех' ((Read-Page) -match 'полные права есть у всех' -and "$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -match 'FA;;;WD') (Read-Page)
-    Click 'rights-back'; $null = Wait-For 'обычные права' { Test-Part 'rights-all' } 60; Want 'обычные права вернулись' ("$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -notmatch ';;;WD')
+    Click 'rights-back'; Click 'yes'; $null = Wait-For 'обычные права' { Test-Part 'rights-all' } 60; Want 'обычные права вернулись' ("$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -notmatch ';;;WD')
     Click 'printers-drop'; Start-Sleep 1; Want 'без галочек ничего не удаляется' (-not (Test-Part 'ask'))
     Invoke-Page "[].forEach.call(document.querySelectorAll('.pick input'), function (b) { b.checked = b.title === 'Склад' || b.title === 'Архив'; })"; Click 'printers-drop'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'
     $null = Wait-For 'итог удаления' { (Test-Part 'said') -and (Read-Page) -match 'далён принтер' } 60; $text = Read-Page; Shot '15-removed'
@@ -151,13 +151,13 @@ Part 'Печать' {
 Part 'Обновления' {
     Click 'tab-updates'; $null = Wait-For 'сверка с уязвимостями' { (Read-Page) -match 'Чем закрыть' } 90; $text = Read-Page; Shot '19-updates'
     Want 'сверка с уязвимостями' ($text -match 'Таблица уязвимостей от \d\d\.\d\d\.20\d\d' -and $text -match '(?m)^Windows' -and $text -match 'Закрытые: \d+' -and $text -notmatch 'Свежая таблица не скачалась|object|undefined|null') $text
-    Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Включить и найти|Найти снова' } 600; if ((Read-Page) -match 'Включить и найти') { Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Найти снова' } 600 }
+    Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Включить и найти|Найти снова' } 600; if (Test-Part 'enable') { Click 'enable'; Click 'yes'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Найти снова' } 600 }
     $text = Read-Page; Shot '20-offer'; Want 'что предлагает Windows' ($text -match 'Найти снова' -and $text -notmatch 'object|undefined') $text
 }
 Part 'Госпорталы' {
     Click 'tab-portals'; $null = Wait-For 'список порталов' { (Read-Page) -match 'Что проверено' } 120; $text = Read-Page; Shot '21-portals'
     Want 'порталы и настройки' ($text -match 'ЭСЧФ' -and $text -match 'Не хватает: Криптопровайдер Avest CSP' -and $text -match 'Режим Internet Explorer в Edge' -and $text -notmatch 'object|undefined') $text
-    Click 'portal-zone'; $null = Wait-For 'настройка узлов' { Test-Part 'said' } 120; $text = Read-Page; Want 'надёжные узлы настроены' ($text -match 'В надёжных узлах: vat\.gov\.by' -and $text -match '(?s)Надёжные узлы и ActiveX.{0,200}настроены') $text
+    Click 'portal-zone'; Click 'yes'; $null = Wait-For 'настройка узлов' { Test-Part 'said' } 120; $text = Read-Page; Want 'надёжные узлы настроены' ($text -match 'В надёжных узлах: vat\.gov\.by' -and $text -match '(?s)Надёжные узлы и ActiveX.{0,200}настроены') $text
 }
 Part 'Инструменты' {
     Click 'tab-tools'; $null = Wait-For 'список инструментов' { Test-Part 'tool-net-host' }; Shot '16-tools'; $text = Read-Page

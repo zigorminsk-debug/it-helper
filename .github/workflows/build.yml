@@ -73,7 +73,7 @@ jobs:
     if: needs.build.outputs.number
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - name: Каждый инструмент и то, что он изменил

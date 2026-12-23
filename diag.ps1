@@ -809,7 +809,8 @@ function Get-Exposure($T) {
 
     # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
     $name = if ($server) { "$($cv.ProductName)" -replace '^.*?(Windows Server \d{4}( R2)?).*$', '$1' } else { "Windows 1\d Version $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })" }
-    $files = Get-ChildItem "$env:windir\Microsoft.NET\Framework*\v4.0.30319\*" -Include 'System*.dll', 'webengine4.dll', 'clr*.dll', 'mscor*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -in 6, 7, 8) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } | Sort-Object | Select-Object -Last 1
+    $files = foreach ($f in 'Framework', 'Framework64', 'FrameworkArm64') { Get-ChildItem "$env:windir\Microsoft.NET\$f\v4.0.30319" -Filter *.dll -ErrorAction SilentlyContinue | Where-Object Name -match '^(System|webengine4|clr|mscor)' | ForEach-Object { $v = $_.VersionInfo; if ($v.FileMajorPart -eq 4 -and $v.FileMinorPart -in 6, 7, 8) { New-Object version $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart } } }
+    $files = $files | Sort-Object | Select-Object -Last 1
     $full = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release; $kind = if ($full -ge 533320) { '4.8.1' } elseif ($full -ge 528040) { '4.8' } else { '4.7.2' }
     $rows = @($T.Net | Where-Object { $_.P -match "^$name`$" -and ($_.N -eq $kind -or ($kind -eq '4.7.2' -and $_.N -match '4\.7')) -and $files -and $_.V -eq "$($files.Major).$($files.Minor)" } | Sort-Object U)
     if ($rows) { $r = $rows[-1]; $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $r.K; Day = $r.D; Open = $files.Build -lt $r.U; Cve = @($rows | Where-Object { $files.Build -lt $_.U } | ForEach-Object C | Select-Object -Unique) } }

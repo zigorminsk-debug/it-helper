@@ -186,6 +186,13 @@ function Invoke-CimMethod { param($InputObject, $MethodName) if ($MethodName -eq
 function w32tm { if ("$args" -match 'source') { 'Local CMOS Clock' } else { '12:00:00, +412.1234567s' } }
 function powershell.exe { 'False' }
 function Get-SmbShare { }
+function Get-Table { [pscustomobject]@{ Fresh = $false; Why = 'Нет связи.'; T = [pscustomobject]@{ Date = '2026-12-01'; Cve = [pscustomobject]@{ 'CVE-2026-2' = [pscustomobject]@{ D = '2026-11-10'; T = '.NET Framework: удалённый запуск кода' } } } } }
+function Get-Exposure {   # открыто всё, что бывает
+    [pscustomobject]@{ System = '26100.1'; Known = $true; Last = [pscustomobject]@{ Kb = 'KB5143580'; Build = '26100.34034'; Day = '2026-12-10'; Odd = $true; Have = $false }; Cve = @([pscustomobject]@{ Id = 'CVE-2026-1'; Name = 'Windows HTTP.sys: утечка данных'; Score = '7.5'; Day = '2026-12-10'; Open = $true; By = 'KB5143580'; Odd = $true; Note = '' })
+        Net = [pscustomobject]@{ Name = '.NET Framework 4.8.1'; Have = '4.8.1'; Need = '4.8.9366'; Kb = 'KB5137282'; Day = '2026-12-08'; Open = $true; Cve = @('CVE-2026-2') }; Exchange = [pscustomobject]@{ Have = '15.2.1'; Kb = 'KB5094139'; Day = '2026-05-14'; Open = $true; Cve = @('CVE-2026-3'); Bare = @('CVE-2026-4'); Guard = $false }
+        SharePoint = [pscustomobject]@{ Have = '16.0.1'; Need = '16.0.2'; Kb = 'KB5002894, KB5002896'; Day = '2026-08-11'; Open = $true; Cve = @('CVE-2026-5') }; Office = [pscustomobject]@{ Name = 'Office Current'; Have = '1.1'; Last = '2.2'; Since = '2026-01-01' }
+        Apps = @([pscustomobject]@{ Name = 'WinRAR'; Have = '7.1'; Need = '7.13'; Cve = 'CVE-2025-8088'; Url = 'https://www.rarlab.com/'; Open = $true; New = @() }, [pscustomobject]@{ Name = '7-Zip'; Have = '26.06'; Need = '24.09'; Cve = 'CVE-2025-0411'; Url = 'https://www.7-zip.org/'; Open = $false; New = @('CVE-2026-6') }) }
+}
 function Get-VirtualDisk {   # состояния из документации Storage Spaces
     [pscustomobject]@{ FriendlyName = 'Volume2'; HealthStatus = 'Warning'; OperationalStatus = 'Degraded', 'Incomplete'; DetachedReason = 'None' }
     [pscustomobject]@{ FriendlyName = 'Volume1'; HealthStatus = 'Unknown'; OperationalStatus = 'Detached'; DetachedReason = 'Majority Disks Unhealthy' }
@@ -224,7 +231,7 @@ $raid = @(Read-Raid -Tool утилита ((Get-Content "$bin\storcli64.txt") + (
 Want 'разбор storcli и ssacli' ((($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join "`n") -eq (@('ok том 0/0, RAID1, 1.745 TB: Optl', 'crit том 1/1, RAID5, 5.236 TB: Dgrd, работает без одного из дисков', 'warn том 2/2, RAID1, 1.745 TB: Dgrd, идёт перестройка', 'crit диск /c0/e252/s3, 3.637 TB: Offln, отключён',
     'warn диск /c0/e252/s4, 1.745 TB: Rbld, идёт перестройка', 'cache батарея CVPM02: Failed', 'warn диск /c0/e252/s0 предсказывает свой отказ', 'ok том 1 (931.5 GB, RAID 1, OK)', 'ok диск 1I:1:1 (port 1I:box 1:bay 1, SATA HDD, 1 TB, OK)', 'warn диск 1I:1:2 (port 1I:box 1:bay 2, SATA HDD, 1 TB, Predictive Failure)', 'ok диск 1I:1:3 (port 1I:box 1:bay 3, SATA HDD, 1 TB, OK, spare)', 'cache Cache Status: Temporarily Disabled',
     'led утилита /c0/e252/s3 start locate', 'led утилита /c0/e252/s0 start locate', 'led утилита ctrl slot=3 pd 1I:1:2 modify led=on') -join "`n")) (($raid | ForEach-Object { "$($_.Level) $($_.Text)" }) -join '; ')
-$member = 'cpu', 'slow-disk', 'disk', 'raid', 'raid-cache', 'dns', 'net-profile', 'time', 'trust'; $role = 3
+$member = 'cpu', 'slow-disk', 'disk', 'raid', 'raid-cache', 'dns', 'net-profile', 'time', 'trust', 'cve', 'cve-net', 'cve-exchange', 'cve-sharepoint', 'cve-guard', 'cve-app', 'cve-new', 'cve-office'; $role = 3
 $say = @('nltest /dsgetdc:corp.local /force', '\\corp.local\SYSVOL', 'nslookup portal.corp.local 10.0.0.1', 'nslookup portal.corp.local 8.8.8.8', "sc.exe failure diagtest reset= 86400 actions= restart/60000", "Start-WebAppPool -Name 'Сайт 1С'", 'chkdsk E: /scan',
     'vssadmin resize shadowstorage /for=F: /on=F: /maxsize=20%', 'setspn -Q cifs/fs1.corp.local', 'net use \\NAS\ПАПКА /user:NAS\ПОЛЬЗОВАТЕЛЬ', "BACKUP DATABASE [Buh] TO DISK = 'Buh.bak' WITH CHECKSUM; RESTORE VERIFYONLY FROM DISK = 'Buh.bak'",
     "DECLARE @db sysname = (SELECT DB_NAME(database_id) FROM sys.master_files WHERE physical_name = 'D:\Bases\Торговля 11.mdf'); DBCC CHECKDB (@db) WITH NO_INFOMSGS", 'storcli64 /c0/e252/s3 start locate', 'storcli64 /c0/e252/s0 start locate')
@@ -241,10 +248,11 @@ foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member; sa
     foreach ($c in $case.say) { Want "$($case.name): команда $c" ($commands -contains $c) "$(($commands | Where-Object { $_ -like "$(($c -split ' ')[0])*" }) -join ' / ')" }
     $empty = @($commands | Where-Object { ($_ -replace 'ПАПКА|ПОЛЬЗОВАТЕЛЬ|УЧЁТКА|КЛЮЧ|\\\\СЕРВЕР\\C\$') -cmatch '[А-ЯЁ]{3,}' } | Select-Object -Unique)   # этого программа знать не может
     Want "$($case.name): в командах нет слов вместо известных имён" (-not $empty) ($empty -join ' / ')
+    Want "$($case.name): старая таблица уязвимостей названа" (@($m.Skipped) -match 'таблица от 01\.12\.2026.*Нет связи') ($m.Skipped -join ' / ')
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
     Show ($m.Findings | Where-Object { $_.Key -in $case.keys })
 }
-'Get-Events', 'Get-CimInstance', 'Invoke-CimMethod', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Get-VirtualDisk', 'Measure-Load' | ForEach-Object { Remove-Item "function:$_" }
+'Get-Events', 'Get-CimInstance', 'Invoke-CimMethod', 'Resolve-DnsName', 'w32tm', 'powershell.exe', 'Get-SmbShare', 'Get-VirtualDisk', 'Measure-Load', 'Get-Table', 'Get-Exposure' | ForEach-Object { Remove-Item "function:$_" }
 
 '── Запуск разными способами'
 $run = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $diag, '-Seconds', 2, '-Days', 1
