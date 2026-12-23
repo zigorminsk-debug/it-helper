@@ -13,4 +13,8 @@ def mend(m):
     try: old.wait(180)
     except subprocess.TimeoutExpired: photo(m, f'{m.name}-off'); old.kill(); old.wait()
     print(m.name, 'выключилась, запускаю снова'); m.start()
-for n in 'windows-10-setup', 'server-2022-ru-setup': threading.Thread(target=lambda n=n: guard(lambda: mend(vm.Machine.all[n])) if not vm.Machine.all[n].hello.is_set() else None, daemon=True).start()
+def guard(do):
+    try: do()
+    except BaseException: print(traceback.format_exc())
+for n in 'windows-10-setup', 'server-2022-ru-setup':
+    if not vm.Machine.all[n].hello.is_set(): threading.Thread(target=lambda n=n: guard(lambda: mend(vm.Machine.all[n])), daemon=True).start()
