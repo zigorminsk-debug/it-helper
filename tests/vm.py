@@ -4,7 +4,7 @@
 Ставит Windows с пробного образа Microsoft без участия человека, снимает с неё чистые копии и в каждой запускает задание.
 Внутри машины задания выполняет vm.ps1: берёт их отсюда по HTTP и отдаёт всё, что они напечатали.
 Нужны KVM, qemu-system-x86, qemu-utils, genisoimage, 40 ГБ на диске, а для домена ещё sudo и dnsmasq-base."""
-import getpass, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time
+import getpass, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time, traceback
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(os.environ.get('VM_DIR', '/mnt/vm'))
@@ -195,4 +195,5 @@ def copy(base, name):
 
 def serve():
     server = http.server.ThreadingHTTPServer(('0.0.0.0', 8000), Answers)
+    server.handle_error = lambda *args: None if isinstance(sys.exc_info()[1], ConnectionError) else traceback.print_exc()   # машина выключилась, не договорив
     threading.Thread(target=server.serve_forever, daemon=True).start()

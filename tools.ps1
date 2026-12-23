@@ -305,7 +305,7 @@ function Get-Portals {
 $Tools = @{
     'updates' = {
         Step 'Скачиваю таблицу уязвимостей с сайта Microsoft'; $t = Get-Table; Step 'Сверяю с этим компьютером'; $x = Get-Exposure $t.T; $os = Get-CimInstance Win32_OperatingSystem
-        Send @{ Data = [ordered]@{ System = "$($os.Caption) $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion)".Trim(); Fresh = $t.Fresh; Why = $t.Why; Open = $x; Restart = Test-Restart
+        Send @{ Data = [ordered]@{ System = "$($os.Caption) $($cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId })".Trim(); Fresh = $t.Fresh; Why = $t.Why; Open = $x; Restart = Test-Restart
             Wsus = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue).WUServer)" } }
     }
     'updates-find' = {   # From — см. Find-Updates, Enable — включить отключённую службу

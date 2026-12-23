@@ -925,7 +925,7 @@ function Get-Exposure($T) {
     $end = Get-Support
     if ($end -and $last -and $last.D -gt $end.end) {   # заплатка вышла уже после конца поддержки: без продления ESU Windows её не примет
         $free = @($line | Where-Object D -le $end.end)[-1]; if (-not $free -and $end.last) { $free = [pscustomobject]@{ K = $end.last; U = [int]$end.rev; D = $end.end } }   # последнее обновление, которое получали все
-        $late = if ($free -and $rev -lt $free.U) { [ordered]@{ Kb = $free.K; Build = "$base.$($free.U)"; Day = $free.D } }
+        $late = if ($free -and $rev -lt $free.U) { [ordered]@{ Kb = $free.K; Build = "$base.$($free.U)"; Day = $free.D } } else { $null }   # без else пустота ушла бы в JSON как {}
         if ($base -eq 19045 -and (Test-Esu)) { if ($late) { $out.Last.Before = $late.Kb } }   # заплатки с продлением требуют обновления от июля 2025 или новее
         else { $out.End = [ordered]@{ Day = $end.end; Paid = [bool]$end.esu -or $base -lt 22000; Free = $late } }
     }
@@ -938,7 +938,7 @@ function Get-Exposure($T) {
     $rows = @($T.Net | Where-Object { $_.P -match "^$name`$" -and $kind -in ($_.N -split '/') -and $files -and [version]"$($_.V).0" -ge [version]"$($files.Major).$($files.Minor).0" } | Sort-Object U)
     if ($rows) {   # у Server 2016 с .NET до 4.7.2 исправление лежит в самом накопительном обновлении Windows: тогда нужно последнее из них
         $r = $rows[-1]; $late = @($rows | Where-Object { $files -lt [version]"$($_.V).$($_.U)" })
-        $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $(if ($r.K -in $mine.K) { $last.K } else { $r.K }); Day = $r.D; Open = [bool]$late; Cve = @($late | ForEach-Object C | Select-Object -Unique) }
+        $out.Net = [ordered]@{ Name = ".NET Framework $kind"; Have = "$files"; Need = "$($r.V).$($r.U)"; Kb = $(if ($r.K -in $mine.K) { $last.K } else { $r.K }); Day = $(if ($r.K -in $mine.K) { $last.D } else { $r.D }); Open = [bool]$late; Cve = @($late | ForEach-Object C | Select-Object -Unique) }
     }
 
     $ex = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\Setup' -ErrorAction SilentlyContinue
@@ -1550,7 +1550,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($n.Open) {
             Found @{ key = 'cve-net'; level = $(if ($web) { 'crit' } else { 'warn' }); title = "$($n.Name): не закрыта уязвимость, которой уже пользуются"; url = "https://www.catalog.update.microsoft.com/Search.aspx?q=$($n.Kb)"
                 seen = @("Версия файлов $($n.Have), безопасна с $($n.Need)") + @($n.Cve | ForEach-Object { "$_ от $(Day $t.T.Cve.$_.D), $($t.T.Cve.$_.T)" }) + $(if (-not $web) { 'IIS здесь не установлен' })
-                why = 'Обновление .NET Framework ставится отдельно: накопительное обновление Windows его не содержит. Опаснее всего это для сайтов на ASP.NET.'; fix = @("Поставьте $($n.Kb) от $(Day $n.Day): Параметры → Центр обновления Windows.") + @(& $get $n.Kb) + $boot }
+                why = "$(if ($n.Kb -eq $x.Last.Kb) { 'Исправление лежит в том же накопительном обновлении Windows.' } else { 'Обновление .NET Framework ставится отдельно: накопительное обновление Windows его не содержит.' }) Опаснее всего это для сайтов на ASP.NET."; fix = @("Поставьте $($n.Kb) от $(Day $n.Day): Параметры → Центр обновления Windows.") + @(& $get $n.Kb) + $boot }
         }
         $n = $x.Exchange
         if ($n.Open) {
@@ -1938,7 +1938,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         'Домен' = $(if ($domain) { $domain } else { "рабочая группа $($cs.Workgroup)" }); 'Пользователь' = $cs.UserName; 'Работает без перезагрузки' = "$([math]::Floor($up.TotalDays)) дн. $($up.Hours) ч"; 'Последнее выключение по команде' = $by
     }
     [pscustomobject]@{
-        Host = $env:COMPUTERNAME; OS = "$($os.Caption -replace '^(Microsoft|Майкрософт)\s+') $($cv.DisplayVersion) (сборка $($os.BuildNumber).$($cv.UBR))"
+        Host = $env:COMPUTERNAME; OS = "$($os.Caption -replace '^(Microsoft|Майкрософт)\s+') $(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId }) (сборка $($os.BuildNumber).$($cv.UBR))"
         When = '{0:dd.MM.yyyy HH:mm}' -f $now; Took = [math]::Round(((Get-Date) - $now).TotalSeconds)
         Facts = @($facts.Keys | Where-Object { "$($facts[$_])".Trim() } | ForEach-Object { [pscustomobject]@{ Name = $_; Value = "$($facts[$_])".Trim() } })
         Findings = $list
