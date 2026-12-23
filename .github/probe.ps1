@@ -1,17 +1,19 @@
-﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'
-'--- DISM: что остаётся во временной папке после остановки'
-foreach ($wait in 3, 8, 20) {
-    $dir = "$env:RUNNER_TEMP\it-csl-helper-$wait"; $null = New-Item $dir -ItemType Directory -Force; $env:TEMP = $env:TMP = $dir
-    $p = Start-Process dism.exe '/online /cleanup-image /restorehealth' -PassThru -WindowStyle Hidden; Start-Sleep $wait
-    "== через $wait с: DismHost $((Get-CimInstance Win32_Process -Filter "Name='DismHost.exe'" | ForEach-Object { "$($_.ProcessId) от $($_.ParentProcessId) $($_.ExecutablePath)" }) -join '; ')"
-    $all = @(Get-ChildItem $dir -Recurse -Force); "   файлов: $($all.Count), виды: $(($all | Group-Object Attributes | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join '; ')"
-    $all | Where-Object { "$($_.Attributes)" -match 'ReadOnly' } | Select-Object -First 5 | ForEach-Object { "   только чтение: $($_.FullName)" }
-    if (-not $p.HasExited) { $p.Kill() }; $clock = [Diagnostics.Stopwatch]::StartNew(); $said = ''
-    Start-Sleep -Milliseconds 300; "   после остановки: $((Get-Process DismHost -EA 0 | ForEach-Object Path) -join '; ')"
-    Get-Process DismHost -EA 0 | Where-Object Path -like "$dir*" | Stop-Process -Force
-    foreach ($i in 1..240) {
-        try { [IO.Directory]::Delete($dir, $true); "   удалена через $([math]::Round($clock.Elapsed.TotalSeconds, 1)) с"; break }
-        catch { $m = "$($_.Exception.InnerException.GetType().Name): $($_.Exception.InnerException.Message)"; if ($m -ne $said) { $said = $m; "   $([math]::Round($clock.Elapsed.TotalSeconds, 1)) с: $m" }; Start-Sleep -Milliseconds 250 }
-    }
-    if (Test-Path $dir) { "   ОСТАЛАСЬ: $((Get-ChildItem $dir -Recurse -Force | Select-Object -First 8 | ForEach-Object { "$($_.FullName) $($_.Attributes)" }) -join '; ')" }
+﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $root = "$PSScriptRoot\.."
+powershell -NoProfile -ExecutionPolicy Bypass -File "$root\build.ps1" -Number 4
+# Снимки для README: сервер сломан нарочно
+$t = [IO.File]::ReadAllText("$root\tests\test.ps1"); $i = $t.IndexOf('Set-Content "$env:TEMP\dp.txt" "create vdisk'); $j = $t.IndexOf('} catch { "        Storage Spaces:', $i); $j = $t.IndexOf("`n", $j)
+$ErrorActionPreference = 'Stop'; $isPC = $false; . ([scriptblock]::Create($t.Substring($i, $j - $i))); $ErrorActionPreference = 'Continue'
+Get-VirtualDisk | Format-Table FriendlyName, HealthStatus, OperationalStatus | Out-String
+$cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; Set-ItemProperty $cv UBR 32690 -Type DWord
+$x = 'C:\Windows\System32\drivers\etc\hosts'; Add-Content $x "`r`n10.0.0.5 portal.corp.local"
+$a = [IO.File]::ReadAllText("$root\tests\app.ps1"); $i = $a.IndexOf("'── Подготовка'")
+$param = @{ Exe = "$root\dist\it-csl-helper.exe"; Shots = "$env:RUNNER_TEMP\shots" }
+. ([scriptblock]::Create($a.Substring(0, $i).Replace('trap {', 'if ($false) {').Replace('$PSScriptRoot\..', $root))) @param
+$null = sc.exe create diagtest binPath= C:\none.exe start= auto DisplayName= 'Учёт рабочего времени'
+$ErrorActionPreference = 'Continue'
+Part 'Снимки' {
+    Click 'local'; $text = Wait-Result; Shot 'readme-1-result'; $text
+    Click 'tab-updates'; $null = Wait-For 'сверка' { (Read-Page) -match 'Чем закрыть' } 90; Shot 'readme-2-updates'; Read-Page
+    Click 'tab-print'; $null = Wait-For 'страница печати' { Test-Part 'printers-drop' } 90; Shot 'readme-3-print'
+    Click 'tab-portals'; $null = Wait-For 'порталы' { (Read-Page) -match 'Что проверено' } 120; Shot 'readme-4-portals'
 }
