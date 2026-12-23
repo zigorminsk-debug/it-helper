@@ -59,6 +59,21 @@ vm.Answers.do_GET = get
 def fresh(m): m.run("$ErrorActionPreference = 'Stop'; (New-Object Net.WebClient).DownloadFile('http://10.0.2.2:8000/repo.zip', 'C:\\vm\\repo.zip'); $ProgressPreference = 'SilentlyContinue'; Expand-Archive C:\\vm\\repo.zip C:\\it-helper -Force; 'файлы обновлены'", 5)
 def ps(name): return pathlib.Path(f'.github/probe/{name}.ps1').read_text(encoding='utf-8-sig')
 def script(name, *args): return f'powershell -NoProfile -ExecutionPolicy Bypass -File C:\\it-helper\\tests\\{name}.ps1 {" ".join(args)}; "код $LASTEXITCODE"; exit $LASTEXITCODE'
+def pictures(m):
+    for f in sorted(m.files.glob('*.png')):
+        if f.stem not in ('boot', 'photo') and f.stat().st_mtime > m.__dict__.get('shown', 0): picture(f, f'{m.name}-{f.stem}')
+    m.shown = time.time()
+def part(system, name, *steps, memory='4G'):
+    m = clone(system, name, memory=memory).start(); m.ready(20)
+    for text, minutes, *restart in steps: m.run(text, minutes, bool(restart)); pictures(m)
+    photo(m, f'{name}-end'); m.stop(); return m
+def together(*parts):
+    all = [threading.Thread(target=lambda p=p: guard(lambda: part(*p)), daemon=True) for p in parts]
+    for t in all: t.start(); time.sleep(20)
+    for t in all: t.join()
+def guard(do):
+    try: do()
+    except BaseException: print(traceback.format_exc())
 def clone(system, name, **more): return vm.Machine(name, vm.copy(vm.WORK / f'{system}.qcow2', name), **more)
 
 
