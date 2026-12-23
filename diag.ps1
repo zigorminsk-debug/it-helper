@@ -665,7 +665,7 @@ function Quote([string]$Name) {   # имя для команды: простое
 function Set-Names([string[]]$Text, [hashtable]$Names) {
     # Вписывает в команды настоящие имена вместо слов заглавными. Имён несколько — команда повторяется для каждого, имени нет — слово остаётся.
     # Имена приходят из журналов, а команду копируют и запускают. Имя со знаками, которые cmd примет за другую команду, не подставляем.
-    foreach ($word in $Names.Keys) {
+    foreach ($word in $Names.Keys | Sort-Object Length -Descending) {   # «DNS-СЕРВЕР» раньше, чем «СЕРВЕР»
         $all = @($Names[$word] | ForEach-Object { "$_".Trim(' \'.ToCharArray()) } | Where-Object { $_ -and $_ -notmatch '^-|[`"&|<>^%\p{C}]' } | Select-Object -Unique -First 5)
         if (-not $all) { continue }
         $Text = @(foreach ($t in $Text) {

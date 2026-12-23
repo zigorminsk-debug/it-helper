@@ -562,7 +562,7 @@ function patches(j) {
   if (x.Office) rows.push([[el('b', null, x.Office.Name), x.Office.Since ? state('warn', 'пропущены выпуски с ' + day(x.Office.Since)) : state('ok', 'обновлён')], x.Office.Have, x.Office.Last, x.Office.Since ? button('Обновить', function () { ask('Обновить Office?', 'Откроется окно его обновления. Word, Excel и Outlook оно попросит закрыть.', 'Обновить', function () { tool('office-update', null, 'Обновляю Office', patches); }); }, '', 'office-update') : null]);
   list(x.Apps).forEach(function (a) {
     if (a.Open || list(a.New).length) rows.push([[el('b', null, a.Name), a.Open ? state('crit', 'открыта ' + a.Cve) : state('warn', 'новая уязвимость ' + list(a.New).join(', '))], a.Have, a.Open ? a.Need : 'последней версии', link(a.Url, 'Сайт программы')]);
-    else fine.push(a.Name + ' ' + a.Have);
+    else fine.push(a.Name.indexOf(a.Have) < 0 ? a.Name + ' ' + a.Have : a.Name);
   });
 
   offers = offer && list(offer.List); pick = picker((offers || []).map(function (u) { return { name: u.Id, on: u.On }; }));
@@ -604,19 +604,24 @@ function portals(name, args, title) {
   tool(name || 'portals', args, title || 'Госпорталы: проверяю настройки', gates);
 }
 function gates(j) {
-  var d = j.data, by = {}, all, ready = 0;
+  var d = j.data, by = {}, all, common, ready = 0;
   tab = 'portals';
   if (!d) { show([button('Проверить снова', function () { portals(); }, 'act main', 'again')], [el('h1', null, 'Госпорталы'), weak('часть настроек Windows ей не покажет.'), said(j)]); return; }
   all = list(d.Checks); all.forEach(function (c) { by[c.Id] = c; });
-  function miss(p) { return list(p.Need).filter(function (n) { return by[n] && by[n].Ok === false; }).map(function (n) { return by[n].Name; }); }
+  function miss(p) { return list(p.Need).filter(function (n) { return by[n] && by[n].Ok === false && common.indexOf(n) < 0; }).map(function (n) { return by[n].Name; }); }
   function who(c) { var n = list(d.List).filter(function (p) { return list(p.Need).indexOf(c.Id) >= 0; }); return n.length === list(d.List).length ? 'Нужно всем порталам' : 'Для: ' + n.map(function (p) { return p.Name.split(',')[0]; }).join(', '); }
   function rank(c) { return c.Ok === false ? 0 : c.Ok === true ? 2 : 1; }
   all = all.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return rank(a.c) - rank(b.c) || a.i - b.i; }).map(function (x) { return x.c; });   // в Internet Explorer сортировка не хранит порядок равных
-  list(d.List).forEach(function (p) { if (!miss(p).length) ready++; });
+  common = all.filter(function (c) { return c.Ok === false && list(d.List).every(function (p) { return list(p.Need).indexOf(c.Id) >= 0; }); }).map(function (c) { return c.Id; });
+  if (!common.length) list(d.List).forEach(function (p) { if (!miss(p).length) ready++; });
   show([button('Проверить снова', function () { portals(); }, 'act', 'again')], [
     el('h1', null, 'Госпорталы'), el('p', { className: 'sub' }, 'Для пользователя ' + d.Who + '. Готовы к работе: ' + ready + ' из ' + list(d.List).length + '.'), weak('часть настроек Windows ей не покажет и не даст изменить.'), said(j),
     el('h2', null, 'Порталы'), el('p', { className: 'sub' }, 'Организации нужны не все. Смотрите те, с которыми работаете.'),
-    table(['Портал', 'Состояние'], list(d.List).map(function (p) { var m = miss(p); return [[link(p.Url, p.Name), p.Link ? null : el('div', { className: 'dot crit' }, 'не отвечает с этого компьютера')], m.length ? [el('span', { className: 'dot warn' }, 'Не хватает: '), m.join(', ')] : el('span', { className: 'dot ok' }, 'Готов')]; })),
+    common.length ? el('p', null, el('span', { className: 'dot warn' }, 'Не хватает всем: '), common.map(function (n) { return by[n].Name; }).join(', ') + '.') : null,
+    table(['Портал', common.length ? 'Чего ещё не хватает' : 'Состояние'], list(d.List).map(function (p) {
+      var m = miss(p);
+      return [[link(p.Url, p.Name), p.Link ? null : el('div', { className: 'dot crit' }, 'не отвечает с этого компьютера')], m.length ? el('span', { className: 'dot warn' }, m.join(', ')) : common.length ? el('span', { className: 'sub' }, 'больше ничего') : el('span', { className: 'dot ok' }, 'Готов')];
+    })),
     el('h2', null, 'Что проверено'),
     table(['Настройка', 'Сейчас', 'Что сделать'], all.map(function (c) {
       return [[el('b', null, c.Name), el('div', { className: 'sub' }, who(c))], el('span', { className: 'dot ' + (c.Ok === false ? 'warn' : c.Ok === true ? 'ok' : '') }, c.Text),

@@ -211,7 +211,7 @@ check_space() {
             [[ $path ]] && fix+=("$(size $(( mb * 2**20 ))) — \`$path\`: $hint.")
         done < <(printf '%s' "$big" | sort -rn | first 5)
         found "$level" space "Заканчивается место на $mnt" "Свободно $(size "$avail") из $(size "$total") ($pct%), устройство $dev, $type" 'Когда место кончится, остановятся базы и журналы, а службы перестанут запускаться.' 'https://docklab.legacies.ro/blog/linux-server-disk-full-what-to-delete' \
-            "${fix[@]}" "Найдите крупные папки: \`du -xh --max-depth=2 $mnt | sort -h | tail -20\`." 'Чистить нечего: расширьте том или перенесите данные.'
+            "${fix[@]}" "Найдите крупные папки: \`du -xh --max-depth=2 $(quoted "$mnt") | sort -h | tail -20\`." 'Чистить нечего: расширьте том или перенесите данные.'
     done < <(timeout 20 df -PlT -B1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x iso9660 -x efivarfs -x fuse.snapfuse 2>/dev/null | sed 1d)
 
     # Файл удалён, но программа держит его открытым: место занято, а du его не видит.
@@ -230,7 +230,7 @@ check_inodes() {
     while read -r dev total used free pct mnt; do
         pct=$(num "${pct%\%}"); (( pct >= 90 )) || continue
         found "$( (( pct >= 98 )) && echo crit || echo warn)" inodes "На $mnt заканчивается место под число файлов" "Занято $pct% inode, осталось $free" 'Место в гигабайтах есть, но новый файл не создаётся: «No space left on device». Обычно виноваты миллионы мелких файлов.' '' \
-            "Найдите папку: \`du --inodes -xS $mnt | sort -rn | head\`." 'Чаще всего это сессии PHP, очередь почты или кэш. Удаляйте так: `find ПАПКА -type f -mtime +7 -delete`.' 'Настройте чистку по расписанию.'
+            "Найдите папку: \`du --inodes -xS $(quoted "$mnt") | sort -rn | head\`." 'Чаще всего это сессии PHP, очередь почты или кэш. Удаляйте так: `find ПАПКА -type f -mtime +7 -delete`.' 'Настройте чистку по расписанию.'
     done < <(timeout 20 df -Pil -x tmpfs -x devtmpfs -x squashfs -x overlay -x iso9660 2>/dev/null | sed 1d)
 }
 
@@ -332,7 +332,7 @@ check_raid() {
             [[ $type == t* && $data ]] || continue
             any=1; (( ${data%.*} >= 85 || ${meta%.*} >= 85 )) || continue
             found "$( (( ${data%.*} >= 95 || ${meta%.*} >= 95 )) && echo crit || echo warn)" thin "Заканчивается место в тонком пуле $lv" "Данные заняты на $data%, метаданные на $meta%" 'Когда пул заполнится, запись остановится на всех томах и виртуальных машинах сразу, файловые системы повредятся.' 'https://man7.org/linux/man-pages/man7/lvmthin.7.html' \
-                'Удалите старые снимки и ненужные тома: `lvs`.' "Добавьте место: \`lvextend -L +50G $lv\`, метаданные: \`lvextend --poolmetadatasize +1G $lv\`." 'Верните свободное место внутри машин: `fstrim -av`, у дисков машин должен быть включён discard.'
+                'Удалите старые снимки и ненужные тома: `lvs`.' "Добавьте место: \`lvextend -L +50G $(quoted "$lv")\`, метаданные: \`lvextend --poolmetadatasize +1G $(quoted "$lv")\`." 'Верните свободное место внутри машин: `fstrim -av`, у дисков машин должен быть включён discard.'
         done < <(timeout 20 lvs --noheadings --separator ' ' -o lv_attr,lv_full_name,data_percent,metadata_percent 2>/dev/null)
     fi
     local tool hw=''; for tool in $RAID_TOOLS; do hw+=$(ask_raid "$tool" | parse_raid "$tool")$'\n'; done
@@ -359,14 +359,14 @@ check_mounts() {
         seen+="$dev "; name=$(readlink -f "$dev")
         printf '%s\n' "$KLOG" | grep -iE 'remounting filesystem read-only|shutting down filesystem|forced readonly' | grep -qF "${name##*/}" && err=crit || err=warn
         CAUSE=$([[ $err == crit ]] && echo 'disk disk-timeout') found $err fs "Раздел $mnt доступен только для чтения" "$dev, $type" 'Так ядро защищает данные, когда находит ошибку на диске. Базы и журналы на этот раздел не пишутся. Реже раздел подключили так вручную.' '' \
-            'Посмотрите причину: `journalctl -k | grep -iE "error|remount"`.' 'Проверьте диск (SMART) и сделайте копию данных.' "Проверьте файловую систему на отключённом томе: \`$([[ $type == xfs ]] && echo "xfs_repair $dev" || echo "fsck -f $dev")\`. Корневой раздел проверяйте с загрузочного диска." 'Не перемонтируйте на запись до проверки: повреждения вырастут.'
+            'Посмотрите причину: `journalctl -k | grep -iE "error|remount"`.' 'Проверьте диск (SMART) и сделайте копию данных.' "Проверьте файловую систему на отключённом томе: \`$([[ $type == xfs ]] && echo xfs_repair || echo 'fsck -f') $(quoted "$dev")\`. Корневой раздел проверяйте с загрузочного диска." 'Не перемонтируйте на запись до проверки: повреждения вырастут.'
     done < <(awk '{ for (i = 7; i < NF; i++) if ($i == "-") { print $(i + 2), $5, $(i + 1), $(i + 3); break } }' /proc/self/mountinfo)   # последнее поле — состояние самой файловой системы
     while read -r dev mnt type _; do
         [[ $type =~ ^(nfs4?|cifs|smb3)$ ]] || continue
         mnt=$(printf '%b' "$mnt"); stat -f "$mnt" >/dev/null 2>&1 & local pid=$! i=0; disown "$pid"   # иначе bash сообщит о его завершении
         while kill -0 "$pid" 2>/dev/null && (( i++ < 25 )); do sleep 0.2; done
         kill -9 "$pid" 2>/dev/null && found crit nfs "Сетевая папка $mnt не отвечает" "$dev, $type: нет ответа за 5 с" 'Каждый, кто обращается к папке, зависает: программы, df, ls и резервное копирование.' 'https://netopsiyon.com/en/nfs-mount-hangs-diagnosis-recovery-safe-unmount' \
-            "Проверьте сервер ${dev%%:*}: сеть, службу и диск на нём. Он вернётся, и программы продолжат сами." "Сервер не вернётся: \`umount -f $mnt\`, не помогло — \`umount -l $mnt\`. Незаписанные данные пропадут."
+            "Проверьте сервер ${dev%%:*}: сеть, службу и диск на нём. Он вернётся, и программы продолжат сами." "Сервер не вернётся: \`umount -f $(quoted "$mnt")\`, не помогло — \`umount -l $(quoted "$mnt")\`. Незаписанные данные пропадут."
     done < /proc/mounts
     if have findmnt; then
         err=$(findmnt --verify 2>/dev/null | awk '/^[^ ]/ { m = $0 } /\[E\]/ { sub(/^ *\[E\] */, ""); print m ": " $0 }' | first 4)
@@ -486,7 +486,7 @@ check_units() {
         if [[ $unit == *.mount ]]; then
             where=$(systemctl show -p Where "$unit"); where=${where#*=}
             CAUSE='fstab disk' found warn mount "Раздел $where не подключился" "$log" 'Раздел указан в настройках, но подключить его не удалось. Программы пишут в пустую папку на системном диске.' '' \
-                "Проверьте, на месте ли диск и тот ли у него UUID: \`lsblk -f\`, \`grep $where /etc/fstab\`." "Исправьте и подключите: \`systemctl daemon-reload && systemctl restart $q\`."
+                "Проверьте, на месте ли диск и тот ли у него UUID: \`lsblk -f\`, \`grep $(quoted "$where") /etc/fstab\`." "Исправьте и подключите: \`systemctl daemon-reload && systemctl restart $q\`."
             continue
         fi
         CAUSE=$(unit_cause "$result" "$code" "$log") found "$level" svc-down "Служба ${unit%.service} не работает" "$desc, итог: $result${code:+, код $code}"$'\n'"$log" 'Служба включена, но завершилась с ошибкой.' '' \

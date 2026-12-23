@@ -1,12 +1,17 @@
-﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $env:DIAG_TEST = 1; . "$PSScriptRoot\..\tools.ps1"; $ErrorActionPreference = 'Continue'; $null = New-Item "$env:RUNNER_TEMP\shots" -ItemType Directory -Force
-function Shot($n) { Add-Type -A System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; ([Drawing.Graphics]::FromImage($i)).CopyFromScreen(0, 0, 0, 0, $b.Size); $i.Save("$env:RUNNER_TEMP\shots\$n.png") }
-'--- .NET'; (Get-Exposure ((Get-Threats) | ConvertFrom-Json)).Net | ConvertTo-Json
-'--- режим IE'; $a = [pscustomobject]@{ On = $true }; & $Tools['portal-ie'] | Out-Null
-$x = [IO.File]::ReadAllText($SiteFile) -replace 'edo\.bcse\.by', 'example.com' -replace 'version="\d+"', 'version="77"'; [IO.File]::WriteAllText($SiteFile, $x)
-$e = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"; Get-Process msedge -EA 0 | Stop-Process -Force
-function Who { "    IE: $((Get-CimInstance Win32_Process | Where-Object Name -match 'iexplore|ielowutil' | ForEach-Object { "$($_.Name) $("$($_.CommandLine)".Substring(0, [math]::Min(200, "$($_.CommandLine)".Length)))" }) -join ' || ')" }
-Start-Process $e '--no-first-run', '--no-default-browser-check', '--start-maximized', 'edge://compat/enterprise'; Start-Sleep 25; Shot 'ie-1-list'; Who
-Start-Process $e 'https://example.com/'; Start-Sleep 12; Shot 'ie-2-page'; Who
-Start-Process $e 'edge://compat/iediagnostic'; Start-Sleep 10; Shot 'ie-3-diag'; Who
-Start-Process $e 'edge://policy'; Start-Sleep 8; Shot 'ie-4-policy'
-Get-Process msedge | Group-Object SessionId | ForEach-Object { "Edge: сеанс $($_.Name), процессов $($_.Count)" }; "$(whoami /groups | Select-String 'Mandatory Label')"
+﻿[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Continue'
+'--- DISM: что остаётся во временной папке после остановки'
+foreach ($wait in 3, 8, 20) {
+    $dir = "$env:RUNNER_TEMP\it-csl-helper-$wait"; $null = New-Item $dir -ItemType Directory -Force; $env:TEMP = $env:TMP = $dir
+    $p = Start-Process dism.exe '/online /cleanup-image /restorehealth' -PassThru -WindowStyle Hidden; Start-Sleep $wait
+    "== через $wait с: DismHost $((Get-CimInstance Win32_Process -Filter "Name='DismHost.exe'" | ForEach-Object { "$($_.ProcessId) от $($_.ParentProcessId) $($_.ExecutablePath)" }) -join '; ')"
+    $all = @(Get-ChildItem $dir -Recurse -Force); "   файлов: $($all.Count), виды: $(($all | Group-Object Attributes | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join '; ')"
+    $all | Where-Object { "$($_.Attributes)" -match 'ReadOnly' } | Select-Object -First 5 | ForEach-Object { "   только чтение: $($_.FullName)" }
+    if (-not $p.HasExited) { $p.Kill() }; $clock = [Diagnostics.Stopwatch]::StartNew(); $said = ''
+    Start-Sleep -Milliseconds 300; "   после остановки: $((Get-Process DismHost -EA 0 | ForEach-Object Path) -join '; ')"
+    Get-Process DismHost -EA 0 | Where-Object Path -like "$dir*" | Stop-Process -Force
+    foreach ($i in 1..240) {
+        try { [IO.Directory]::Delete($dir, $true); "   удалена через $([math]::Round($clock.Elapsed.TotalSeconds, 1)) с"; break }
+        catch { $m = "$($_.Exception.InnerException.GetType().Name): $($_.Exception.InnerException.Message)"; if ($m -ne $said) { $said = $m; "   $([math]::Round($clock.Elapsed.TotalSeconds, 1)) с: $m" }; Start-Sleep -Milliseconds 250 }
+    }
+    if (Test-Path $dir) { "   ОСТАЛАСЬ: $((Get-ChildItem $dir -Recurse -Force | Select-Object -First 8 | ForEach-Object { "$($_.FullName) $($_.Attributes)" }) -join '; ')" }
+}

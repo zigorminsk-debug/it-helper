@@ -156,7 +156,7 @@ Part 'Обновления' {
 }
 Part 'Госпорталы' {
     Click 'tab-portals'; $null = Wait-For 'список порталов' { (Read-Page) -match 'Что проверено' } 120; $text = Read-Page; Shot '21-portals'
-    Want 'порталы и настройки' ($text -match 'ЭСЧФ' -and $text -match 'Не хватает: Криптопровайдер Avest CSP' -and $text -match 'Режим Internet Explorer в Edge' -and $text -notmatch 'object|undefined') $text
+    Want 'порталы и настройки' ($text -match 'ЭСЧФ' -and $text -match 'Не хватает всем: Криптопровайдер Avest CSP' -and $text -match 'Режим Internet Explorer в Edge' -and $text -notmatch 'object|undefined') $text
     Click 'portal-zone'; Click 'yes'; $null = Wait-For 'настройка узлов' { Test-Part 'said' } 120; $text = Read-Page; Want 'надёжные узлы настроены' ($text -match 'В надёжных узлах: vat\.gov\.by' -and $text -match '(?s)Надёжные узлы и ActiveX.{0,200}настроены') $text
 }
 Part 'Инструменты' {
