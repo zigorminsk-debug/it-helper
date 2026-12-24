@@ -18,7 +18,7 @@ WINDOWS = {   # образ, язык, какая редакция в образ�
     'windows-10': ('https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso', 'en-US', 1, 'Administrator'),
 }
 START = time.time()
-ITSELF = 'dc-make', 'pc-join', 'pc-ivan', 'rds-add', 'net-reset'   # эти части перезагружают машину сами
+ITSELF = 'dc-make', 'dc2-make', 'pc-join', 'pc-ivan', 'rds-add', 'net-reset'   # эти части перезагружают машину сами
 KEYS = {' ': 'spc', '\n': 'ret', '\t': 'tab', '-': 'minus', '.': 'dot', '\\': 'backslash'}
 failed = []
 
@@ -277,9 +277,9 @@ def single(system):
 
 
 def domain():
-    """Контроллер домена и компьютер в нём. Поломки настоящие, а чинят их команды из отчёта."""
+    """Два контроллера домена и компьютер в нём. Поломки настоящие, а чинят их команды из отчёта."""
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        list(pool.map(lambda p: prepare(*p), [('server-2022-ru', 'DC1'), ('windows-10', 'PC1')]))
+        list(pool.map(lambda p: prepare(*p), [('server-2022-ru', 'DC1'), ('windows-10', 'PC1'), ('server-2019-ru', 'DC2')]))   # у копии с диска DC1 был бы тот же SID, и домен её не принял бы
     dc = Machine('dc', copy(WORK / 'server-2022-ru.qcow2', 'dc'), lan=True).start()
     dc.ready(20)
     for step in 'dc-make', 'dc-fresh', 'dc-helpdesk':
@@ -295,6 +295,11 @@ def domain():
     pc.do('domain', 'ivan-see')
     pc.shot('end')
     pc.stop()
+    dc2 = Machine('dc2', copy(WORK / 'server-2019-ru.qcow2', 'dc2'), lan=True).start()
+    dc2.ready(20)
+    for m, step in (dc2, 'dc2-make'), (dc2, 'dc2-fresh'), (dc, 'dc-cut'), (dc2, 'dc2-cut'), (dc, 'dc-uncut'), (dc2, 'dc2-heal'):
+        m.do('domain', step)
+    dc2.stop()
     dc.stop()
 
 

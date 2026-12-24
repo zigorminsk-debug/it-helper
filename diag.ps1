@@ -27,7 +27,7 @@
 .EXAMPLE
   .\diag.ps1 -ComputerName (Get-Content hosts.txt) -Linux root@web1,admin@db1
 #>
-#requires -Version 5.1
+#requires -Version 4.0
 param(
     [string[]]$ComputerName,
     [string[]]$Linux,
@@ -615,9 +615,9 @@ $NA = 'неприменимо'   # так отвечает проверка, к�
 function Get-Events([string]$Log, [string]$Query, [int]$Max = 20000) {
     # От новых к старым. Без имени журнала запрос задаётся в XML. Нет журнала — нет и роли, это не ошибка.
     $path = if ($Log) { $Log } else { [NullString]::Value }
-    $q = [Diagnostics.Eventing.Reader.EventLogQuery]::new($path, 'LogName', $Query)
+    $q = New-Object Diagnostics.Eventing.Reader.EventLogQuery $path, 'LogName', $Query
     $q.ReverseDirection = $true
-    try { $r = [Diagnostics.Eventing.Reader.EventLogReader]::new($q) } catch [Diagnostics.Eventing.Reader.EventLogNotFoundException] { return }
+    try { $r = New-Object Diagnostics.Eventing.Reader.EventLogReader $q } catch [Diagnostics.Eventing.Reader.EventLogNotFoundException] { return }
     try { for ($i = 0; $i -lt $Max; $i++) { $e = $r.ReadEvent(); if (-not $e) { break }; $e } } finally { $r.Dispose() }
 }
 
@@ -871,7 +871,7 @@ function Set-Table([string]$Script, [string]$Table) {   # вписать таб�
 function Get-Safe([string]$Have, [string]$Fixed) {
     # С какой версии программа безопасна. У веток она своя, «128.3.1 131.0.2»: берём самую похожую на ту, что стоит, а если такой нет — последнюю.
     # «9.0.116-9.0.117» касается только версий от первой до второй. Стоит другая — пусто.
-    $p = @($Have -split '[^\d]+' | Where-Object { $_ } | ForEach-Object { [long]$_ }); $all = $Fixed -split '\s+'
+    $p = @($Have -split '[^\d]+' | Where-Object { $_ } | ForEach-Object { [long]$_ }); $all = @($Fixed -split '\s+' | Where-Object { $_ -match '^\d+(\.\d+){1,3}(-\d+(\.\d+){1,3})?$' }); if (-not $all -or -not $p) { return }
     if ($Fixed -match '-') { $v = [version]"$($p[0]).$([long]$p[1]).$([long]$p[2]).$([long]$p[3])"; foreach ($r in $all) { $from, $to = $r -split '-'; if ($v -ge [version]$from -and $v -lt [version]$to) { return $to } }; return }
     $all | Sort-Object @{ Expression = { $n = 0; foreach ($x in $_ -split '\.') { if ($n -lt $p.Count -and [long]$x -eq $p[$n]) { $n++ } else { break } }; $n }; Descending = $true }, @{ Expression = { [version]$_ }; Descending = $true } | Select-Object -First 1
 }
@@ -924,10 +924,11 @@ function Get-Exposure($T) {
     if ($last) { $out.Last = [ordered]@{ Kb = $last.K; Build = "$base.$($last.U)"; Day = $last.D; Odd = & $odd $last.D; Have = $rev -ge $last.U; Stack = "$(Get-Stack $T.Ssu)"; Before = '' } }
     $end = Get-Support
     if ($end -and $last -and $last.D -gt $end.end) {   # заплатка вышла уже после конца поддержки: без продления ESU Windows её не примет
+        $paid = [bool]$end.esu -or $base -lt 22000   # в Windows 11 заплатки у всех редакций общие и ставятся и после срока, просто Windows их не предлагает
         $free = @($line | Where-Object D -le $end.end)[-1]; if (-not $free -and $end.last) { $free = [pscustomobject]@{ K = $end.last; U = [int]$end.rev; D = $end.end } }   # последнее обновление, которое получали все
-        $late = if ($free -and $rev -lt $free.U) { [ordered]@{ Kb = $free.K; Build = "$base.$($free.U)"; Day = $free.D } } else { $null }   # без else пустота ушла бы в JSON как {}
-        if ($base -eq 19045 -and (Test-Esu)) { if ($late) { $out.Last.Before = $late.Kb } }   # заплатки с продлением требуют обновления от июля 2025 или новее
-        else { $out.End = [ordered]@{ Day = $end.end; Paid = [bool]$end.esu -or $base -lt 22000; Free = $late } }
+        $late = if ($paid -and $free -and $rev -lt $free.U) { [ordered]@{ Kb = $free.K; Build = "$base.$($free.U)"; Day = $free.D } } else { $null }   # без else пустота ушла бы в JSON как {}
+        if ($base -eq 19045 -and ($rev -gt [int]$end.rev -or (Test-Esu))) { if ($late) { $out.Last.Before = $late.Kb } }   # сборка новее последней для всех — заплатки сюда уже ставятся. С продлением они требуют обновления от июля 2025 или новее
+        else { $out.End = [ordered]@{ Day = $end.end; Paid = $paid; Free = $late } }
     }
 
     # .NET Framework: отдельное обновление, в накопительное Windows не входит. Судим по самой новой версии его файлов.
@@ -972,7 +973,7 @@ function Get-Exposure($T) {
     })
     foreach ($n in $live.Name | Select-Object -Unique) { $have = @($have | Where-Object Name -notlike "$n*") }; $have += $live
     $php = @("$env:SystemDrive\php*\php.exe", "$env:SystemDrive\xampp\php\php.exe", "$env:ProgramFiles\PHP\*\php.exe", "${env:ProgramFiles(x86)}\PHP\*\php.exe") + @(Get-Content "$env:windir\System32\inetsrv\config\applicationHost.config" -ErrorAction SilentlyContinue | Select-String 'fullPath="([^"]+)\\php-cgi\.exe"' -AllMatches | ForEach-Object Matches | ForEach-Object { "$([Environment]::ExpandEnvironmentVariables($_.Groups[1].Value))\php.exe" })
-    $sccm = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\SMS\Setup' -ErrorAction SilentlyContinue).'Full Version'; if ($sccm) { $have += [pscustomobject]@{ Name = 'Configuration Manager'; Version = "$([version]$sccm)" } }
+    $sccm = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\SMS\Setup' -ErrorAction SilentlyContinue).'Full Version'; if ("$sccm" -match '^\d+(\.\d+){1,3}$') { $have += [pscustomobject]@{ Name = 'Configuration Manager'; Version = "$([version]$sccm)" } }
     foreach ($f in Get-Item $php -ErrorAction SilentlyContinue | Sort-Object FullName -Unique) { $have += [pscustomobject]@{ Name = 'PHP'; Version = "$($f.VersionInfo.ProductVersion)" } }
     $key = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server'; $sql = Get-ItemProperty "$key\Instance Names\SQL" -ErrorAction SilentlyContinue
     $out.Sql = @(foreach ($i in $sql.PSObject.Properties | Where-Object Name -notlike 'PS*') {
@@ -991,7 +992,7 @@ function Get-Exposure($T) {
     $c2r = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue
     if ("$($c2r.VersionToReport)" -match '^16\.0\.(\d+\.\d+)$') {   # Office, который обновляется сам
         $v = [version]$Matches[1]; $ch = $T.Office | Where-Object Id -eq ("$($c2r.UpdateChannel)$(if (-not $c2r.UpdateChannel) { $c2r.CDNBaseUrl })" -replace '/+$' -replace '^.*/') | Select-Object -First 1
-        $all = @($ch.V | ForEach-Object { $x = $_ -split ' '; [pscustomobject]@{ V = [version]$x[0]; D = $x[1]; End = $x[2] } } | Sort-Object V)
+        $all = @($ch.V | ForEach-Object { $x = $_ -split ' '; if ($x[0] -match '^\d+(\.\d+){1,3}$') { [pscustomobject]@{ V = [version]$x[0]; D = $x[1]; End = $x[2] } } } | Sort-Object V)
         $next = @($all | Where-Object { $_.V -gt $v }); $same = @($next | Where-Object { $_.V.Major -eq $v.Major }); $live = $all | Where-Object { $_.V.Major -eq $v.Major -and $_.End -notlike '0001*' -and $_.End -gt $T.Date }
         if ($live) { $next = $same }   # у корпоративных каналов несколько ветвей сразу, и каждая получает исправления
         if ($all) { $out.Office = [ordered]@{ Name = "Office $($ch.N)"; Have = "$v"; Last = "$($all[-1].V)"; Since = "$(if ($next) { @($next | Sort-Object D)[0].D })" } }
@@ -1492,10 +1493,10 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         $left = if ($row) { [math]::Ceiling(([datetime]$row.end - $now).TotalDays) } else { -1 }
         $stale = $state.updated -and ($now - $state.updated).Days -gt 45
         if ($left -le 180) {
-            $paid = if ($left -ge 0) { $false } elseif ([int]$os.BuildNumber -eq 19045) { Test-Esu } else { $left -lt -60 -and $row.esu -and [datetime]$row.esu -gt $now -and $state.updated -and -not $stale }   # не Windows 10: обновления идут и после срока
+            $paid = if ($left -ge 0) { $false } elseif ([int]$os.BuildNumber -eq 19045) { [int]$cv.UBR -gt [int]$row.rev -or (Test-Esu) } else { $left -lt -60 -and $row.esu -and [datetime]$row.esu -gt $now -and $state.updated -and -not $stale }   # не Windows 10: обновления идут и после срока
             Found @{ key = 'eol'; level = $(if ($left -gt 90 -or $paid) { 'info' } else { 'warn' }); title = $(if ($left -lt 0) { 'Поддержка этой Windows закончилась' } else { "Поддержка этой Windows закончится через $left дн." })
                 url = "https://endoflife.date/windows$(if (-not $isPC) { '-server' })"
-                seen = "$($os.Caption), сборка $($os.BuildNumber)$(if ($row) { ", поддержка до $(Day $row.end)" })", $(if ($paid) { 'Продление ESU есть: заплатки для неё ещё выходят' })
+                seen = "$($os.Caption), сборка $($os.BuildNumber)$(if ($row) { ", поддержка до $(Day $row.end)" })", $(if ($paid) { 'Заплатки с продлением ESU сюда ставятся' })
                 why = 'После этой даты Microsoft не закрывает новые уязвимости.'
                 fix = $(if ($isPC) { 'Обновите до Windows 11 25H2 или 26H2. Подходит ли ПК, покажет приложение PC Health Check: нужны TPM 2.0 и новый процессор.' } else { 'Запланируйте переход на Windows Server 2022 или 2025. Контроллер домена не обновляйте поверх: поднимите новый и передайте роли.' }),
                     $(if ($row.esu -and [datetime]$row.esu -gt $now -and -not $paid) { "Не успеваете: купите продление ESU, оно действует до $(Day $row.esu)." }) }
@@ -1540,12 +1541,12 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             Found @{ key = 'cve'; level = $(if ($hot) { 'crit' } else { 'warn' }); title = "Не закрыты уязвимости, которыми уже пользуются: $($open.Count)"; url = "https://www.catalog.update.microsoft.com/Search.aspx?q=$best"
                 seen = @("Сборка Windows $($x.System), последняя $($x.Last.Build)") + @($open | Select-Object -First 8 | ForEach-Object { "$($_.Id) от $(Day $_.Day), $($_.Name). Закрывает $($_.By)$(if ($_.Odd) { ', внеплановое' })$(if ($_.Note) { ". $($_.Note)" })" }) + $(if ($open.Count -gt 8) { "и ещё $($open.Count - 8)" })
                 why = 'Об атаках через эти дыры сообщили Microsoft или агентство CISA. Искать их на вашем компьютере будут первыми.'
-                fix = @(if ($x.End) { "Поддержка этой Windows закончилась $(Day $x.End.Day). $(if ($x.End.Paid) { 'Заплатки новее получают только компьютеры с платным продлением ESU, а на этом его не видно: Windows отменит их установку. Переходите на поддерживаемую версию или купите продление.' } else { 'Обновите её до следующей версии: заплатки выходят там.' })" }) +
+                fix = @(if ($x.End) { "Поддержка этой Windows закончилась $(Day $x.End.Day). $(if ($x.End.Paid) { 'Заплатки новее получают только компьютеры с платным продлением ESU, а на этом его не видно: обычно Windows отменяет их установку. Переходите на поддерживаемую версию или купите продление.' } else { 'Обновите её до следующей версии: заплатки выходят там.' })" }) +
                     $(if ($free) { "До этого поставьте $($free.Kb) от $(Day $free.Day), последнее для всех: оно закроет всё, что нашли до того дня." }
                     elseif ($l.Before) { "Сначала поставьте $($l.Before) и перезагрузите компьютер: без него $($l.Kb) не встанет." }
-                    elseif (-not $x.End) { "Поставьте $($l.Kb) от $(Day $l.Day)$(if ($l.Odd) { ', внеплановое' }). Оно накопительное, закрывает всё сразу: Параметры → Центр обновления Windows → Проверить наличие обновлений." }) +
+                    elseif (-not $x.End.Paid) { "Поставьте $($l.Kb) от $(Day $l.Day)$(if ($l.Odd) { ', внеплановое' }). Оно накопительное, закрывает всё сразу: Параметры → Центр обновления Windows → Проверить наличие обновлений." }) +
                     $(if ($l.Stack) { "Перед ним нужно $($l.Stack), новый стек обслуживания: без него $($l.Kb) не встанет. Центр обновления поставит оба сам$(if ($state.wsus) { ', если оба одобрены в WSUS' })." }) +
-                    $(if ($free -or -not $x.End) { @(& $get $best) + $boot }) }
+                    $(if ($free -or -not $x.End.Paid) { @(& $get $best) + $boot }) }
         }
         $n = $x.Net
         if ($n.Open) {

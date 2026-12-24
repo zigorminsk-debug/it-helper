@@ -31,8 +31,10 @@ switch ($Part) {
         }
         Want 'перезагрузка больше не нужна' (-not $data.Restart) "$($data.Restart)"
     }
-    'paid' { Use 'update-get' @{ Name = $x.Last.Kb }; "        $said $bad"; Want 'без продления ESU Windows заплатку не берёт сразу или отменит при перезагрузке' ($bad -match 'ESU' -or $said -match 'Перезагрузите') "$said $bad" }
-    'rolled' { Want 'Windows 10 без продления осталась на последней заплатке для всех' ($x.System -eq '19045.6456') $x.System }
+    'paid' { Use 'update-get' @{ Name = $x.Last.Kb }; "        $said $bad"; Want 'без продления ESU заплатку Windows либо не берёт, либо просит перезагрузку' ($bad -match 'ESU' -or $said -match 'Перезагрузите') "$said $bad" }
+    'rolled' {   # обычная Windows 10 её отменяет, а пробная Enterprise оставила. Программа должна верно понять и то, и другое
+        Want 'откатила — продления нет, оставила — значит, заплатки сюда ставятся' ($(if ($x.System -eq '19045.6456') { $x.End.Paid } else { $x.Last.Have -and -not $x.End })) "$($x.System) $($x.End | ConvertTo-Json -Compress)"
+    }
 }
 Get-WinEvent -LogName Setup -MaxEvents 14 -ErrorAction SilentlyContinue | ForEach-Object { "        $($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($_.Message)" }
 "Сбоев: $failed"; exit [int]($failed -gt 0)

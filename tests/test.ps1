@@ -293,7 +293,7 @@ foreach ($case in @{ role = 1; name = 'ПК в домене'; keys = $member + $
     foreach ($c in $case.say) { Want "$($case.name): команда $c" ($commands -contains $c) "$(($commands | Where-Object { $_ -like "$(($c -split ' ')[0])*" }) -join ' / ')" }
     $empty = @($commands | Where-Object { ($_ -replace 'ПАПКА|ПОЛЬЗОВАТЕЛЬ|УЧЁТКА|КЛЮЧ|\\\\СЕРВЕР\\C\$') -cmatch '[А-ЯЁ]{3,}' } | Select-Object -Unique)   # этого программа знать не может
     Want "$($case.name): в командах нет слов вместо известных имён" (-not $empty) ($empty -join ' / ')
-    Want "$($case.name): заплатка только с продлением ESU" ("$(($m.Findings | Where-Object Key -eq 'cve').Fix)" -match 'закончилась 14\.10\.2025.*KB5143580 получают только .*ESU') "$(($m.Findings | Where-Object Key -eq 'cve').Fix)"
+    Want "$($case.name): заплатка только с продлением ESU" ("$(($m.Findings | Where-Object Key -eq 'cve').Fix)" -match 'закончилась 14\.10\.2025.*получают только .*ESU') "$(($m.Findings | Where-Object Key -eq 'cve').Fix)"
     Want "$($case.name): старая таблица уязвимостей названа" (@($m.Skipped) -match 'таблица от 01\.12\.2026.*Нет связи') ($m.Skipped -join ' / ')
     $m.Skipped | ForEach-Object { "        не проверено: $_" }
     Show ($m.Findings | Where-Object { $_.Key -in $case.keys })

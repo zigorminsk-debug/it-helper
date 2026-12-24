@@ -10,13 +10,16 @@ $zone = 'corp.test'; $dc = '10.0.2.10'; $card = (Get-NetAdapter | Where-Object S
 function Set-Logon([string]$Domain, [string]$User) {   # под кем Windows войдёт после перезагрузки
     $w = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'; Set-ItemProperty $w DefaultDomainName $Domain; Set-ItemProperty $w DefaultUserName $User; Set-ItemProperty $w AutoAdminLogon '1'; Set-ItemProperty $w DefaultPassword 'Vm-2026-pass'
 }
+function Set-Address([string]$Ip) {   # постоянный адрес вместо выданного
+    $null = Set-NetIPInterface -InterfaceIndex $card -Dhcp Disabled; Get-NetIPAddress -InterfaceIndex $card -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false; Get-NetRoute -InterfaceIndex $card -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false
+    $null = New-NetIPAddress -InterfaceIndex $card -IPAddress $Ip -PrefixLength 24 -DefaultGateway 10.0.2.2
+}
 function Set-Dns([string[]]$To) { Set-DnsClientServerAddress -InterfaceIndex $card -ServerAddresses $To; Clear-DnsClientCache; Start-Sleep 3 }
 
 switch ($Part) {
 
 'dc-make' {   # новый лес: адрес постоянный, DNS на самом контроллере, внешние имена он спрашивает у сети
-    $null = Set-NetIPInterface -InterfaceIndex $card -Dhcp Disabled; Get-NetIPAddress -InterfaceIndex $card -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false; Get-NetRoute -InterfaceIndex $card -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false
-    $null = New-NetIPAddress -InterfaceIndex $card -IPAddress $dc -PrefixLength 24 -DefaultGateway 10.0.2.2; Set-Dns 10.0.2.3
+    Set-Address $dc; Set-Dns 10.0.2.3
     $null = Install-WindowsFeature AD-Domain-Services, DNS -IncludeManagementTools; Set-Logon CORP $env:USERNAME
     Import-Module ADDSDeployment; $x = Install-ADDSForest -DomainName $zone -DomainNetbiosName CORP -InstallDns -SafeModeAdministratorPassword $pass -NoRebootOnCompletion -Force 3>$null
     "$($x.Status) $($x.Message)"; Set-Dns $dc; shutdown.exe /r /t 3 /f
@@ -81,6 +84,22 @@ switch ($Part) {
     Stop-Service Netlogon -Force; $null = net.exe share SYSVOL /delete /y; Test-Here; $f = $r.Findings | Where-Object Key -eq 'sysvol'; Want 'контроллер не раздаёт SYSVOL' ($f.Level -eq 'crit' -and "$($f.Seen)" -match 'Нет общих папок: SYSVOL') "$($f | ConvertTo-Json -Compress)"
     Start-Service Netlogon; Start-Sleep 15; Test-Here; Want 'папки вернулись' ($keys -notcontains 'sysvol') ($keys -join ', ')
 }
+
+'dc2-make' {   # второй контроллер в том же домене
+    Set-Address 10.0.2.11; Set-Dns $dc; $null = Install-WindowsFeature AD-Domain-Services, DNS -IncludeManagementTools; Set-Logon CORP 'Администратор'
+    Import-Module ADDSDeployment; $x = Install-ADDSDomainController -DomainName $zone -Credential $admin -InstallDns -SafeModeAdministratorPassword $pass -NoRebootOnCompletion -Force 3>$null; "$($x.Status) $($x.Message)"; shutdown.exe /r /t 3 /f
+}
+'dc2-fresh' {
+    foreach ($i in 1..60) { if (Get-SmbShare SYSVOL -ErrorAction SilentlyContinue) { break }; Start-Sleep 10 }; $null = repadmin.exe /syncall /AdeP; Start-Sleep 30; Test-Here   # первая копия SYSVOL приходит не сразу
+    Want 'второй контроллер исправен' (-not ($keys | Where-Object { $_ -in 'ad-repl', 'sysvol', 'dfsr', 'trust' }) -and @($r.Ok | Where-Object { $_ -in 'Репликация Active Directory', 'Папки SYSVOL и NETLOGON' }).Count -eq 2) "$($keys -join ', ') $($r.Skipped -join '; ')"
+}
+'dc-cut' { $null = New-NetFirewallRule -DisplayName cut -Direction Inbound -RemoteAddress 10.0.2.11 -Action Block; 'первый контроллер не отвечает второму' }
+'dc2-cut' {
+    foreach ($i in 1, 2) { repadmin.exe /syncall /A 2>&1 | Select-Object -Last 2 | ForEach-Object { "        $_" } }; Test-Here; $f = $r.Findings | Where-Object Key -eq 'ad-repl'
+    Want 'репликация стоит, причина по коду' ("$($f.Seen)" -match 'DC1.*ошибка 1722' -and "$($f.Fix)" -match '1722: нет связи') "$($f | ConvertTo-Json -Compress) $($r.Skipped -join '; ')"
+}
+'dc-uncut' { Remove-NetFirewallRule -DisplayName cut; 'первый контроллер снова отвечает' }
+'dc2-heal' { repadmin.exe /syncall /A 2>&1 | Select-Object -Last 2 | ForEach-Object { "        $_" }; Start-Sleep 10; Test-Here; Want 'репликация восстановилась' ($keys -notcontains 'ad-repl' -and $r.Ok -contains 'Репликация Active Directory') ($keys -join ', ') }
 
 'pc-smb' {   # на 10.0.2.2 порт 445 закрыт: настоящие события 30803
     foreach ($i in 1..45) { $null = cmd.exe /c 'dir \\10.0.2.2\docs 2>&1'; Start-Sleep 8 }; $e = @(Get-WinEvent Microsoft-Windows-SmbClient/Connectivity -MaxEvents 200 | Where-Object Id -eq 30803)

@@ -9,7 +9,7 @@
 .PARAMETER With
   Его параметры в JSON.
 #>
-#requires -Version 5.1
+#requires -Version 4.0
 param([string]$Do, [string]$With)
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '{"Error":"CLM"}'; exit 3 }   # политика компании, объяснение пишет страница
 
@@ -342,7 +342,7 @@ $Tools = @{
             try {
                 $n = 0; $files = @(foreach ($u in $p.Files) { $file = "$dir\$(($u -split '/')[-1])"; Step "Скачиваю $(($u -split '/')[-1])" ($n / $p.Files.Count); Save-Web $u $file ($n / $p.Files.Count) (1 / $p.Files.Count); $n++; $file })
                 Say "Скачано: $(Format-Size (Get-Item $files | Measure-Object Length -Sum).Sum)"
-                Step "Ставлю $one, это от минуты до получаса" 0
+                Step "Ставлю $one, это от минуты до часа" 0
                 if ($build -ge 26100) { $code = Invoke-Program dism.exe "/online /add-package /packagepath:`"$($files[-1])`" /norestart" -Quiet }   # промежуточное DISM найдёт в той же папке
                 else { foreach ($file in $files) { $code = if ($file -like '*.msu') { Invoke-Program wusa.exe "`"$file`" /quiet /norestart" -Quiet } else { Invoke-Program dism.exe "/online /add-package /packagepath:`"$file`" /norestart" -Quiet } } }
             } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -371,7 +371,7 @@ $Tools = @{
             if (& $old) { try { & $take 870379 'updateplatform.exe' '' } catch { Say "$_" }; for ($i = 0; $i -lt 30 -and (& $old); $i++) { Start-Sleep 2 } }   # сама программа, KB4052623: её дыры базы не закрывают
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $m = Get-MpComputerStatus; Say "Ядро $($m.AMEngineVersion), программа $($m.AMProductVersion), базы от $('{0:dd.MM.yyyy HH:mm}' -f $m.AntivirusSignatureLastUpdated)."
-        if (& $old) { Say 'Сама программа осталась старой. Поставьте обновления Windows и повторите: её пакет, KB4052623, требует их.' }
+        if (& $old) { Say 'Сама программа осталась старой: ей сначала нужны обновления Windows и промежуточный пакет KB4052623. Нажмите «Найти обновления», поставьте его, перезагрузите компьютер и повторите.' }
     }
     'office-update' = {
         $f = "$env:CommonProgramFiles\microsoft shared\ClickToRun\OfficeC2RClient.exe"; if (-not (Test-Path $f)) { throw 'Программы обновления Office на этом компьютере нет.' }
@@ -689,7 +689,7 @@ public class Tree {
         foreach ($m in ([ADSI]"WinNT://$env:COMPUTERNAME/$g,group").Invoke('Members')) { $p = "$($m.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $m, $null))"; Say "    $($p -replace '^WinNT://' -replace '/', '\' -replace "^.*\\$env:COMPUTERNAME\\")$(if ($p -match 'S-1-5-21-') { ' (учётная запись удалена, запись можно убрать)' })" }
         if ((Get-CimInstance Win32_OperatingSystem).ProductType -ne 2) {
             Say 'Включённые локальные учётные записи:'
-            foreach ($u in Get-LocalUser | Where-Object Enabled) { Say "    $($u.Name): $(if ($u.LastLogon) { "последний вход $('{0:dd.MM.yyyy}' -f $u.LastLogon)" } else { 'ни разу не входил' })$(if ($u.PasswordLastSet) { ", пароль от $('{0:dd.MM.yyyy}' -f $u.PasswordLastSet)" })$(if (-not $u.PasswordRequired) { ', ВХОД БЕЗ ПАРОЛЯ РАЗРЕШЁН' })" }
+            foreach ($u in @(try { Get-LocalUser -ErrorAction Stop } catch { Get-WmiObject Win32_LocalUser }) | Where-Object Enabled) { Say "    $($u.Name): $(if ($u.LastLogon) { "последний вход $('{0:dd.MM.yyyy}' -f $u.LastLogon)" } else { 'ни разу не входил' })$(if ($u.PasswordLastSet) { ", пароль от $('{0:dd.MM.yyyy}' -f $u.PasswordLastSet)" })$(if (-not $u.PasswordRequired) { ', ВХОД БЕЗ ПАРОЛЯ РАЗРЕШЁН' })" }
         }
         if (Get-Command quser.exe -ErrorAction SilentlyContinue) { Say 'Сейчас вошли:'; $null = Invoke-Program quser.exe '' }
     }
