@@ -209,9 +209,19 @@ Part 'Настоящий AppLocker' {   # скрипты разрешены то
     $rule = '<FilePathRule Id="fd686d83-a829-4351-8ff4-27c7de5755d2" Name="Windows" Description="" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\System32\*" /></Conditions></FilePathRule>'
     $policy = { param($Mode, $Rules) Set-Content "$env:TEMP\applocker.xml" "<AppLockerPolicy Version=`"1`"><RuleCollection Type=`"Script`" EnforcementMode=`"$Mode`">$Rules</RuleCollection></AppLockerPolicy>" -Encoding UTF8; Set-AppLockerPolicy -XmlPolicy "$env:TEMP\applocker.xml" }
     $mode = { "$(& powershell.exe -NoProfile -Command '$ExecutionContext.SessionState.LanguageMode')" }
-    & $policy Enabled $rule; $null = sc.exe start AppIDSvc
+    sc.exe config AppIDSvc start= auto; $null = sc.exe start AppIDSvc
+    $null = Wait-For 'AppIDSvc работает' { (Get-CimInstance Win32_Service -Filter "Name='AppIDSvc'").State -eq 'Running' } 60
+    & $policy Enabled $rule
     try {
-        $null = Wait-For 'политика действует' { (& $mode) -eq 'ConstrainedLanguage' } 90
+        try { $null = Wait-For 'политика действует' { (& $mode) -eq 'ConstrainedLanguage' } 180 }
+        catch {
+            $svc = Get-CimInstance Win32_Service -Filter "Name='AppIDSvc'" | Select-Object State, StartMode
+            $eff = Get-AppLockerPolicy -Effective
+            $probe = "$env:TEMP\al-check.ps1"; Set-Content $probe '1' -ErrorAction SilentlyContinue
+            $dec = Test-AppLockerPolicy -Path $probe -ErrorAction SilentlyContinue
+            $ev = @(try { Get-WinEvent -LogName 'Microsoft-Windows-AppLocker/MSI and Script' -MaxEvents 8 -ErrorAction Stop | ForEach-Object { $_.Id } } catch { 'нет журнала' })
+            throw "$_ AppIDSvc: $($svc.State)/$($svc.StartMode) Режим: $(& $mode) Политика: $($eff.RuleCollections | Out-String) Решение: $($dec | Out-String) События: $($ev -join ',')"
+        }
         Click 'local'; $text = Wait-Message; Want 'настоящий AppLocker назван' ($text -match 'ограничен политикой \(AppLocker') $text
     } finally { & $policy NotConfigured ''; $null = Wait-For 'политика снята' { (& $mode) -eq 'FullLanguage' } 90 }
 }

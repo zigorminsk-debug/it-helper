@@ -158,7 +158,9 @@ Use 'net-host' @{ Name = 'a b & calc' }; Want 'не имя' ($bad -match 'Впи
 $null = New-Item C:\share -ItemType Directory -Force; Set-Content C:\share\1.txt x; $null = New-SmbShare -Name 'Склад 1' -Path C:\share -ReadAccess (New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value
 Use 'net-share' @{ Name = '//localhost/Склад 1/' }; Want 'сетевая папка' ($said -match 'Порт 445 открыт' -and $said -match 'Папка открывается от имени \S.*Внутри: 1\.' -and $said -match 'Соединение: SMB 3\.\S+, вход как \S') "$said $bad"
 Use 'net-share' @{ Name = '\\localhost\нет такой' }; Want 'сетевой папки нет' ($said -match 'Код 0x80070043' -and $said -match 'Такой папки на сервере нет' -and $said -match 'Склад 1') "$said $bad"
-$null = New-Item C:\share\closed -ItemType Directory; $null = icacls C:\share\closed /inheritance:r /grant '*S-1-5-18:F'; Use 'net-share' @{ Name = '\\localhost\Склад 1\closed' }; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
+$null = New-Item C:\share\closed -ItemType Directory; $acl = (Get-Item C:\share\closed).GetAccessControl(); $acl.SetAccessRuleProtection($true, $false); $null = $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.SecurityIdentifier]'S-1-5-18', 'FullControl', 'Allow'))); (Get-Item C:\share\closed).SetAccessControl($acl)
+$left = try { $null = [IO.Directory]::GetFileSystemEntries('C:\share\closed'); $true } catch { $false }; if ($left) { throw "закрытая папка осталась читаемой: $(icacls C:\share\closed)" }
+Use 'net-share' @{ Name = '\\localhost\Склад 1\closed' }; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
 Use 'net-share' @{ Name = '\\192.0.2.50\docs' }; Want 'до сервера нет связи' ($said -match 'Порт 445 закрыт' -and -not $bad) "$said $bad"
 Use 'net-share' @{ Name = '\\nohost.invalid\docs' }; Want 'сервера нет в DNS' ($said -match 'имени nohost.invalid нет' -and -not $bad) "$said $bad"
 Use 'net-share' @{ Name = 'docs' }; Want 'не путь' ($bad -match 'Впишите путь целиком') "$said $bad"
