@@ -10,6 +10,9 @@ function Show-State {
     "        Windows: $($x.Last | ConvertTo-Json -Compress); конец поддержки: $($x.End | ConvertTo-Json -Compress); .NET: $($x.Net | ConvertTo-Json -Compress); ждёт перезагрузки: $($data.Restart); таблица свежая: $($data.Fresh) $($data.Why)"
 }
 $note = 'C:\vm\patch.txt'; $build = [Environment]::OSVersion.Version.Build; $old = $build -eq 19045
+if ($Part -in 'after', 'rolled') {   # после перезагрузки Windows ещё минуты ставит то, что поставила: ждём, пока доделает
+    for ($i = 0; $i -lt 20; $i++) { Use updates; if (-not $data.Restart) { break }; Start-Sleep 30 }
+}
 Show-State
 
 switch ($Part) {
