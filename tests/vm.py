@@ -218,9 +218,18 @@ def install(system, name='PC1', memory='8G', cpus=4):
     return m
 
 
+_copy = threading.Lock()
+
+
 def copy(base, name):
     disk = WORK / f'{name}.qcow2'
-    sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', base, disk)
+    if disk.exists():
+        disk.unlink()   # после сбоя могла остаться полукопия
+    with _copy:   # одновременные копии не дерутся за один исходный образ
+        try:
+            sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', base, disk, stderr=subprocess.STDOUT)
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(f'qemu-img: {((e.output or b"").decode(errors="replace")).strip() or e}') from e
     return disk
 
 

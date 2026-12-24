@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'; $WarningPreference = 'SilentlyContinue'   # п�
 
 function Step([string]$Name, [double]$Part) { Send $(if ($PSBoundParameters.ContainsKey('Part')) { @{ Step = $Name; Part = $Part } } else { @{ Step = $Name } }) }
 function Say([string]$Text) { Send @{ Text = $Text } }
-function Get-Reason($e) { $x = $e.Exception; while (($x -is [Management.Automation.MethodInvocationException] -or $x -is [Security.Authentication.AuthenticationException]) -and $x.InnerException) { $x = $x.InnerException }; "$($x.Message)".Trim() -replace '\s+', ' ' }   # без «Исключение при вызове…»
+function Get-Reason($e) { $x = $e.Exception; while (($x -is [Management.Automation.MethodInvocationException] -or $x -is [Security.Authentication.AuthenticationException]) -and $x.InnerException) { $x = $x.InnerException }; $r = "$($x.Message)".Trim() -replace '\s+', ' '; if (-not $r) { $r = ("$x" -replace '\s+', ' ').Trim() }; $r }   # без «Исключение при вызове…»; пустое сообщение заменяем на тип исключения
 
 function Invoke-Program([string]$File, [string]$Arguments, [Text.Encoding]$Encoding = [Console]::OutputEncoding, [switch]$Quiet) {
     # Строки программы идут на экран по мере работы, проценты — в полосу. Возвращает код выхода.
@@ -367,7 +367,7 @@ $Tools = @{
         $old = { $m = Get-MpComputerStatus; "$($m.AMProductVersion)" -notmatch '^4\.18\.(\d\d)(\d\d)' -or [datetime]"20$($Matches[1])-$($Matches[2])-01" -lt (Get-Date).AddDays(-120) }   # в номере версии стоят год и месяц
         try {
             Step 'Обновляю базы и ядро Защитника'
-            try { Update-MpSignature -ErrorAction Stop } catch { Say "Обычным путём не вышло: $(Get-Reason $_)$(if ("$($_.FullyQualifiedErrorId)" -match '0x[0-9a-fA-F]{8}') { " Код $($Matches[0])." })"; & $take 121721 'mpam-fe.exe' '-q' }
+            try { Update-MpSignature -ErrorAction Stop } catch { Say "Обычным путём не вышло: $(Get-Reason $_)$(if ("$($_.FullyQualifiedErrorId)" -match '0x[0-9a-fA-F]{8}') { " Код $($Matches[0])." })"; try { & $take 121721 'mpam-fe.exe' '-q' } catch { Say "Сайт Microsoft не помог: $(Get-Reason $_)" } }
             if (& $old) { try { & $take 870379 'updateplatform.exe' '' } catch { Say "$_" }; for ($i = 0; $i -lt 30 -and (& $old); $i++) { Start-Sleep 2 } }   # сама программа, KB4052623: её дыры базы не закрывают
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $m = Get-MpComputerStatus; Say "Ядро $($m.AMEngineVersion), программа $($m.AMProductVersion), базы от $('{0:dd.MM.yyyy HH:mm}' -f $m.AntivirusSignatureLastUpdated)."

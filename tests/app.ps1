@@ -47,7 +47,7 @@ function Wait-For([string]$What, [scriptblock]$Do, [int]$Seconds = 20) {
     $until = (Get-Date).AddSeconds($Seconds)
     do { $x = try { & $Do } catch { $null }; if ($x) { return $x }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $until)
     try { Shot 'error' } catch { }
-    throw "не дождались: $What. На экране: $(try { Read-Page } catch { "ничего, $_" })"
+    $page = try { Read-Page } catch { "ничего, $_" }; throw "не дождались: $What. На экране: $($page -replace '\s+', ' ')"
 }
 function Stop-App { if ($app -and -not $app.HasExited) { $null = taskkill.exe /T /F /PID $app.Id; $null = $app.WaitForExit(10000) } }
 function Start-App([switch]$Weak) {   # Weak — без прав администратора
