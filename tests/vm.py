@@ -193,29 +193,42 @@ class Answers(http.server.BaseHTTPRequestHandler):
 
 
 def install(system, name='PC1', memory='8G', cpus=4):
-    """Ставит Windows и возвращает диск, с которого можно снимать копии."""
+    """Ставит Windows и возвращает диск, с которого можно снимать копии. Вставшая установка начинается заново."""
     url, lang, image, admin = WINDOWS[system]
     WORK.mkdir(parents=True, exist_ok=True)
     disk, iso, answers = WORK / f'{system}.qcow2', WORK / f'{system}.iso', WORK / f'{system}-answers'
-    say(f'{system}: скачиваю образ')
-    sh('curl', '-sSL', '--fail', '--retry', 5, '-o', iso, url)
-    say(f'{system}: {iso.stat().st_size / 2**30:.1f} ГБ, ставлю')
-    shutil.rmtree(answers, ignore_errors=True)
-    answers.mkdir()
-    keys = '0409:00000409;0419:00000419' if lang == 'ru-RU' else '0409:00000409'
-    text = (ROOT / 'tests/vm.xml').read_text(encoding='utf-8')
-    for word, value in dict(LANG=lang, KEYS=keys, IMAGE=image, NAME=name, ADMIN=admin, PASSWORD=PASSWORD).items():
-        text = text.replace(f'%{word}%', str(value))
-    (answers / 'Autounattend.xml').write_text(text, encoding='utf-8')
-    shutil.copy(ROOT / 'tests/vm.ps1', answers)
-    shutil.copytree(ROOT, answers / 'repo', ignore=shutil.ignore_patterns('.git'))
-    sh('genisoimage', '-quiet', '-J', '-joliet-long', '-r', '-input-charset', 'utf-8', '-V', 'ANSWERS', '-o', WORK / f'{system}-answers.iso', answers)
-    sh('qemu-img', 'create', '-q', '-f', 'qcow2', disk, '64G')
-    m = Machine(f'{system}-setup', disk, memory, cpus)
-    m.start('-boot', 'order=c,once=d', '-drive', f'file={iso},if=none,id=c0,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c0,bus=ide.1',
-            '-drive', f'file={WORK}/{system}-answers.iso,if=none,id=c1,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c1,bus=ide.2')
-    m.ready(90)
-    return m
+    if not iso.exists():
+        say(f'{system}: скачиваю образ')
+        sh('curl', '-sSL', '--fail', '--retry', 5, '-o', iso, url)
+    for n in (1, 2):
+        m = None
+        try:
+            say(f'{system}: {iso.stat().st_size / 2**30:.1f} ГБ, ставлю')
+            shutil.rmtree(answers, ignore_errors=True)
+            answers.mkdir()
+            keys = '0409:00000409;0419:00000419' if lang == 'ru-RU' else '0409:00000409'
+            text = (ROOT / 'tests/vm.xml').read_text(encoding='utf-8')
+            for word, value in dict(LANG=lang, KEYS=keys, IMAGE=image, NAME=name, ADMIN=admin, PASSWORD=PASSWORD).items():
+                text = text.replace(f'%{word}%', str(value))
+            (answers / 'Autounattend.xml').write_text(text, encoding='utf-8')
+            shutil.copy(ROOT / 'tests/vm.ps1', answers)
+            shutil.copytree(ROOT, answers / 'repo', ignore=shutil.ignore_patterns('.git'))
+            sh('genisoimage', '-quiet', '-J', '-joliet-long', '-r', '-input-charset', 'utf-8', '-V', 'ANSWERS', '-o', WORK / f'{system}-answers.iso', answers)
+            if disk.exists():
+                disk.unlink()
+            sh('qemu-img', 'create', '-q', '-f', 'qcow2', disk, '64G')
+            m = Machine(f'{system}-setup', disk, memory, cpus)
+            m.start('-boot', 'order=c,once=d', '-drive', f'file={iso},if=none,id=c0,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c0,bus=ide.1',
+                    '-drive', f'file={WORK}/{system}-answers.iso,if=none,id=c1,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c1,bus=ide.2')
+            m.ready(90)
+            return m
+        except (TimeoutError, RuntimeError, SystemExit) as e:
+            if n == 2:
+                raise
+            say(f'{system}: установка встала, пробую заново: {e}')
+            if m is not None and m.process.poll() is None:
+                m.process.kill()
+                m.process.wait()
 
 
 _copy = threading.Lock()

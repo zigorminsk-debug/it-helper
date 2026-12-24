@@ -162,7 +162,7 @@ $one.Skipped | ForEach-Object { "        не проверено: $_" }
 Show $one.Findings
 $was = (Get-Culture).Name; Set-Culture $(if ($was -eq 'ru-RU') { 'en-US' } else { 'ru-RU' })   # запятая в числах и другой порядок в датах, как в русской Windows. В русской — наоборот
 $ru = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)" | ConvertFrom-Json; Set-Culture $was
-$names = { param($r) $r.Skipped; $r.Findings | Where-Object Key -ne 'av' | ForEach-Object Title }   # Defender на свежей машине ещё запускается и обновляется
+$names = { param($r) $r.Skipped; $r.Findings | Where-Object Key -notin 'av', 'cpu' | ForEach-Object Title }   # Defender на свежей машине ещё запускается и обновляется, а загрузка процессора меняется от прогона к прогону
 $diff = @(Compare-Object @(& $names $one) @(& $names $ru))
 Want 'с другими числами и датами находки те же' (-not $diff) (($diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
 
