@@ -214,7 +214,7 @@ def install(system, name='PC1', memory='8G', cpus=4):
     m = Machine(f'{system}-setup', disk, memory, cpus)
     m.start('-boot', 'order=c,once=d', '-drive', f'file={iso},if=none,id=c0,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c0,bus=ide.1',
             '-drive', f'file={WORK}/{system}-answers.iso,if=none,id=c1,media=cdrom,readonly=on', '-device', 'ide-cd,drive=c1,bus=ide.2')
-    m.ready(75)
+    m.ready(90)
     return m
 
 
@@ -287,8 +287,9 @@ def single(system):
 
 def domain():
     """Два контроллера домена и компьютер в нём. Поломки настоящие, а чинят их команды из отчёта."""
-    with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        list(pool.map(lambda p: prepare(*p), [('server-2022-ru', 'DC1'), ('windows-10', 'PC1'), ('server-2019-ru', 'DC2')]))   # у копии с диска DC1 был бы тот же SID, и домен её не принял бы
+    # по очереди: одновременно установки упирались в медленный день и не отвечали за отведённое время
+    for p in [('server-2022-ru', 'DC1'), ('windows-10', 'PC1'), ('server-2019-ru', 'DC2')]:
+        prepare(*p)   # у копии с диска DC1 был бы тот же SID, и домен её не принял бы
     dc = Machine('dc', copy(WORK / 'server-2022-ru.qcow2', 'dc'), lan=True).start()
     dc.ready(20)
     for step in 'dc-make', 'dc-fresh', 'dc-helpdesk':
