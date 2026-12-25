@@ -5,7 +5,7 @@ function Use([string]$Name, $Arguments, [string]$As) {
     # $As — запустить процесс под другой учётной записью: для проверки прав, которые есть у администратора, но не у обычного пользователя.
     $script:said = ''; $script:data = $null; $script:bad = ''; $clock = [Diagnostics.Stopwatch]::StartNew()
     $i = New-Object Diagnostics.ProcessStartInfo "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe", '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$a = @{ Do = $env:DIAG_DO; With = $env:DIAG_WITH }; & $env:DIAG_FILE @a"'
-    if ($As) { $i.UserName = $As; $i.Password = 'csl-test-pw' }
+    if ($As) { $i.UserName = $As; $i.Password = 'Csl-Test-Pw-2026!' }
     $i.UseShellExecute = $false; $i.CreateNoWindow = $i.RedirectStandardOutput = $i.RedirectStandardError = $true; $i.StandardOutputEncoding = [Text.Encoding]::UTF8
     $i.EnvironmentVariables['DIAG_DO'] = $Name; $i.EnvironmentVariables['DIAG_FILE'] = $toolsFile; $i.EnvironmentVariables['DIAG_WITH'] = ConvertTo-Json -InputObject $(if ($Arguments) { $Arguments } else { @{} }) -Compress
     $p = [Diagnostics.Process]::Start($i); $errors = $p.StandardError.ReadToEndAsync()
