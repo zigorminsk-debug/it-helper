@@ -18,4 +18,4 @@ jobs:
           git config user.name "parsecheck"
           git add parsecheck-result.txt
           git commit -q -m "parsecheck result"
-          git push -q origin HEAD:refs/heads/parsecheck-result
+          git push -q --force origin HEAD:refs/heads/parsecheck-result
