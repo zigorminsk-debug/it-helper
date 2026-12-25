@@ -752,10 +752,10 @@ public class Tree {
                 $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$($p.DiskNumber)"); $buf = New-Object byte[] 256MB; $read = 0
                 try { while ($read -lt $buf.Length) { $n = $h.Read($buf, $read, $buf.Length - $read); if ($n -le 0) { break }; $read += $n } } finally { $h.Close() }
                 $sw.Stop(); $speed = [math]::Round($read / 1MB / [math]::Max(0.001, $sw.Elapsed.TotalSeconds))
-                Say "$name: читается $speed МБ/с"
-            } catch { Say "$name: скорость не получить: $(Get-Reason $_)" }
+                Say "${name}: читается $speed МБ/с"
+            } catch { Say "${name}: скорость не получить: $(Get-Reason $_)" }
             if ($scan) {
-                if ($kind -ne 'HDD') { Say "$name: поверхностная проверка для SSD не нужна." }
+                if ($kind -ne 'HDD') { Say "${name}: поверхностная проверка для SSD не нужна." }
                 else {
                     Step "Проверяю поверхность $name, это долго"; $errs = 0; $got = 0L; $last = 0L
                     try {
@@ -767,8 +767,8 @@ public class Tree {
                                 if ($got -ge $last + 1GB) { $last = $got; Send @{ Part = [math]::Min(0.99, $got / [math]::Max(1, $p.Size)) } }
                             }
                         } finally { $h.Close() }
-                        Say "$name: проверено $([math]::Round($got / 1GB, 1)) ГБ, ошибок чтения: $errs"
-                    } catch { Say "$name: поверхностная проверка не получить: $(Get-Reason $_)" }
+                        Say "${name}: проверено $([math]::Round($got / 1GB, 1)) ГБ, ошибок чтения: $errs"
+                    } catch { Say "${name}: поверхностная проверка не получить: $(Get-Reason $_)" }
                 }
             }
             $rows.Add([pscustomobject]@{ Disk = $p.DiskNumber; Name = $model; Kind = $kind; Size = $size; Level = $level; Notes = @($notes); Speed = $speed })
