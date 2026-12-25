@@ -625,7 +625,7 @@ $Tools += @{
             Step "Скачиваю чистую копию $n"
             $old = "$f.bad-it-csl"
             try {
-                $clean = "$tmp\$n"
+                $clean = Join-Path $tmp (Split-Path $n -Leaf)
                 if ($repo -match '^https?://') { Save-Web "$repo/$tag/$(Split-Path $n -Leaf)" $clean 0 1 } else { Copy-Item -LiteralPath (Join-Path $repo "$tag\$(Split-Path $n -Leaf)") $clean -Force }
                 $csig = Get-AuthenticodeSignature -LiteralPath $clean
                 if ("$($csig.Status)" -ne 'Valid' -or "$($csig.SignerCertificate.Subject)" -notmatch 'Microsoft') { throw "скачанная копия не подписана Microsoft: $($csig.Status)" }
