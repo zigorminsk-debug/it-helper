@@ -15,6 +15,10 @@ jobs:
             powershell -NoProfile -Command "try { \$env:DIAG_TEST = 1; . ./diag.ps1; Remove-Item Env:DIAG_TEST; Write-Output 'SOURCE OK' } catch { Write-Output ('SOURCE FAILED: ' + \$_.Exception.Message); Write-Output ('STACK: ' + \$_.ScriptStackTrace) }"
             echo "== regex checks =="
             powershell -NoProfile -Command "\$t = [IO.File]::ReadAllText('diag.ps1'); \$m = [regex]::Matches(\$t, '(?m)^(\$Build = |BUILD=)0(?=\s)'); Write-Output ('diag.ps1 count: ' + \$m.Count)"
+            echo "== parse all four =="
+            powershell -NoProfile -Command "foreach (\$f in 'diag.ps1', 'tools.ps1', 'tests/test.ps1', 'tests/tools.ps1') { \$errs = \$null; \$null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path \$f), [ref]\$null, [ref]\$errs); if (\$errs) { Write-Output ('PARSE ' + \$f + ': ' + \$errs.Count); foreach (\$e in \$errs) { Write-Output ('  ' + \$f + ' строка ' + \$e.Extent.StartLineNumber + ': ' + \$e.Message) } } else { Write-Output ('PARSE ' + \$f + ': ok') } }"
+            echo "== test.ps1 head =="
+            powershell -NoProfile -Command "\$b = [IO.File]::ReadAllBytes('tests/test.ps1'); Write-Output ('first bytes: ' + ((\$b[0..5] | ForEach-Object { \$_.ToString('X2') }) -join ' '))"
           } > builddiag-result.txt 2>&1
           git config user.email "builddiag@example.com"
           git config user.name "builddiag"
