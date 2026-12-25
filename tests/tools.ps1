@@ -1,4 +1,4 @@
-﻿# Проверяет tools.ps1 на настоящей Windows: ставит принтеры и драйвер, запускает каждый инструмент и смотрит, что изменилось на самом деле.
+# Проверяет tools.ps1 на настоящей Windows: ставит принтеры и драйвер, запускает каждый инструмент и смотрит, что изменилось на самом деле.
 # Меняет настройки Windows, поэтому работает только на тестовой машине с CI=true.
 if (-not $env:CI) { throw 'Тест меняет настройки Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'; $failed = 0
@@ -179,6 +179,30 @@ Use 'info-users'; Want 'администраторы' ($said -match "(?m)^    $e
 New-SmbShare -Name 'Обмен' -Path $env:TEMP -FullAccess (New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value | Out-Null
 Use 'info-shares'; Want 'общие папки' ($said -match 'Обмен — .*полный\. Полный доступ для всех' -and $said -match 'Подключено: \d' -and -not $bad) "$said $bad"
 Use 'info-keys'; Want 'ключи' ($said -match 'BIOS' -and -not $bad) "$said $bad"
+
+'── Файлы системы'
+$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$arch = switch -Regex ("$env:PROCESSOR_ARCHITEW6432 $env:PROCESSOR_ARCHITECTURE") { 'ARM64' { 'arm64'; break } '64' { 'x64'; break } default { 'x86' } }
+$tag = "win$($cv.CurrentBuildNumber)-$arch"
+$repo = 'C:\repo-test'; $null = New-Item $repo, "$repo\$tag" -ItemType Directory -Force
+$clean = "$env:SystemRoot\System32\where.exe"   # малый файл с подписью Microsoft: для проверки замены
+Copy-Item $clean "$repo\$tag\where.exe"
+$one = [ordered]@{ sha256 = (Get-FileHash "$repo\$tag\where.exe" -Algorithm SHA256).Hash.ToLower(); size = (Get-Item "$repo\$tag\where.exe").Length }
+$man = [ordered]@{ os = [ordered]@{ } }; $man.os[$tag] = [ordered]@{ files = [ordered]@{ 'where.exe' = $one } }
+[IO.File]::WriteAllText("$repo\manifest.json", ($man | ConvertTo-Json -Depth 5))
+$test = 'C:\repair-test\where.exe'; $null = New-Item 'C:\repair-test' -ItemType Directory -Force
+Copy-Item $clean $test
+[IO.File]::WriteAllBytes($test, [byte[]]::new(500))   # портим: хеш и подпись больше не совпадают
+Use 'files-repair' @{ Files = @($test); Repo = $repo }
+Want 'файл системы заменён чистой копией' ($said -match 'Заменил where\.exe' -and -not $bad -and ((Get-AuthenticodeSignature $test).Status -eq 'Valid')) "$said $bad"
+Use 'files-repair' @{ Files = @($test); Repo = $repo }
+Want 'уже в порядке' ($said -match 'в порядке' -and -not $bad) "$said $bad"
+Use 'files-repair' @{ Files = @('C:\repair-test\none.exe'); Repo = $repo }
+Want 'нет такого файла' ($said -match 'нет: чинить нечего' -and -not $bad) "$said $bad"
+if (Test-Path "$env:SystemRoot\System32\calc.exe") { Copy-Item "$env:SystemRoot\System32\calc.exe" 'C:\repair-test\calc.exe'; Use 'files-repair' @{ Files = @('C:\repair-test\calc.exe'); Repo = $repo }; Want 'нет в манифесте' ($said -match 'нет в манифесте' -and -not $bad) "$said $bad" }
+Use 'files-repair' @{ Files = @($test); Repo = 'C:\нет такого репозитория' }
+Want 'репозиторий недоступен' ($said -match 'Репозиторий чистых файлов недоступен' -and -not $bad) "$said $bad"
+Remove-Item C:\repair-test, C:\repo-test -Recurse -Force
 
 '── Место и ремонт'
 $null = fsutil file createnew C:\big-test.bin 900000000; Use 'disk-usage'; Want 'что занимает место' ($said -match 'Диск C:\\ занято' -and $said -match 'C:\\big-test\.bin' -and $said -match 'ГБ  C:\\Windows' -and -not $bad) "$said $bad"; Remove-Item C:\big-test.bin

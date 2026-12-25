@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Инструменты программы IT CSL Helper: печать, сеть, ремонт Windows, сведения о компьютере.
 .DESCRIPTION
@@ -595,6 +595,53 @@ $Tools += @{
         Step 'Проверяю хранилище компонентов Windows, это долго'; $code = Invoke-Program dism.exe '/online /cleanup-image /restorehealth'
         Step 'Проверяю системные файлы'; $null = Invoke-Program sfc.exe '/scannow' ([Text.Encoding]::Unicode)
         Say $(if ($code) { 'DISM закончил с ошибкой 0x{0:x8}. Подробности: C:\Windows\Logs\DISM\dism.log' -f $code } else { 'Готово. Подробности: C:\Windows\Logs\CBS\CBS.log' })
+    }
+    'files-repair' = {
+        # Files — какие файлы чинить (без параметра — все из Get-SystemFiles); Repo — адрес репозитория чистых файлов.
+        $repo = if ($a.Repo) { "$($a.Repo)" } else { 'https://github.com/zigorminsk-debug/it-helper-files/raw/main' }
+        $tag = Get-RepoTag
+        try {
+            Step 'Скачиваю манифест чистых файлов'
+            $text = if ($repo -match '^https?://') { Get-Web "$repo/manifest.json" } else { [IO.File]::ReadAllText((Join-Path $repo 'manifest.json')) }
+            $manifest = $text | ConvertFrom-Json
+            $one = $manifest.os.PSObject.Properties[$tag]
+            if (-not $one) { throw "в репозитории нет манифеста для $tag" }
+            $files = $one.Value.files
+        } catch {
+            Say "Репозиторий чистых файлов недоступен: $(Get-Reason $_). Составьте его по README репозитория и запустите make-repo.ps1 на чистой Windows."
+            return
+        }
+        $dir = "$env:SystemRoot\System32"; $tmp = "$env:windir\Temp\it-csl-files"; $null = New-Item $tmp -ItemType Directory -Force -ErrorAction SilentlyContinue
+        $names = @(if ($a.Files) { @($a.Files) } else { Get-SystemFiles })
+        $done = 0; $skip = @(); $fail = @()
+        foreach ($n in $names) {
+            Step "Проверяю $n"; $f = if ([IO.Path]::IsPathRooted($n)) { $n } else { "$dir\$n" }
+            if (-not (Test-Path -LiteralPath $f)) { Say "$n на компьютере нет: чинить нечего."; $skip += "$n: файла нет"; continue }
+            $entry = $files.PSObject.Properties[$n]
+            if (-not $entry) { Say "$n нет в манифесте для $tag: из репозитория его не скачаем."; $fail += "$n: нет в манифесте"; continue }
+            $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
+            $sig = Get-AuthenticodeSignature -LiteralPath $f
+            if ("$($sig.Status)" -eq 'Valid' -and "$($entry.Value.sha256)" -eq $hash) { Say "$n в порядке."; $skip += "$n: в порядке"; continue }
+            Step "Скачиваю чистую копию $n"
+            $old = "$f.bad-it-csl"
+            try {
+                $clean = "$tmp\$n"
+                if ($repo -match '^https?://') { Save-Web "$repo/$tag/$n" $clean 0 1 } else { Copy-Item -LiteralPath (Join-Path $repo "$tag\$n") $clean -Force }
+                $csig = Get-AuthenticodeSignature -LiteralPath $clean
+                if ("$($csig.Status)" -ne 'Valid' -or "$($csig.SignerCertificate.Subject)" -notmatch 'Microsoft') { throw "скачанная копия не подписана Microsoft: $($csig.Status)" }
+                $null = Invoke-Program takeown.exe "/f `"$f`" /A" -Quiet
+                $null = Invoke-Program icacls.exe "/grant `"*S-1-5-32-544:F`" `"$f`"" -Quiet
+                if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+                Rename-Item -LiteralPath $f $old -ErrorAction SilentlyContinue
+                try { Copy-Item -LiteralPath $clean $f -Force; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower() -ne "$($entry.Value.sha256)") { throw 'хеш заменённого файла не совпадает с манифестом' } }
+                catch { if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath $old $f -Force } ; throw }
+                Say "Заменил $n."
+                $done++
+            } catch { Say "$n не починился: $(Get-Reason $_)"; $fail += "$n: не починился" }
+        }
+        if ($fail) { Say "Заменено $done, не удалось: $($fail -join ', ')." } elseif ($done) { Say "Заменено $done файла. Остальные в порядке." } else { Say 'Все проверенные файлы в порядке.' }
+        Send @{ Data = @{ Tag = $tag; Repo = $repo; Replaced = $done; Skipped = $skip; Failed = $fail } }
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
     'wu-reset' = {
         $names = 'wuauserv', 'usosvc', 'bits', 'cryptsvc'; Step 'Останавливаю службы обновления'

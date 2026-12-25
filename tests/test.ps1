@@ -1,4 +1,4 @@
-﻿# Проверяет diag.ps1 на настоящей Windows: пишет в журналы образцы событий, ломает службу, принтер и диск
+# Проверяет diag.ps1 на настоящей Windows: пишет в журналы образцы событий, ломает службу, принтер и диск
 # и смотрит, всё ли нашлось. Портит журналы, поэтому работает только на тестовой машине с CI=true.
 if (-not $env:CI) { throw 'Тест пишет в журналы Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'
@@ -144,7 +144,9 @@ Write-Typed 'Microsoft-Windows-Ntfs' 98 @{ 0 = 'Q:' } 4   # «том испра�
 Write-Classic 'System' 'disk' 157 '\Device\Harddisk77\DR77', '77'   # образ, который отпустила программа копирования
 Write-Classic 'Veeam Backup' 'Veeam MP' 190 @("Backup job 'Ночная копия' finished with Failed.")
 
-$expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; 'eol-office' = 'Office 2010 из дистрибутива'; backup = 'задание Veeam' }
+$task = "$env:SystemRoot\System32\taskmgr.exe"   # диспетчер задач не лежит в памяти: файл можно безопасно портить
+if (Test-Path $task) { [IO.File]::WriteAllBytes($task, [byte[]]::new(400)); "        портил $task" }
+$expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; 'eol-office' = 'Office 2010 из дистрибутива'; backup = 'задание Veeam'; files = 'Файлы системы повреждены' }
 if (-not (Get-Printer -Name 'Бухгалтерия' -ErrorAction SilentlyContinue)) { $expect.Remove('printer'); '        принтер: нет подходящего драйвера' }
 $raw = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
 $one = $raw | ConvertFrom-Json
