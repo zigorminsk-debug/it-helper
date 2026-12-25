@@ -1,0 +1,1 @@
+﻿$env:SHOW = 1; powershell -NoProfile -ExecutionPolicy Bypass -File C:\it-helper\tests\test.ps1; $code = $LASTEXITCODE; Copy-Item "$env:TEMP\example.html", "$env:TEMP\fleet.html" C:\vm\files -EA 0; "код $code"; exit 0

@@ -1,4 +1,4 @@
-# После каждой отправки кода: собрать it-helper.exe, испытать на настоящих поломках и опубликовать под следующим номером.
+# После каждой отправки кода: собрать it-csl-helper.exe, испытать на настоящих поломках и опубликовать под следующим номером.
 # Номер достаётся только сборке, прошедшей все задания. Как с этим работать, написано в AGENTS.md.
 name: Сборка
 on: { push: { branches: ['**'] } }
@@ -25,7 +25,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Number ${{ steps.number.outputs.number }}
       - uses: actions/upload-artifact@v7
         if: steps.number.outputs.number
-        with: { name: it-helper, path: dist, if-no-files-found: error }
+        with: { name: it-csl-helper, path: dist, if-no-files-found: error }
 
   program:
     needs: build
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { name: it-helper, path: dist }
+        with: { name: it-csl-helper, path: dist }
       - name: Открыть программу, нажать кнопки, прочитать страницы
         shell: pwsh
         run: |
@@ -67,6 +67,20 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: 'reports-${{ matrix.os }}', path: reports }
+
+  tools:
+    needs: build
+    if: needs.build.outputs.number
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Каждый инструмент и то, что он изменил
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\tools.ps1
 
   linux:
     needs: build
@@ -103,7 +117,7 @@ jobs:
       - run: docker run --rm -v "$PWD:/w:ro" '${{ matrix.image }}' bash -c 'bash /w/tests/test.sh && { bash /w/diag.sh --seconds 1; [ $? -le 2 ]; }'
 
   publish:   # всё прошло: сборка получает номер
-    needs: [build, program, windows, linux, containers]
+    needs: [build, program, windows, tools, linux, containers]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: { contents: write }
@@ -112,13 +126,13 @@ jobs:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v8
-        with: { name: it-helper, path: dist }
+        with: { name: it-csl-helper, path: dist }
       - name: Тег
         run: |
           bash .github/number.sh --notes > notes.md
           git push origin "HEAD:refs/tags/$TAG"
       - name: Выпуск
-        run: gh release create "$TAG" dist/it-helper.exe dist/it-helper-scripts.zip --title "Сборка ${TAG#build-}" --notes-file notes.md --verify-tag --latest
+        run: gh release create "$TAG" dist/it-csl-helper.exe dist/it-csl-helper-scripts.zip --title "Сборка ${TAG#build-}" --notes-file notes.md --verify-tag --latest
       - name: Выпуск не вышел, номер снова свободен
         if: failure() || cancelled()
         run: if git ls-remote origin "refs/tags/$TAG" | grep -q "^$GITHUB_SHA" && ! gh release view "$TAG" > /dev/null; then git push --delete origin "$TAG"; fi

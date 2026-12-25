@@ -1,6 +1,6 @@
-﻿# Проверяет it-helper.exe так, как им пользуются: открывает окно, нажимает кнопки, заполняет поля и читает страницу.
+﻿# Проверяет it-csl-helper.exe так, как им пользуются: открывает окно, нажимает кнопки, заполняет поля и читает страницу.
 # Меняет настройки, службы и учётные записи Windows, поэтому работает только на тестовой машине с CI=true.
-param([string]$Exe = "$PSScriptRoot\..\dist\it-helper.exe", [string]$Shots = "$env:TEMP\shots")
+param([string]$Exe = "$PSScriptRoot\..\dist\it-csl-helper.exe", [string]$Shots = "$env:TEMP\shots")
 if (-not $env:CI) { throw 'Тест меняет настройки Windows. Запускайте его только на тестовой машине с CI=true.' }
 $ErrorActionPreference = 'Stop'; $failed = 0; $Exe = (Resolve-Path $Exe).ProviderPath
 trap { "::error::Тест прервался на строке $($_.InvocationInfo.ScriptLineNumber): $_" -replace '\r?\n', ' '; break }
@@ -47,11 +47,11 @@ function Wait-For([string]$What, [scriptblock]$Do, [int]$Seconds = 20) {
     $until = (Get-Date).AddSeconds($Seconds)
     do { $x = try { & $Do } catch { $null }; if ($x) { return $x }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $until)
     try { Shot 'error' } catch { }
-    throw "не дождались: $What. На экране: $(try { Read-Page } catch { "ничего, $_" })"
+    $page = try { Read-Page } catch { "ничего, $_" }; throw "не дождались: $What. На экране: $($page -replace '\s+', ' ')"
 }
 function Stop-App { if ($app -and -not $app.HasExited) { $null = taskkill.exe /T /F /PID $app.Id; $null = $app.WaitForExit(10000) } }
 function Start-App([switch]$Weak) {   # Weak — без прав администратора
-    if ($Weak) { $null = runas.exe /trustlevel:0x20000 "`"$Exe`""; $script:app = Wait-For 'программа без прав' { Get-Process it-helper -ErrorAction SilentlyContinue | Select-Object -First 1 } }
+    if ($Weak) { $null = runas.exe /trustlevel:0x20000 "`"$Exe`""; $script:app = Wait-For 'программа без прав' { Get-Process it-csl-helper -ErrorAction SilentlyContinue | Select-Object -First 1 } }
     else { $script:app = Start-Process $Exe -PassThru }
     $null = Wait-For 'первая страница' { $app.Refresh(); $script:main = $app.MainWindowHandle; Test-Part 'local' } 60
 }
@@ -69,7 +69,7 @@ function Click-Text([string]$Text) { Invoke-Page "[].filter.call(document.getEle
 function Type-In([string]$Id, [string]$Text) { Invoke-Page "document.getElementById('$Id').value = '$Text'"; Start-Sleep -Milliseconds 300 }
 function Wait-Result { $null = Wait-For 'итог проверки' { Test-Part 'again' } 300; Read-Page }
 function Get-Child([string]$Pattern) { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $Pattern }) }
-$garbage = "$env:TEMP\it-helper-*"
+$garbage = "$env:TEMP\it-csl-helper-*"
 function Wait-Message { $null = Wait-For 'сообщение на первой странице' { Test-Part 'message' } 60; Read-Page }
 function New-Drive([string]$Letter, [string]$Format) {   # виртуальный диск на 100 МБ
     Set-Content "$temp\dp.txt" "create vdisk file=`"$temp\$Letter.vhd`" maximum=100", "select vdisk file=`"$temp\$Letter.vhd`"", 'attach vdisk', 'create partition primary', "format fs=$Format quick", "assign letter=$Letter" -Encoding ASCII
@@ -99,9 +99,9 @@ Part 'Окно' {
     Click 'build'; Want 'ссылка открывается в браузере' (Wait-For 'браузер' { Get-Child 'zigorminsk-debug/it-helper/releases' } 40)
 }
 Part 'Остановка' {
-    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 3; Shot '2-progress'
+    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child 'Live = ' }; Start-Sleep 3; Shot '2-progress'
     Click 'stop'; $null = Wait-For 'возврат на первую страницу' { Test-Part 'local' }
-    Want 'кнопка «Остановить»' ((Read-Page) -match 'Проверка остановлена' -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) (Read-Page)
+    Want 'кнопка «Остановить»' ((Read-Page) -match 'Проверка остановлена' -and -not (Get-Child 'Live = ') -and -not (Test-Path $garbage)) (Read-Page)
 }
 Part 'Этот компьютер' {
     Click 'local'; $text = Wait-Result; Shot '3-result'
@@ -125,8 +125,11 @@ Part 'Прошлые проверки' {
 Part 'Машины в сети' {
     Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
     $password = "Пароль-$([guid]::NewGuid())"; $null = New-LocalUser diagadmin -Password (ConvertTo-SecureString $password -AsPlainText -Force); Add-LocalGroupMember -SID S-1-5-32-544 -Member diagadmin
-    Type-In 'names' 'localhost\nnohost.invalid\nroot@nohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1'
-    Click 'fleet'; Start-Sleep 2; Shot '6-fleet-progress'; $text = Wait-Result; Shot '7-fleet'
+    $fill = { Type-In 'names' 'localhost\nnohost.invalid\nroot@nohost.invalid'; Type-In 'user' "$env:COMPUTERNAME\\diagadmin"; Type-In 'password' $password; Type-In 'days' '1' }
+    $uac = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Set-ItemProperty $uac LocalAccountTokenFilterPolicy 0 -Type DWord   # так в обычной Windows: своему администратору по сети отказано
+    & $fill; Click 'fleet'; $null = Wait-Result; Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page; Want 'почему отказано в доступе' ($text -match 'LocalAccountTokenFilterPolicy') $text
+    Set-ItemProperty $uac LocalAccountTokenFilterPolicy 1 -Type DWord; Click 'tab-home'; $null = Wait-For 'первая страница' { Test-Part 'fleet' }
+    & $fill; Click 'fleet'; Start-Sleep 2; Shot '6-fleet-progress'; $text = Wait-Result; Shot '7-fleet'
     Want 'сводка по трём машинам' ($text -match 'Проверено: 3 машины' -and $text -match '(?m)^nohost\.invalid.*Не удалось подключиться' -and $text -match '(?m)^root@nohost\.invalid.*Не удалось подключиться' -and $text -match 'localhost[^\n]*(Срочно|Важно|К сведению|Сбоев не найдено)') $text
     Click-Text 'localhost'; $null = Wait-For 'страница машины' { Test-Part 'back' }; $text = Read-Page
     Want 'подробности машины из сводки' ($text -match 'Windows' -and $text -notmatch 'Не удалось подключиться') $text
@@ -136,16 +139,55 @@ Part 'Машины в сети' {
     Click 'fleet'; $text = Wait-Result; Shot '8-denied'
     Want 'неверный пароль назван, а проблемы не названы исправленными' ($text -match 'проверку не запустила' -and $text -notmatch '✓') $text
 }
+Part 'Печать' {
+    Add-PrinterPort -Name testport -PrinterHostAddress 192.0.2.50; Add-PrinterPort -Name 'nul:'; Add-Printer -Name 'Склад' -DriverName 'Microsoft Print To PDF' -PortName 'nul:'; Add-Printer -Name 'Архив' -DriverName 'Microsoft Print To PDF' -PortName testport
+    Click 'tab-print'; $null = Wait-For 'страница печати' { Test-Part 'printers-drop' } 90; $text = Read-Page; Shot '13-print'
+    Want 'служба, принтеры и связь с ними' ($text -notmatch 'object' -and $text -match 'Работает' -and $text -match '(?s)Архив.*не отвечает' -and $text -match 'Склад' -and $text -match 'Лишние драйверы: \d+') $text
+    Click 'rights-all'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Shot '14-ask'; Click 'no'; Start-Sleep 1; Want 'отказ ничего не меняет' (-not (Test-Part 'ask') -and (Read-Page) -match 'права обычные')
+    Click 'rights-all'; Click 'yes'; $null = Wait-For 'права для всех' { Test-Part 'rights-back' } 60; Want 'полные права для всех' ((Read-Page) -match 'полные права есть у всех' -and "$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -match 'FA;;;WD') (Read-Page)
+    Click 'rights-back'; Click 'yes'; $null = Wait-For 'обычные права' { Test-Part 'rights-all' } 60; Want 'обычные права вернулись' ("$((Get-Acl "$env:windir\System32\spool\PRINTERS").Sddl)" -notmatch ';;;WD')
+    Click 'printers-drop'; Start-Sleep 1; Want 'без галочек ничего не удаляется' (-not (Test-Part 'ask'))
+    Invoke-Page "[].forEach.call(document.querySelectorAll('.pick input'), function (b) { b.checked = b.title === 'Склад' || b.title === 'Архив'; })"; Click 'printers-drop'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'
+    $null = Wait-For 'итог удаления' { (Test-Part 'said') -and (Read-Page) -match 'далён принтер' } 60; $text = Read-Page; Shot '15-removed'
+    Want 'отмеченные принтеры удалены' ($text -match 'Удалён принтер «Склад»' -and $text -match 'Удалён принтер «Архив»' -and -not (Get-Printer | Where-Object Name -in 'Склад', 'Архив')) $text
+}
+Part 'Обновления' {
+    Click 'tab-updates'; $null = Wait-For 'сверка с уязвимостями' { (Read-Page) -match 'Чем закрыть' } 90; $text = Read-Page; Shot '19-updates'
+    Want 'сверка с уязвимостями' ($text -match 'Таблица уязвимостей от \d\d\.\d\d\.20\d\d' -and $text -match '(?m)^Windows' -and $text -match 'Закрытые: \d+|открыто уязвимостей: \d+' -and $text -notmatch 'Свежая таблица не скачалась|object|undefined|null') $text
+    Click 'find-default'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Включить и найти|Найти снова' } 600; if (Test-Part 'enable') { Click 'enable'; Click 'yes'; $null = Wait-For 'список обновлений' { (Read-Page) -match 'Найти снова' } 600 }
+    $text = Read-Page; Shot '20-offer'; Want 'что предлагает Windows' ($text -match 'Найти снова' -and $text -notmatch 'object|undefined') $text
+}
+Part 'Госпорталы' {
+    Click 'tab-portals'; $null = Wait-For 'список порталов' { (Read-Page) -match 'Что проверено' } 120; $text = Read-Page; Shot '21-portals'
+    Want 'порталы и настройки' ($text -match 'ЭСЧФ' -and $text -match 'Не хватает всем: Криптопровайдер Avest CSP' -and $text -match 'Режим Internet Explorer в Edge' -and $text -notmatch 'object|undefined') $text
+    Click 'portal-zone'; Click 'yes'; $null = Wait-For 'настройка узлов' { Test-Part 'said' } 120; $text = Read-Page; Want 'надёжные узлы настроены' ($text -match 'В надёжных узлах: vat\.gov\.by' -and $text -match '(?s)Надёжные узлы и ActiveX.{0,200}настроены') $text
+}
+Part 'Инструменты' {
+    Click 'tab-tools'; $null = Wait-For 'список инструментов' { Test-Part 'tool-net-host' }; Shot '16-tools'; $text = Read-Page
+    Want 'инструменты и окна Windows' ($text -match 'Восстановить файлы Windows' -and $text -match 'Службы' -and $text -notmatch 'DHCP') $text
+    Click-Text 'Службы'; $mmc = Wait-For 'окно служб' { Get-Child 'services\.msc' }; Want 'окно Windows открывается' $mmc; $mmc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Click 'tool-net-host'; $null = Wait-For 'поле адреса' { Test-Part 'field' }; Type-In 'field' 'nohost.invalid'; Click 'go'; $null = Wait-For 'ответ' { Test-Part 'copy' } 60; $text = Read-Page; Shot '17-address'
+    Want 'ответ инструмента' ($text -match 'Проверить адрес: nohost\.invalid' -and $text -match 'DNS: имени nohost\.invalid нет') $text
+    Click 'copy'; Start-Sleep 1; Want 'ответ копируется' ([Windows.Forms.Clipboard]::GetText() -match 'имени nohost\.invalid нет')
+    Click 'back'; Click 'tool-win-repair'; $null = Wait-For 'вопрос' { Test-Part 'ask' }; Click 'yes'; $null = Wait-For 'DISM' { Get-Child 'cleanup-image /restorehealth' } 60; Start-Sleep 2
+    Want 'пока инструмент работает, других страниц нет' ([Page]::Call((Get-Part 'tab-print'), 'disabled'))
+    Click 'stop'; $null = Wait-For 'остановка' { Test-Part 'said' } 30; Want 'инструмент останавливается' ((Read-Page) -match 'Остановлено на полпути' -and -not (Get-Child 'cleanup-image /restorehealth') -and -not (Test-Path $garbage)) "процессов: $(@(Get-Child 'cleanup-image /restorehealth').Count), папок: $(@(Get-Item $garbage).Count), держит: $((Get-Process | Where-Object Path -like '*\it-csl-helper-*').Name), внутри: $((Get-ChildItem $garbage -Recurse -Force | Select-Object -First 6 | ForEach-Object { "$($_.FullName) $($_.Attributes) $((Get-Acl -LiteralPath $_.FullName).Sddl)" }) -join '; '). $(Read-Page)"
+}
+Part 'О программе' {
+    Click 'tab-about'; $null = Wait-For 'страница' { (Read-Page) -match 'Разработчик' }; $text = Read-Page; Shot '18-about'; $about = (Get-Item $Exe).VersionInfo
+    Want 'разработчик на странице и в свойствах файла' ($text -match 'Группа компаний «Компьютерная безопасность»' -and $text -match 'csl\.by' -and $about.CompanyName -match 'Компьютерная безопасность' -and $about.ProductName -match '^IT CSL Helper' -and $app.MainWindowTitle -eq 'IT CSL Helper') "$text $($about.CompanyName) $($about.ProductName) $($app.MainWindowTitle)"
+}
 Part 'Закрытие во время проверки' {
-    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child '-Live' }; Start-Sleep 2
+    Click 'local'; $null = Wait-For 'проверка запустилась' { Get-Child 'Live = ' }; Start-Sleep 2
     $null = $app.CloseMainWindow(); $gone = $app.WaitForExit(20000)
-    Want 'за собой ничего не оставляет' ($gone -and -not (Get-Child '-Live') -and -not (Test-Path $garbage)) "закрылась: $gone, проверок: $(@(Get-Child '-Live').Count), папок: $(@(Get-Item $garbage).Count)"
+    Want 'за собой ничего не оставляет' ($gone -and -not (Get-Child 'Live = ') -and -not (Test-Path $garbage)) "закрылась: $gone, проверок: $(@(Get-Child 'Live = ').Count), папок: $(@(Get-Item $garbage).Count)"
 }
 Part 'Без прав администратора' -Weak {
     $text = Read-Page; Click 'local'; $result = Wait-Result; Shot '9-weak'
     Want 'проверка без прав администратора' ($text -match 'без прав администратора' -and $result -match 'Проверено сегодня' -and $result -match 'Не проверено') "$text $result"
+    Click 'tab-print'; $null = Wait-For 'печать' { Test-Part 'spool-restart' } 60; $text = Read-Page; Want 'печать без прав администратора' ($text -match 'не даст ей ничего изменить' -and $text -match 'Принтеры: \d' -and $text -match 'нужны права администратора') $text
     Click 'brand'; $null = Wait-For 'первая страница' { Test-Part 'local' }; Click-Text 'Перезапустить с правами'
-    $new = Wait-For 'новое окно' { Get-Process it-helper -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id | Select-Object -First 1 } 40   # прав на машинах GitHub оно не получит: запрос прав там выключен
+    $new = Wait-For 'новое окно' { Get-Process it-csl-helper -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id | Select-Object -First 1 } 40   # прав на машинах GitHub оно не получит: запрос прав там выключен
     Want 'кнопка «Перезапустить с правами»' $app.WaitForExit(20000) 'старое окно не закрылось'; $script:app = $new
 }
 
@@ -160,12 +202,34 @@ Part 'Политика: только подписанные скрипты' {
 Remove-Item $signed -Recurse
 Part 'PowerShell в ограниченном режиме' {
     $lock = '__PSLockdownPolicy'; [Environment]::SetEnvironmentVariable($lock, '4', 'Machine')   # без настоящей политики
-    try { Click 'local'; $text = Wait-Message } finally { [Environment]::SetEnvironmentVariable($lock, $null, 'Machine') }
-    Want 'ограниченный режим PowerShell назван' ($text -match 'ограничен политикой \(AppLocker') $text
+    try { Click 'local'; $text = Wait-Message; Click 'tab-print'; $null = Wait-For 'ответ печати' { Test-Part 'said' } 60; $print = Read-Page } finally { [Environment]::SetEnvironmentVariable($lock, $null, 'Machine') }
+    Want 'ограниченный режим PowerShell назван' ($text -match 'ограничен политикой \(AppLocker' -and $print -match 'ограничен политикой \(AppLocker') "$text $print"
+}
+Part 'Настоящий AppLocker' {   # скрипты разрешены только из папки Windows, программы — любые
+    $rule = '<FilePathRule Id="fd686d83-a829-4351-8ff4-27c7de5755d2" Name="Windows" Description="" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="%WINDIR%\System32\*" /></Conditions></FilePathRule>'
+    $policy = { param($Mode, $Rules) Set-Content "$env:TEMP\applocker.xml" "<AppLockerPolicy Version=`"1`"><RuleCollection Type=`"Script`" EnforcementMode=`"$Mode`">$Rules</RuleCollection></AppLockerPolicy>" -Encoding UTF8; Set-AppLockerPolicy -XmlPolicy "$env:TEMP\applocker.xml" }
+    $mode = { "$(& powershell.exe -NoProfile -Command '$ExecutionContext.SessionState.LanguageMode')" }
+    sc.exe config AppIDSvc start= auto; $null = sc.exe start AppIDSvc
+    $null = Wait-For 'AppIDSvc работает' { (Get-CimInstance Win32_Service -Filter "Name='AppIDSvc'").State -eq 'Running' } 60
+    & $policy Enabled $rule
+    try {
+        try { $null = Wait-For 'политика действует' { (& $mode) -eq 'ConstrainedLanguage' } 180 }
+        catch {
+            $svc = Get-CimInstance Win32_Service -Filter "Name='AppIDSvc'" | Select-Object State, StartMode
+            $eff = Get-AppLockerPolicy -Effective
+            $probe = "$env:TEMP\al-check.ps1"; Set-Content $probe '1' -ErrorAction SilentlyContinue
+            $dec = Test-AppLockerPolicy -Path $probe -ErrorAction SilentlyContinue
+            $ev = @(try { Get-WinEvent -LogName 'Microsoft-Windows-AppLocker/MSI and Script' -MaxEvents 8 -ErrorAction Stop | ForEach-Object { $_.Id } } catch { 'нет журнала' })
+            throw "$_ AppIDSvc: $($svc.State)/$($svc.StartMode) Режим: $(& $mode) Политика: $($eff.RuleCollections | Out-String) Решение: $($dec | Out-String) События: $($ev -join ',')"
+        }
+        Click 'local'; $text = Wait-Message; Want 'настоящий AppLocker назван' ($text -match 'ограничен политикой \(AppLocker') $text
+    } finally { & $policy NotConfigured ''; $null = Wait-For 'политика снята' { (& $mode) -eq 'FullLanguage' } 90 }
 }
 Part 'Служба WMI зависла' {
-    [Diagnostics.Process]::EnterDebugMode(); $wmi = Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Winmgmt'").ProcessId
-    "        вместе с ней живёт служб: $(@(Get-CimInstance Win32_Service -Filter "ProcessId=$($wmi.Id)").Count)"; $null = [Page]::NtSuspendProcess($wmi.Handle)   # как зависшая: жива, но не отвечает
+    $own = { (Get-CimInstance Win32_Service -Filter "Name='Winmgmt'").ProcessId }
+    if (@(Get-CimInstance Win32_Service -Filter "ProcessId=$(& $own)").Count -gt 1) { $null = sc.exe config Winmgmt type= own; Restart-Service Winmgmt -Force; Start-Sleep 5 }   # на Server 2016 в одном процессе с ней ещё десяток служб, без них не запустится и PowerShell
+    [Diagnostics.Process]::EnterDebugMode(); $wmi = Get-Process -Id (& $own)
+    $null = [Page]::NtSuspendProcess($wmi.Handle)   # как зависшая: жива, но не отвечает
     try {
         Click 'local'; $null = Wait-For 'проверка запустилась' { Test-Part 'stop' }; Start-Sleep 5; $clock = [Diagnostics.Stopwatch]::StartNew()
         Click 'stop'; $null = Wait-For 'возврат на первую страницу' { Test-Part 'local' }; Want 'при зависшей WMI проверка останавливается сразу' ($clock.Elapsed.TotalSeconds -lt 5) "$($clock.Elapsed.TotalSeconds) с"
@@ -180,15 +244,15 @@ Part 'Служба WMI зависла' {
 $temp = $env:TEMP; $history = "$env:LOCALAPPDATA\it-helper"; $was = $Exe
 New-Drive V ntfs; New-Drive W fat32; Copy-Item $Exe V:\; Copy-Item $Exe W:\; $null = New-Item V:\history -ItemType Directory
 Move-Item $history "$history.old"; $null = New-Item $history -ItemType Junction -Value V:\history; Fill-Drive V 24KB; $env:TEMP = $env:TMP = 'V:\'
-$Exe = 'V:\it-helper.exe'
+$Exe = 'V:\it-csl-helper.exe'
 Part 'Диск полон' { Click 'local'; $text = Wait-Message; Want 'на полном диске сказано, что делать' ($text -match 'Проверка не запустилась: .*с флешки') $text }
-$Exe = 'W:\it-helper.exe'
+$Exe = 'W:\it-csl-helper.exe'
 $null = Start-Process cmd.exe '/c ping -n 240 127.0.0.1 >nul & del C:\fill*.bin' -WindowStyle Hidden   # зависнет тест — место всё равно вернётся
 Fill-Drive C 256KB
 Part 'Диск полон, программа на флешке' {
     try { Click 'local'; $text = Wait-Result } finally { Remove-Item C:\fill*.bin }; Shot '12-full'
     Want 'с флешки проверка проходит и на полном диске' ($text -match 'Подробности' -and $text -match 'Заканчивается место на диске C:' -and $text -match 'Проверка не записана в историю' -and -not (Test-Part 'save')) $text
-    $left = @(Get-ChildItem W:\it-helper-*, V:\it-helper-*, V:\history -ErrorAction SilentlyContinue); Want 'на полном диске и флешке ничего не остаётся' (-not $left) "$($left.FullName)"
+    $left = @(Get-ChildItem W:\it-csl-helper-*, V:\it-csl-helper-*, V:\history -ErrorAction SilentlyContinue); Want 'на полном диске и флешке ничего не остаётся' (-not $left) "$($left.FullName)"
 }
 Remove-Item C:\fill*.bin -ErrorAction SilentlyContinue; $Exe = $was; $env:TEMP = $env:TMP = $temp; cmd.exe /c rmdir $history; Move-Item "$history.old" $history
 

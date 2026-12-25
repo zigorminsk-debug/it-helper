@@ -1,0 +1,10 @@
+subprocess.run('command -v dnsmasq || sudo apt-get install -y -qq --no-install-recommends dnsmasq-base > /dev/null', shell=True)
+wait('server-2022-ru')
+dc = clone('server-2022-ru', 'dc', lan=True).start(); dc.ready(15); fresh(dc)
+dc.run(script('domain', 'dc-make'), 40, restart=True); photo(dc, 'dc-made')
+dc.run(script('domain', 'dc-fresh'), 40); photo(dc, 'dc-fresh')
+wait('windows-10')
+pc = clone('windows-10', 'pc', lan=True).start(); pc.ready(15); fresh(pc)
+pc.run(script('domain', 'pc-join'), 20, restart=True); photo(pc, 'pc-joined')
+pc.run(script('domain', 'pc-fresh'), 40); photo(pc, 'pc-fresh')
+domain = True

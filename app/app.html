@@ -3,7 +3,7 @@
 <head>
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta charset="utf-8">
-<title>IT Helper</title>
+<title>IT CSL Helper</title>
 <!--
 Страница программы. Показывает её встроенный браузер Windows с движком Internet Explorer 11: сценарии пишем на ES5
 (без let, стрелочных функций, find, includes, fetch), стили без переменных, grid, sticky и details, flex: 1 1 0% — с процентом.
@@ -13,16 +13,21 @@ window.external — это класс Bridge из app.cs.
 <style>
 html, body { margin: 0; height: 100%; }
 body { display: flex; flex-direction: column; font: 15px/1.5 "Segoe UI", Tahoma, sans-serif; color: #1d2125; background: #fff; }
-header { display: flex; flex: 0 0 auto; align-items: center; padding: 5px 24px; border-bottom: 1px solid #d9dee3; background: #f5f7f9; }
+header { display: flex; flex: 0 0 auto; align-items: center; padding: 0 24px; border-bottom: 1px solid #d9dee3; background: #f5f7f9; }
 #brand { flex: 0 0 auto; padding: 4px 0; border: 0; background: none; color: #1d2125; font-weight: 600; font-size: 16px; }
 #brand:hover { color: #0b5cad; }
-#actions { flex: 1 1 0%; min-height: 41px; text-align: right; }   /* в узком окне кнопки переходят на вторую строку */
+#nav { flex: 1 1 0%; margin-left: 20px; }
+#nav button { padding: 9px 12px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; font-size: 14px; }
+#nav button.on { border-bottom-color: #0b5cad; font-weight: 600; }
+#nav button[disabled] { color: #8a939c; cursor: default; }
+#actions { flex: 0 0 auto; padding: 2px 24px; border-bottom: 1px solid #d9dee3; text-align: right; }   /* в узком окне кнопки переходят на вторую строку */
+#actions:empty { display: none; }
 #build { flex: 0 0 auto; margin-left: 20px; font-size: 13px; white-space: nowrap; }
 #scroll { flex: 1 1 auto; overflow: auto; outline: 0; }
 main { display: block; max-width: 880px; margin: 0 auto; padding: 28px 24px 64px; }
 h1 { margin: 0 0 4px; font-size: 27px; line-height: 1.2; font-weight: 600; word-wrap: break-word; }
 h2 { margin: 36px 0 8px; font-size: 19px; line-height: 1.3; font-weight: 600; }
-h1 + h2, h2.top { margin-top: 0; }
+h2.top { margin-top: 0; }
 h3 { margin: 0 0 6px; font-size: 18px; line-height: 1.35; font-weight: 600; }
 p { margin: 6px 0; }
 a { color: #0b5cad; }
@@ -37,9 +42,11 @@ button.main:hover { background: #084a8c; border-color: #084a8c; color: #fff; }
 button.link { padding: 0; border: 0; background: none; color: #0b5cad; text-align: left; }
 button.link:hover { text-decoration: underline; }
 button:focus, a:focus, input:focus, textarea:focus { outline: 2px solid transparent; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #0b5cad; }
-header button.act { margin: 3px 0 3px 8px; font-size: 14px; }
+button.act { margin: 3px 0 3px 8px; font-size: 14px; }
+.row button { margin: 0 8px 8px 0; }
 input, textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid #b9c1c9; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
 textarea { height: 156px; overflow: auto; resize: vertical; font: 14px/1.5 Consolas, monospace; }
+input[type=checkbox] { width: auto; margin: 4px 0 0; }
 label { display: block; margin: 0 0 12px; font-weight: 600; }
 label input, label textarea { display: block; margin-top: 4px; font-weight: 400; }
 .cols { display: flex; margin: 12px 0; }
@@ -52,6 +59,10 @@ label input, label textarea { display: block; margin-top: 4px; font-weight: 400;
 .tag.crit { background: #b3261e; }
 .tag.warn { background: #8a5300; }
 .tag.info { background: #56606b; }
+.dot { font-weight: 600; }
+.dot.crit { color: #b3261e; }
+.dot.warn { color: #8a5300; }
+.dot.ok { color: #1c6b36; }
 .new { display: block; margin-top: 4px; color: #0b5cad; font-size: 13px; font-weight: 600; }
 
 table { width: 100%; margin: 8px 0; border-collapse: collapse; }
@@ -60,6 +71,7 @@ th { color: #56606b; font-size: 13px; font-weight: 600; }
 .num { text-align: right; white-space: nowrap; }
 .history td:first-child { width: 1%; padding-right: 32px; white-space: nowrap; color: #56606b; }
 .history td:last-child { white-space: nowrap; text-align: right; padding-right: 0; }
+.plain td:last-child { white-space: normal; text-align: left; }
 
 .toc { margin: 18px 0 0; padding: 0; list-style: none; }
 .toc li { padding: 2px 0 2px 14px; border-left: 4px solid #56606b; }
@@ -77,6 +89,16 @@ ol li { margin: 4px 0; }
 code { padding: 1px 5px; border-radius: 3px; background: #eef1f4; font: 13px/1.5 Consolas, monospace; cursor: pointer; }
 code:hover { background: #d8e6f5; }
 .changes { margin: 16px 0 0; padding: 10px 14px; border-left: 4px solid #1c6b36; background: #eef6f0; }
+.pick td:first-child { width: 1%; }
+.fix td:last-child { padding-right: 0; text-align: right; white-space: nowrap; }
+.checks td:last-child { width: 44%; padding-right: 0; }
+.tools { display: flex; flex-wrap: wrap; margin: 0 -12px; }
+.tools > div { box-sizing: border-box; width: 50%; padding: 6px 12px 12px; }
+.tools b, .tools button.link { font-weight: 600; }
+pre { margin: 12px 0; font: 13px/1.55 Consolas, monospace; white-space: pre-wrap; word-wrap: break-word; }
+.shade { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(29, 33, 37, .45); }
+#ask { box-sizing: border-box; width: 520px; max-height: 80%; margin: 90px auto 0; padding: 22px 26px 14px; overflow: auto; border-radius: 6px; background: #fff; }
+#ask .row { margin: 18px 0 0; }
 .fold { border-top: 1px solid #d9dee3; }
 .fold > button { width: 100%; padding: 10px 0; font-weight: 600; }
 .fold > div { padding: 0 0 14px; }
@@ -88,17 +110,19 @@ code:hover { background: #d8e6f5; }
 </head>
 <body>
 <header>
-  <button id="brand" title="К началу">IT Helper</button>
-  <div id="actions"></div>
+  <button id="brand" title="К началу">IT CSL Helper</button>
+  <div id="nav"></div>
   <a id="build" href="https://github.com/zigorminsk-debug/it-helper/releases"></a>
 </header>
+<div id="actions"></div>
 <div id="scroll" tabindex="-1"><main id="main"></main></div>
 <script>
 'use strict';
 var api = window.external, page = document.getElementById('main'), actions = document.getElementById('actions'), scroller = document.getElementById('scroll');
 var LEVELS = ['crit', 'warn', 'info'], NAMES = { crit: 'Срочно', warn: 'Важно', info: 'К сведению' };
 var form = { names: '', user: '', password: '', days: '14' };   // живёт, пока открыто окно, на диск не пишется
-var run = null, elevated = true;
+var run = null, job = null, elevated = true, tab = 'home';   // run — идёт проверка, job — работает инструмент
+var TABS = [['home', 'Проверка', function () { home(); }], ['updates', 'Обновления', function () { updates(); }], ['print', 'Печать', function () { printing(); }], ['portals', 'Госпорталы', function () { portals(); }], ['tools', 'Инструменты', function () { tools(); }], ['about', 'О программе', function () { about(); }]];
 
 /* ── Построение страницы ── */
 
@@ -120,6 +144,8 @@ function button(text, action, className, id) { return el('button', { type: 'butt
 function link(url, text) { return /^https?:\/\//.test(url) ? el('a', { href: url }, text) : null; }
 function show(buttons, content) {
   actions.textContent = ''; add(actions, buttons);
+  document.getElementById('nav').textContent = '';
+  add(document.getElementById('nav'), TABS.map(function (t) { var b = button(t[1], function () { tab = t[0]; t[2](); }, t[0] === tab ? 'on' : '', 'tab-' + t[0]); b.disabled = !!(run || job); return b; }));
   page.textContent = ''; add(page, content);
   scroller.scrollTop = 0; scroller.focus();   // чтобы сразу работали стрелки и PageDown
 }
@@ -139,7 +165,24 @@ function toast(text) {
   document.body.appendChild(t);
   setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 1200 + 50 * text.length);
 }
+function ask(title, text, yes, action) {   // вопрос перед тем, как что-то изменить
+  var shade = el('div', { className: 'shade' }, el('div', { id: 'ask' }, el('h3', null, title), [].concat(text).map(function (t) { return t ? el('p', null, t) : null; }),
+    el('p', { className: 'row' }, button(yes, function () { close(); action(); }, 'main', 'yes'), button('Отмена', close, '', 'no'))));
+  function close() { document.body.removeChild(shade); document.body.onkeydown = null; }
+  document.body.appendChild(shade); document.getElementById('no').focus();
+  document.body.onkeydown = function (e) {   // клавишей Tab из вопроса не выйти, Esc — отказ
+    if (e.keyCode === 27) close();
+    if (e.keyCode === 9) { e.preventDefault(); document.getElementById(document.activeElement.id === 'no' ? 'yes' : 'no').focus(); }
+  };
+}
 function copy(text, done) { api.Copy(text); toast(done || 'Скопировано'); }
+function weak(text) {   // без прав администратора
+  return elevated ? null : el('div', { className: 'warnbar' }, 'Программа запущена без прав администратора: ' + text + ' ', button('Перезапустить с правами', function () { api.Elevate(); }, 'link'));
+}
+function reason(error) {   // что ответил сам скрипт
+  return error !== 'CLM' ? error : 'PowerShell на этом компьютере ограничен политикой (AppLocker или App Control). Запустите программу от имени администратора. Не помогло: разрешите в политике файлы diag.ps1 и tools.ps1 по хешу, они лежат в it-csl-helper-scripts.zip.';
+}
+function complaint(error) { return (error || '').replace(/\s+\+ CategoryInfo[\s\S]*/, ''); }   // что PowerShell написал в поток ошибок
 
 /* ── Данные ── */
 
@@ -170,6 +213,7 @@ function before(head, key) {   // с чем сравнивать: после р�
 /* ── Начало ── */
 
 function home(message, all) {   // all — показать всю историю
+  tab = 'home';
   var days, names, user, password, old = history(), shown = old.slice(0, all ? old.length : 12);
   function keep() { form.days = days.value; form.names = names.value; form.user = user.value; form.password = password.value; }
   function local() { keep(); start([], null); }
@@ -182,10 +226,10 @@ function home(message, all) {   // all — показать всю истори�
     start(all, null);
   }
   show(null, [
-    elevated ? null : el('div', { className: 'warnbar' }, 'Программа запущена без прав администратора: SMART, часть журналов и служб она не увидит. ', button('Перезапустить с правами', function () { api.Elevate(); }, 'link')),
+    weak('SMART, часть журналов и служб она не увидит.'),
     message ? el('div', { className: 'warnbar', id: 'message' }, message) : null,
     el('h2', { className: 'top' }, 'Этот компьютер'),
-    el('p', null, el('b', null, api.Host), '. Проверка займёт около минуты. Программа только читает и ничего не меняет.'),
+    el('p', null, el('b', null, api.Host), '. Проверка займёт около минуты. Она только читает и ничего не меняет.'),
     el('p', null, button('Проверить этот компьютер', local, 'main', 'local')),
     el('h2', null, 'Машины в сети'),
     el('div', { className: 'cols' },
@@ -235,7 +279,7 @@ function engineLine(text) {   // вызывает программа: очере
     id = '|' + m.Found;
     if (!run.found[id]) { run.found[id] = true; run.list.appendChild(el('li', { className: m.Level }, m.Found)); }
   }
-  if (m.Error) run.error = m.Error === 'CLM' ? 'PowerShell на этом компьютере ограничен политикой (AppLocker или App Control). Запустите программу от имени администратора. Не помогло: разрешите в политике файл diag.ps1 по хешу, он лежит в it-helper-scripts.zip.' : m.Error;
+  if (m.Error) run.error = reason(m.Error);
   if (m.Result) {
     run.results.push(m);
     row = run.rows[keyOf(m.Result)];
@@ -247,7 +291,7 @@ function engineEnd(error) {   // вызывает программа: diag.ps1 �
   var r = run, one, view, head;
   if (!r) return;
   run = null; clearInterval(r.timer);
-  if (!r.results.length) { home(r.stopped ? 'Проверка остановлена.' : 'Проверка не удалась. ' + (r.error || (error || '').replace(/\s+\+ CategoryInfo[\s\S]*/, '') || 'Причина неизвестна.')); return; }
+  if (!r.results.length) { home(r.stopped ? 'Проверка остановлена.' : 'Проверка не удалась. ' + (r.error || complaint(error) || 'Причина неизвестна.')); return; }
   one = r.results[0].Result;
   head = { id: r.id, title: r.results.length > 1 ? machines(r.results.length) + ': ' + r.results.map(function (x) { return x.Result.Target || x.Result.Host; }).join(', ') : one.Target || one.Host, after: r.after, days: r.days, names: r.names, n: { crit: 0, warn: 0, info: 0 }, hosts: {} };
   r.results.forEach(function (x) {
@@ -347,16 +391,282 @@ function machine(view, i) {
   ]);
 }
 
+/* ── Инструменты: tools.ps1 ── */
+
+function tool(name, args, title, done) {   // done получает { data, lines, error, stopped }
+  job = { lines: [], data: null, error: '', began: new Date(), step: el('span', null, 'Запускаю'), clock: el('span', null, '0'), fill: el('div'), out: el('pre', { id: 'out' }), done: done };
+  job.fill.style.width = '2%';
+  try { api.Tool(name, JSON.stringify(args || {})); } catch (e) { job = null; done({ lines: [], error: 'Не запустилось: ' + e.message }); return; }
+  show([button('Остановить', function () { job.stopped = true; api.Stop(); }, 'act', 'stop')], [
+    el('h1', null, title), el('p', { className: 'sub' }, job.step, ' · ', job.clock, ' с'), el('div', { className: 'track' }, job.fill), job.out]);
+  job.timer = setInterval(function () { job.clock.textContent = Math.round((new Date() - job.began) / 1000); }, 500);
+}
+function toolLine(text) {   // вызывает программа: очередная строка из tools.ps1
+  var m = JSON.parse(text, function (k, v) { return v && typeof v === 'object' && !(v instanceof Array) && !Object.keys(v).length ? null : v; });   // пустое значение PowerShell 5.1 иногда отдаёт как {}
+  if (!job) return;
+  if (m.Step) { job.step.textContent = m.Step; if (m.Part === undefined) job.fill.style.width = '2%'; }
+  if (m.Part !== undefined) job.fill.style.width = Math.max(2, Math.round(100 * m.Part)) + '%';
+  if (m.Text !== undefined) { job.lines.push(m.Text); job.out.appendChild(document.createTextNode(m.Text + '\n')); scroller.scrollTop = scroller.scrollHeight; }
+  if (m.Data) job.data = m.Data;
+  if (m.Error) job.error = reason(m.Error);
+}
+function toolEnd(error) {   // вызывает программа: tools.ps1 закончил
+  var j = job;
+  if (!j) return;
+  job = null; clearInterval(j.timer);
+  if (!j.error && !j.stopped && !j.data && !j.lines.length) j.error = complaint(error) || 'Инструмент ничего не ответил.';
+  j.done(j);
+}
+function said(j) {   // что ответил инструмент — над страницей
+  if (!j || !(j.lines.length || j.error || j.stopped)) return null;
+  return el('div', { className: j.error || j.stopped ? 'warnbar' : 'changes', id: 'said' }, j.lines.map(function (l) { return el('div', null, l); }), j.error ? el('div', null, 'Не получилось: ' + j.error) : null, j.stopped ? el('div', null, 'Остановлено на полпути.') : null);
+}
+
+var TOOLS = [   // имена — из $Tools в tools.ps1; warn — вопрос перед запуском, input — что вписать
+  ['Сеть', [
+    { id: 'net-host', title: 'Проверить адрес', note: 'Имя в DNS, ping, открытые порты, срок сертификата. Для сервера, принтера, сайта.', input: 'Имя, адрес или имя:порт' },
+    { id: 'net-share', title: 'Проверить сетевую папку', note: 'Почему не открывается: 0x80070035, 0xc000a000, «нет доступа», не тот пароль.', input: 'Папка, например \\\\srv1\\docs' },
+    { id: 'net-flush', title: 'Обновить кэш имён и адресов', note: 'Сайт или сервер переехал, а компьютер помнит старый адрес.', warn: 'Windows забудет найденные адреса и узнает их заново. Соединения не прервутся.' },
+    { id: 'time-sync', title: 'Сверить часы', note: 'Часы ушли: не пускает домен, не работают сайты и ЭЦП.', warn: 'Служба времени запустится и поставит точное время. Если часы сильно ушли, оно изменится сразу.' },
+    { id: 'gp-update', title: 'Применить групповые политики', note: 'Сразу, не дожидаясь перезагрузки.', warn: 'Применятся все политики компьютера и того, кто за ним работает. Займёт до минуты.' },
+    { id: 'net-reset', title: 'Сбросить настройки сети', note: 'Сеть испортила чужая программа, остальное не помогло.', warn: 'Адреса, вписанные вручную, пропадут. Программа покажет их перед сбросом. Не делайте это на сервере и на компьютере, с которым вы связаны только по сети.' }]],
+  ['Windows', [
+    { id: 'update-get', title: 'Поставить обновление по номеру', note: 'Скачает его с сайта Microsoft и установит. Нужные сейчас — на странице «Обновления».', input: 'Номер обновления, например KB5143579', verb: 'Поставить', warn: 'Файл бывает до 5 ГБ, установка идёт от минуты до часа. Компьютер сам не перезагрузится.' },
+    { id: 'disk-usage', title: 'Что занимает место', note: 'Самые большие папки и файлы на всех дисках.' },
+    { id: 'disk-clean', title: 'Освободить место', note: 'Временные файлы, отчёты об ошибках, скачанные обновления.', warn: 'Удалятся временные файлы старше 3 дней, отчёты об ошибках программ, скачанные установщики обновлений и замещённые компоненты Windows. Документы, загрузки и корзина останутся.' },
+    { id: 'win-repair', title: 'Восстановить файлы Windows', note: 'DISM и SFC. Когда Windows сбоит или не ставит обновления.', warn: 'Займёт от 10 до 40 минут и нагрузит диск. Работать за компьютером можно.' },
+    { id: 'wu-reset', title: 'Починить Центр обновления', note: 'Начинает заново его кэш, если обновления не ищутся и не ставятся.', warn: 'Скачанные обновления загрузятся заново, а список прошлых обновлений в Параметрах станет пустым.' }]],
+  ['Сведения', [
+    { id: 'info-autorun', title: 'Что запускается само', note: 'Автозагрузка, задания и службы. Отмечает подозрительное.' },
+    { id: 'info-apps', title: 'Установленные программы', note: 'Список с версиями и датами.' },
+    { id: 'info-users', title: 'Кто администратор', note: 'Права администратора, учётные записи, кто сейчас вошёл.' },
+    { id: 'info-shares', title: 'Общие папки', note: 'Что открыто по сети, кому и кто подключён.' },
+    { id: 'info-keys', title: 'Ключи Windows и BitLocker', note: 'Сохраните их до работ с диском и BIOS.' }]]
+];
+var CONSOLES = [['services.msc', 'Службы'], ['devmgmt.msc', 'Устройства'], ['diskmgmt.msc', 'Диски'], ['eventvwr.msc', 'Журналы'], ['taskschd.msc', 'Планировщик'], ['lusrmgr.msc', 'Пользователи'], ['compmgmt.msc', 'Управление компьютером'], ['appwiz.cpl', 'Программы'],
+  ['ncpa.cpl', 'Сетевые подключения'], ['wf.msc', 'Брандмауэр'], ['certlm.msc', 'Сертификаты'], ['gpedit.msc', 'Политики'], ['resmon.exe', 'Монитор ресурсов'], ['regedit.exe', 'Реестр'], ['sysdm.cpl', 'Свойства системы'], ['dsa.msc', 'Пользователи домена'], ['dnsmgmt.msc', 'DNS'], ['dhcpmgmt.msc', 'DHCP'], ['virtmgmt.msc', 'Hyper-V']];
+
+function tools(focus) {
+  tab = 'tools';
+  show(null, [
+    el('h1', null, 'Инструменты'), el('p', { className: 'sub' }, 'Для этого компьютера, ' + api.Host + '. То, что меняет Windows, сначала спросит.'),
+    weak('ремонт и часть сведений не сработают.'),
+    TOOLS.map(function (g) {
+      return [el('h2', null, g[0]), el('div', { className: 'tools' }, g[1].map(function (t) { return el('div', null, button(t.title, function () { begin(t); }, 'link', 'tool-' + t.id), el('div', { className: 'sub' }, t.note)); }))];
+    }),
+    el('h2', null, 'Открыть в Windows'), el('p', { className: 'row' }, CONSOLES.filter(function (c) { return api.Has(c[0]); }).map(function (c) { return button(c[1], function () { api.OpenTool(c[0]); }); }))
+  ]);
+  if (focus) document.getElementById('tool-' + focus).focus();
+}
+function begin(t, was) {
+  var field;
+  function go(args) { tool(t.id, args, t.title, function (j) { outcome(t, args, j); }); }
+  function start(args) { if (t.warn) ask((args ? t.verb + ' ' + args.Name : t.title) + '?', t.warn, t.verb || 'Начать', function () { go(args); }); else go(args); }
+  function send() { if (field.value.trim()) start({ Name: field.value.trim() }); else field.focus(); }
+  if (!t.input) { start(); return; }
+  show(null, [back(t), el('h1', null, t.title), el('p', { className: 'sub' }, t.note), el('label', null, t.input, field = el('input', { id: 'field', value: was || '', spellcheck: false })), el('p', null, button(t.verb || 'Проверить', send, 'main', 'go'))]);
+  field.onkeydown = function (e) { if (e.keyCode === 13) send(); };
+  field.focus();
+}
+function back(t) { return el('p', null, button('← Инструменты', function () { tools(t.id); }, 'link', 'back')); }
+function outcome(t, args, j) {   // ответ инструмента строками
+  show([button(t.verb ? 'Другой номер' : t.input ? 'Другой адрес' : 'Повторить', function () { begin(t, args && args.Name); }, 'act', 'again'), j.lines.length ? button('Скопировать', function () { copy(t.title + ', ' + api.Host + '\r\n' + j.lines.join('\r\n')); }, 'act', 'copy') : null], [
+    back(t), el('h1', null, t.title + (args && args.Name ? ': ' + args.Name : '')),
+    j.error ? el('div', { className: 'warnbar', id: 'said' }, 'Не получилось: ' + j.error) : j.stopped ? el('div', { className: 'warnbar', id: 'said' }, 'Остановлено на полпути.') : null,
+    el('pre', { id: 'out' }, j.lines.join('\n'))]);
+}
+
+/* ── Печать ── */
+
+function printing(name, args, title) {   // без имени — просто прочитать
+  tool(name || 'print', args, title || 'Печать: читаю принтеры', printers);
+}
+function picker(rows) {   // столбец с галочками; list() — что отмечено
+  var boxes = rows.map(function (r) { return el('input', { type: 'checkbox', checked: !!r.on, title: r.name }); });
+  return { boxes: boxes, list: function () { return rows.filter(function (r, i) { return boxes[i].checked; }).map(function (r) { return r.name; }); } };
+}
+function printers(j) {
+  var d = j.data, all, junk, pick, drop, works;
+  tab = 'print';
+  if (!d) { show([button('Прочитать снова', function () { printing(); }, 'act main', 'again')], [el('h1', null, 'Печать'), weak('Windows не даст ей ничего изменить.'), said(j)]); return; }
+  all = list(d.Printers); works = d.State === 'Running';
+  junk = list(d.Drivers).filter(function (x) { return !x.Own && !list(x.Used).length; }).map(function (x) { return { name: x.Name, on: true, row: [x.Name, x.Maker, x.Version] }; });
+  list(d.Packages).forEach(function (x) { junk.push({ name: x.Inf, box: true, on: true, row: [x.File + ' (' + x.Inf + '), остались файлы', x.Maker, x.Version + ' от ' + x.Date] }); });
+  pick = picker(all.map(function (p) { return { name: p.Name }; })); drop = picker(junk);
+  function chosen(verb, action) { var n = pick.list(); if (n.length) action(n); else toast('Отметьте принтеры, которые нужно ' + verb); }
+  show([button('Прочитать снова', function () { printing(); }, 'act', 'again')], [
+    el('h1', null, 'Печать'), weak('Windows не даст ей ничего изменить.'), said(j),
+    el('h2', null, 'Служба печати'),
+    el('p', null, el('b', { className: 'dot ' + (works ? 'ok' : 'crit') }, works ? 'Работает' : d.Start === 'Disabled' ? 'Отключена' : 'Не работает'), works ? '. Заданий на диске: ' + d.Files + (d.Files ? ', ' + d.Size : '') + '.' : '. Без неё не печатает ни один принтер.'),
+    el('p', { className: 'row' }, button(works ? 'Перезапустить' : 'Включить и запустить', function () { ask(works ? 'Перезапустить службу печати?' : 'Включить службу печати?', works ? 'Печать прервётся на несколько секунд. Задания останутся в очереди.' : 'Она будет запускаться сама вместе с Windows.', works ? 'Перезапустить' : 'Включить', function () { printing('spool-restart', null, 'Служба печати'); }); }, works ? '' : 'main', 'spool-restart'),
+      button('Очистить очередь', function () { ask('Очистить очередь печати?', 'Пропадут все задания всех принтеров, в том числе те, что ещё не напечатаны.', 'Очистить', function () { printing('spool-clean', null, 'Очередь печати'); }); }, '', 'spool-clean')),
+    el('h3', null, 'Права на папку очереди'),
+    el('p', null, el('code', null, d.Folder), d.Everyone === null ? ': прочитать права не удалось.' : d.Everyone ? ': полные права есть у всех.' : ': права обычные, полные только у системы и администраторов.'),
+    el('p', { className: 'row' }, d.Everyone ? button('Вернуть обычные права', function () { ask('Вернуть обычные права?', 'Полные останутся у системы и администраторов. Печатать смогут все, как и раньше.', 'Вернуть', function () { printing('spool-rights', { Everyone: false }, 'Права на папку очереди'); }); }, '', 'rights-back')
+      : button('Дать полные права всем', function () { ask('Дать полные права всем?', ['Нужно, когда старая программа не печатает без прав администратора.', 'После этого любой пользователь сможет прочитать и удалить чужие задания печати. Вернуть обычные права можно здесь же.'], 'Дать права', function () { printing('spool-rights', { Everyone: true }, 'Права на папку очереди'); }); }, '', 'rights-all')),
+    works ? [
+      el('h2', null, 'Принтеры: ' + all.length),
+      all.length ? table(['', 'Принтер', 'Состояние', 'Заданий'], all.map(function (p, i) {
+        return [pick.boxes[i], [el('b', null, p.Name), p.Default ? ' · по умолчанию' : '', p.Shared ? ' · общий' : '', el('div', { className: 'sub' }, [p.Driver, p.At || p.Port].filter(String).join(' · '))],
+          [el('span', { className: 'dot ' + p.Level }, p.State), list(p.Supplies).map(function (s) { return el('div', { className: s.Left <= 10 ? 'dot warn' : 'sub' }, s.Name + ': ' + s.Left + '%'); }), p.Pages ? el('div', { className: 'sub' }, 'Напечатано страниц: ' + p.Pages) : null], p.Jobs];
+      }), [3], 'pick') : el('p', null, 'Принтеров нет.'),
+      all.length ? el('p', { className: 'row' },
+        button('Удалить выбранные', function () { chosen('удалить', function (n) { ask('Удалить принтеры: ' + n.length + '?', [n.join(', '), 'Их задания пропадут. Драйверы останутся, их можно удалить ниже.'], 'Удалить', function () { printing('print-remove', { Printers: n }, 'Удаляю принтеры'); }); }); }, '', 'printers-drop'),
+        button('Пробная страница', function () { chosen('проверить', function (n) { printing('print-test', { Printers: n }, 'Пробная страница'); }); }, '', 'printers-test'),
+        button('Вернуть в работу', function () { chosen('вернуть в работу', function (n) { ask('Вернуть в работу принтеры: ' + n.length + '?', [n.join(', '), 'Windows снимет с них паузу и режим «Работать автономно» и начнёт печатать то, что накопилось.'], 'Вернуть', function () { printing('print-online', { Printers: n }, 'Возвращаю в работу'); }); }); }, '', 'printers-online')) : null,
+      el('h2', null, 'Лишние драйверы' + (d.Drivers ? ': ' + junk.length : '')),
+      !d.Drivers ? el('p', null, 'Чтобы их найти, нужны права администратора.') : junk.length ? [el('p', { className: 'sub' }, 'Ими не пользуется ни один принтер этого компьютера. На сервере печати их могут брать другие компьютеры.'),
+        table(['', 'Драйвер', 'Производитель', 'Версия'], junk.map(function (x, i) { return [drop.boxes[i]].concat(x.row); }), null, 'pick'),
+        el('p', { className: 'row' }, button('Удалить выбранные', function () {
+          var n = drop.list(), boxes = junk.filter(function (x) { return x.box; }).map(function (x) { return x.name; });
+          if (!n.length) { toast('Отметьте драйверы, которые нужно удалить'); return; }
+          ask('Удалить драйверы: ' + n.length + '?', [n.join(', '), 'Служба печати может на несколько секунд остановиться.'], 'Удалить', function () {
+            printing('print-remove', { Drivers: n.filter(function (x) { return boxes.indexOf(x) < 0; }), Packages: n.filter(function (x) { return boxes.indexOf(x) >= 0; }) }, 'Удаляю драйверы'); });
+        }, '', 'drivers-drop'))] : el('p', null, 'Все чужие драйверы заняты принтерами, удалять нечего.'),
+      d.Drivers && fold('Остальные драйверы', table(['Драйвер', 'Производитель', 'Кто печатает'], list(d.Drivers).filter(function (x) { return x.Own || list(x.Used).length; }).map(function (x) { return [x.Name, x.Own ? 'часть Windows' : x.Maker, list(x.Used).join(', ')]; })))] : null
+  ]);
+}
+
+/* ── Обновления ── */
+
+var CATALOG = 'https://www.catalog.update.microsoft.com/Search.aspx?q=', fixes = {};   // data — сверка с уязвимостями, offer — что предлагает Windows, from — откуда
+function day(s) { return String(s).split('-').reverse().join('.'); }
+function updates(was) {   // was — ответ инструмента, после которого сверяемся заново
+  tool('updates', null, 'Обновления: сверяюсь с уязвимостями', function (j) { if (j.data) fixes.data = j.data; patches(j.data && was || j); });
+}
+function find(args) {
+  tool('updates-find', args, 'Ищу обновления', function (j) { if (j.data) { fixes.offer = j.data; fixes.from = args.From; } patches(j); });
+}
+function patches(j) {
+  var d = fixes.data, x = d && d.Open, offer = fixes.offer, rows = [], fine = [], open, shut, free, offers, pick, esu, again = d && d.Restart || j.data && j.data.Restart;
+  tab = 'updates';
+  if (!d) { show([button('Сверить снова', function () { updates(); }, 'act main', 'again')], [el('h1', null, 'Обновления'), said(j)]); return; }
+  function state(level, text) { return el('div', null, el('span', { className: 'dot ' + level }, text)); }
+  function get(kb, late, but, name) {   // поставить обновление с сайта Microsoft. but — о чём предупредить, name — написать номер на кнопке
+    return [button('Поставить' + (name ? ' ' + kb : ''), function () {
+      ask('Поставить ' + kb + '?', [but, 'Программа скачает его с сайта Microsoft и установит. Файл бывает до 5 ГБ, установка идёт от минуты до часа.', 'Компьютер сам не перезагрузится, но защита заработает после перезагрузки.', 'Какие сбои за этим обновлением уже известны, Microsoft пишет по ссылке «описание».'], 'Поставить', function () { tool('update-get', { Name: kb }, 'Ставлю ' + kb, function (r) { fixes.offer = null; updates(r); }); });
+    }, late ? 'main' : '', 'get-' + kb), el('div', null, link(CATALOG + kb, 'Каталог'), ' · ', link('https://support.microsoft.com/help/' + kb.slice(2), 'описание'))];
+  }
+  function cves(all) {
+    return table(['Уязвимость', 'Опасность', 'Закрывает'], all.map(function (c) {
+      return [[link('https://msrc.microsoft.com/update-guide/vulnerability/' + c.Id, c.Id), ' от ' + day(c.Day), el('div', null, c.Name), c.Note ? el('div', { className: 'sub' }, c.Note) : null], String(c.Score).replace('.', ',') + ' из 10', [c.By, c.Odd ? el('div', { className: 'dot warn' }, 'внеплановое') : null]];
+    }));
+  }
+  esu = x.End ? 'Поддержка этой Windows закончилась ' + day(x.End.Day) + '. ' + (x.End.Paid ? 'Заплатки новее получают только компьютеры с платным продлением ESU, а на этом его не видно: обычно Windows отменяет их установку.' : 'Обновите её до следующей версии: заплатки выходят там.') : null;
+  free = x.End && x.End.Free;   // последнее обновление, которое получали все: без продления можно поставить только его
+  open = list(x.Cve).filter(function (c) { return c.Open; }); shut = list(x.Cve).filter(function (c) { return !c.Open; });
+
+  if (x.Last) rows.push([[el('b', null, 'Windows'), open.length ? state('crit', 'открыто уязвимостей: ' + open.length) : x.Last.Have ? state('ok', 'всё закрыто') : state('warn', 'есть обновление новее')],
+    x.System, [x.Last.Build, el('div', { className: 'sub' }, x.Last.Kb + ' от ' + day(x.Last.Day) + (x.Last.Odd ? ', внеплановое' : '') + (x.End && x.End.Paid ? ', только с продлением' : '')),
+      x.Last.Stack ? el('div', { className: 'sub' }, 'перед ним встанет ' + x.Last.Stack) : null, x.Last.Before ? el('div', { className: 'sub' }, 'сначала нужно ' + x.Last.Before) : null, free ? el('div', { className: 'sub' }, 'для всех последнее — ' + free.Kb + ' от ' + day(free.Day)) : null],
+    x.Last.Have ? null : free ? get(free.Kb, true, null, true) : x.Last.Before ? get(x.Last.Before, true, null, true) : get(x.Last.Kb, open.length && !(x.End && x.End.Paid), esu)]);
+  if (x.Net) rows.push([[el('b', null, x.Net.Name), x.Net.Open ? state('crit', 'открыта ' + list(x.Net.Cve).join(', ')) : state('ok', 'всё закрыто')], x.Net.Have, [x.Net.Need, el('div', { className: 'sub' }, x.Net.Kb + ' от ' + day(x.Net.Day))], !x.Net.Open ? null : x.Last && x.Net.Kb === x.Last.Kb ? 'Закроет то же обновление' : get(x.Net.Kb, !(x.End && x.End.Paid), esu)]);
+  if (x.Exchange) rows.push([[el('b', null, 'Exchange Server'), x.Exchange.Open ? state('crit', 'открыты ' + list(x.Exchange.Cve).join(', ')) : null, list(x.Exchange.Bare).length ? state(x.Exchange.Guard ? 'warn' : 'crit', 'заплатки ещё нет: ' + list(x.Exchange.Bare).join(', ')) : null, !x.Exchange.Open && !list(x.Exchange.Bare).length ? state('ok', 'всё закрыто') : null],
+    x.Exchange.Have, x.Exchange.Kb || '', link('https://learn.microsoft.com/exchange/new-features/build-numbers-and-release-dates', 'Обновления Exchange')]);
+  if (x.SharePoint) rows.push([[el('b', null, 'SharePoint'), x.SharePoint.Open ? state('crit', 'открыты ' + list(x.SharePoint.Cve).join(', ')) : state('ok', 'всё закрыто')], x.SharePoint.Have, [x.SharePoint.Need, el('div', { className: 'sub' }, x.SharePoint.Kb)], link('https://learn.microsoft.com/officeupdates/sharepoint-updates', 'Обновления SharePoint')]);
+  if (x.Office) rows.push([[el('b', null, x.Office.Name), x.Office.Since ? state('warn', 'пропущены выпуски с ' + day(x.Office.Since)) : state('ok', 'обновлён')], x.Office.Have, x.Office.Last, x.Office.Since ? button('Обновить', function () { ask('Обновить Office?', 'Откроется окно его обновления. Word, Excel и Outlook оно попросит закрыть.', 'Обновить', function () { tool('office-update', null, 'Обновляю Office', patches); }); }, '', 'office-update') : null]);
+  if (x.Defender) rows.push([[el('b', null, 'Защитник Windows'), x.Defender.Open ? state('crit', 'открыта ' + list(x.Defender.Cve).join(', ')) : state('ok', 'всё закрыто')], x.Defender.Have, x.Defender.Need,
+    x.Defender.Open ? button('Обновить', function () { tool('defender-update', null, 'Обновляю Защитник', function (r) { updates(r); }); }, 'main', 'defender-update') : null]);
+  list(x.Sql).forEach(function (s) {
+    rows.push([[el('b', null, s.Name), s.Late ? state('warn', 'есть обновление безопасности') : state('ok', 'обновлён')], s.Have, [s.Need, el('div', { className: 'sub' }, s.Kb + ' от ' + day(s.Day))], s.Late ? [link(CATALOG + s.Kb, 'Каталог'), ' · ', link('https://support.microsoft.com/help/' + s.Kb.slice(2), 'описание')] : null]);
+  });
+  list(x.Apps).forEach(function (a) {
+    if (a.Open || list(a.New).length) rows.push([[el('b', null, a.Name), a.Open ? state('crit', 'открыта ' + a.Cve) : state('warn', 'новая уязвимость ' + list(a.New).join(', '))], a.Have, a.Open ? a.Need : 'последней версии', link(a.Url, 'Сайт программы')]);
+    else if (a.Name.indexOf('SQL Server') !== 0) fine.push(a.Name.indexOf(a.Have) < 0 ? a.Name + ' ' + a.Have : a.Name);
+  });
+
+  offers = offer && list(offer.List); pick = picker((offers || []).map(function (u) { return { name: u.Id, on: u.On }; }));
+  function search(text, from, main) { return button(text, function () { find({ From: from }); }, main ? 'main' : '', 'find-' + from); }
+  show([button('Сверить снова', function () { updates(); }, 'act', 'again')], [
+    el('h1', null, 'Обновления'), el('p', { className: 'sub' }, d.System + '. Таблица уязвимостей от ' + day(x.Date) + '.'), weak('ставить обновления Windows ей не даст.'),
+    d.Fresh ? null : el('div', { className: 'warnbar' }, 'Свежая таблица не скачалась, поэтому самые новые уязвимости здесь не видны. ' + d.Why), said(j),
+    again ? el('div', { className: 'warnbar', id: 'reboot' }, 'Обновления ждут перезагрузки: до неё защиты нет. ', button('Перезагрузить', function () { ask('Перезагрузить компьютер?', 'Через минуту закроются все программы у всех, кто сейчас работает на этом компьютере.', 'Перезагрузить', function () { tool('restart', null, 'Перезагрузка', patches); }); }, 'link', 'restart')) : null,
+    esu ? el('div', { className: 'warnbar', id: 'esu' }, esu) : null,
+    x.Known ? null : el('div', { className: 'warnbar' }, 'Для этой Windows, сборка ' + x.System + ', Microsoft заплаток не выпускает: её поддержка закончилась или это предварительная версия.'),
+    el('h2', null, 'Чем закрыть'), rows.length ? table(['Что', 'Стоит', 'Безопасно с', ''], rows, null, 'fix') : null,
+    fine.length ? el('p', { className: 'sub' }, 'Без известных открытых уязвимостей: ' + fine.join(', ') + '.') : null,
+    x.Known ? [el('h2', null, 'Уязвимости Windows, которыми уже пользуются'), open.length ? cves(open) : el('p', { className: 'good' }, 'Открытых нет.'), shut.length ? fold('Закрытые: ' + shut.length, cves(shut)) : null] : null,
+    el('h2', null, 'Что предлагает Windows'),
+    d.Wsus ? el('p', { className: 'sub' }, 'Обновления этого компьютера раздаёт сервер компании, ' + d.Wsus + '.') : null,
+    !offer ? el('p', { className: 'row' }, search('Найти обновления', 'default', true), d.Wsus ? search('Найти на сайте Microsoft', 'microsoft') : null)
+      : offer.Off ? el('p', null, 'Служба Центра обновления Windows отключена. ', button('Включить и найти', function () { ask('Включить службу обновления?', 'Её отключили вручную или другой программой. Тип запуска станет «Вручную», и Windows снова сможет искать и ставить обновления, в том числе сама.', 'Включить', function () { find({ From: fixes.from, Enable: true }); }); }, 'main', 'enable'))
+      : [offers.length ? table(['', 'Обновление', 'Размер'], offers.map(function (u, i) { return [pick.boxes[i], [u.Title, u.Driver ? el('div', { className: 'sub' }, 'драйвер') : null], u.Size]; }), [2], 'pick') : el('p', null, 'Ничего: всё, что она знает, уже стоит.' + (open.length ? ' Уязвимости при этом открыты, поставьте заплатку кнопкой выше.' : '')),
+        el('p', { className: 'row' }, offers.length ? button('Установить выбранные', function () {
+          var n = pick.list(); if (!n.length) { toast('Отметьте обновления, которые нужно установить'); return; }
+          ask('Установить обновления: ' + n.length + '?', 'Это может занять до часа. Компьютер сам не перезагрузится.', 'Установить', function () { tool('updates-install', { Ids: n, From: fixes.from }, 'Ставлю обновления', function (r) { fixes.offer = null; updates(r); }); });
+        }, 'main', 'install') : null, search('Найти снова', fixes.from))],
+    el('h2', null, 'Сайты для обновлений'),
+    table(null, [
+      [link('https://www.catalog.update.microsoft.com', 'Каталог Центра обновления'), 'Любое обновление Windows файлом: для компьютеров без интернета.'],
+      [button('Центр обновления', function () { api.OpenLink('ms-settings:windowsupdate'); }, 'link'), 'Параметры этого компьютера.'],
+      [link('https://learn.microsoft.com/windows/release-health/', 'Сбои после обновлений'), 'Что уже сломали обновления и чинит ли это Microsoft.'],
+      [link('https://msrc.microsoft.com/update-guide', 'Уязвимости Microsoft'), 'Все заплатки, в том числе внеплановые.'],
+      [link('https://www.cisa.gov/known-exploited-vulnerabilities-catalog', 'Каталог CISA'), 'Уязвимости любых программ, которыми уже пользуются.']], null, 'history plain')
+  ]);
+}
+
+/* ── Госпорталы ── */
+
+var PORTAL_DO = {   // кнопка и вопрос перед ней
+  'portal-crl': ['Скачать и импортировать', 'Импортировать списки отозванных сертификатов?'], 'portal-zone': ['Настроить', 'Настроить надёжные узлы?'],
+  'portal-ie': ['Включить', 'Включить режим Internet Explorer?'], 'portal-lna': ['Разрешить', 'Разрешить порталам доступ к программе на компьютере?']
+};
+function portals(name, args, title) {
+  tool(name || 'portals', args, title || 'Госпорталы: проверяю настройки', gates);
+}
+function gates(j) {
+  var d = j.data, by = {}, all, common, ready = 0;
+  tab = 'portals';
+  if (!d) { show([button('Проверить снова', function () { portals(); }, 'act main', 'again')], [el('h1', null, 'Госпорталы'), weak('часть настроек Windows ей не покажет.'), said(j)]); return; }
+  all = list(d.Checks); all.forEach(function (c) { by[c.Id] = c; });
+  function miss(p) { return list(p.Need).filter(function (n) { return by[n] && by[n].Ok === false && common.indexOf(n) < 0; }).map(function (n) { return by[n].Name; }); }
+  function who(c) { var n = list(d.List).filter(function (p) { return list(p.Need).indexOf(c.Id) >= 0; }); return n.length === list(d.List).length ? 'Нужно всем порталам' : 'Для: ' + n.map(function (p) { return p.Name.split(',')[0]; }).join(', '); }
+  function rank(c) { return c.Ok === false ? 0 : c.Ok === true ? 2 : 1; }
+  all = all.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return rank(a.c) - rank(b.c) || a.i - b.i; }).map(function (x) { return x.c; });   // в Internet Explorer сортировка не хранит порядок равных
+  common = all.filter(function (c) { return c.Ok === false && list(d.List).every(function (p) { return list(p.Need).indexOf(c.Id) >= 0; }); }).map(function (c) { return c.Id; });
+  if (!common.length) list(d.List).forEach(function (p) { if (!miss(p).length) ready++; });
+  show([button('Проверить снова', function () { portals(); }, 'act', 'again')], [
+    el('h1', null, 'Госпорталы'), el('p', { className: 'sub' }, 'Для пользователя ' + d.Who + '. Готовы к работе: ' + ready + ' из ' + list(d.List).length + '.'), weak('часть настроек Windows ей не покажет и не даст изменить.'), said(j),
+    el('h2', null, 'Порталы'), el('p', { className: 'sub' }, 'Организации нужны не все. Смотрите те, с которыми работаете.'),
+    common.length ? el('p', null, el('span', { className: 'dot warn' }, 'Не хватает всем: '), common.map(function (n) { return by[n].Name; }).join(', ') + '.') : null,
+    table(['Портал', common.length ? 'Чего ещё не хватает' : 'Состояние'], list(d.List).map(function (p) {
+      var m = miss(p);
+      return [[link(p.Url, p.Name), p.Link ? null : el('div', { className: 'dot crit' }, 'не отвечает с этого компьютера')], m.length ? el('span', { className: 'dot warn' }, m.join(', ')) : common.length ? el('span', { className: 'sub' }, 'больше ничего') : el('span', { className: 'dot ok' }, 'Готов')];
+    })),
+    el('h2', null, 'Что проверено'),
+    table(['Настройка', 'Сейчас', 'Что сделать'], all.map(function (c) {
+      return [[el('b', null, c.Name), el('div', { className: 'sub' }, who(c))], el('span', { className: 'dot ' + (c.Ok === false ? 'warn' : c.Ok === true ? 'ok' : '') }, c.Text),
+        [c.Fix ? el('div', null, rich(c.Fix)) : null, c.Fix && c.Url ? el('div', null, link(c.Url, 'Открыть сайт')) : null, c.Fix && c.Do ? el('p', null, button(PORTAL_DO[c.Do][0], function () { ask(PORTAL_DO[c.Do][1], c.Fix, PORTAL_DO[c.Do][0], function () { portals(c.Do, { On: true }, c.Name); }); }, '', c.Do)) : null,
+          c.Id === 'ie' && d.Mode ? el('p', null, button('Убрать настройку', function () { ask('Убрать режим Internet Explorer?', 'Edge снова будет открывать эти порталы обычным способом.', 'Убрать', function () { portals('portal-ie', { On: false }, c.Name); }); }, 'link', 'ie-off')) : null]];
+    }), null, 'checks')
+  ]);
+}
+
+/* ── О программе ── */
+
+function about() {
+  tab = 'about';
+  show(null, [
+    el('h1', null, 'IT CSL Helper'), el('p', { className: 'sub' }, api.Build ? 'Сборка ' + api.Build : 'Пробная сборка', ' · ', link('https://github.com/zigorminsk-debug/it-helper/releases', 'что нового')),
+    el('p', null, 'Находит сбои на ПК и серверах Windows и Linux, объясняет причину и даёт шаги ремонта.'),
+    el('h2', null, 'Разработчик'), el('p', null, el('b', null, 'Группа компаний «Компьютерная безопасность»')),
+    table(null, [['Сайт', link('https://csl.by', 'csl.by')], ['Телефон', '+375 29 337 14 12, пн–пт с 9:00 до 17:00'], ['Почта', 'info@csl.by'], ['Адрес', 'Минск, ул. Фабрициуса, 9'], ['Чем занимается', 'администрирование компьютеров и серверов, заправка картриджей, ремонт оргтехники, АТС, видеонаблюдение']], null, 'history plain'),
+    el('h2', null, 'Что она меняет'),
+    el('p', null, 'Проверка только читает. «Обновления», «Печать», «Госпорталы» и «Инструменты» меняют Windows, только когда вы нажали кнопку и подтвердили.'),
+    el('p', null, 'Прошлые проверки хранятся на этом компьютере. Пароли программа не записывает.')
+  ]);
+}
+
 /* ── Запуск ── */
 
 document.onclick = function (e) {
-  if (e.target.tagName === 'CODE') copy(e.target.textContent, 'Команда скопирована');
+  if (e.target.tagName === 'CODE') copy(e.target.textContent, 'Скопировано: ' + e.target.textContent.slice(0, 60));
   if (e.target.tagName === 'A') { e.preventDefault(); api.OpenLink(e.target.href); }   // сам встроенный браузер по ссылкам не ходит
 };
 document.onkeydown = function (e) { if (e.keyCode === 116 || e.ctrlKey && [76, 78, 79, 82, 87].indexOf(e.keyCode) >= 0) { e.preventDefault(); return false; } };   // F5, Ctrl+L, N, O, R, W сбросили бы страницу
 document.oncontextmenu = function (e) { return /^(INPUT|TEXTAREA)$/.test(e.target.tagName) || String(window.getSelection()) !== ''; };   // в остальных местах в меню есть «Обновить»
 window.onerror = function (text, file, line) { page.textContent = 'Ошибка в программе: ' + text + ', строка ' + line; };
-document.getElementById('brand').onclick = function () { if (!run) home(); };
+document.getElementById('brand').onclick = function () { if (!run && !job) home(); };
 function ready() { elevated = api.Elevated; document.getElementById('build').textContent = api.Build ? 'Сборка ' + api.Build : 'Без номера'; home(); return true; }   // вызывает программа, когда страница загрузилась
 </script>
 </body>
