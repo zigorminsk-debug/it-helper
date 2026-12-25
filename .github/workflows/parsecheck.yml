@@ -8,14 +8,24 @@ jobs:
       - uses: actions/checkout@v7
       - shell: powershell
         run: |
-          $bad = $false
-          foreach ($f in 'diag.ps1', 'tools.ps1', 'tests\test.ps1', 'tests\tools.ps1') {
-              $errs = $null
-              $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
-              if ($errs) {
-                  $bad = $true
-                  foreach ($e in $errs) { "::error::parse $f: строка $($e.Extent.StartLineNumber): $($e.Message)" }
-              } else { "parse ok: $f" }
+          try {
+            "step start, pwd: $(Get-Location)"
+            foreach ($f in 'diag.ps1', 'tools.ps1', 'tests\test.ps1', 'tests\tools.ps1') {
+                "file $f: $((Get-Item $f).Length) байт"
+            }
+            $bad = $false
+            foreach ($f in 'diag.ps1', 'tools.ps1', 'tests\test.ps1', 'tests\tools.ps1') {
+                $errs = $null
+                $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
+                if ($errs) {
+                    $bad = $true
+                    foreach ($e in $errs) { "::error::parse $f: строка $($e.Extent.StartLineNumber): $($e.Message)" }
+                } else { "parse ok: $f" }
+            }
+            "pwsh: $((Get-Command pwsh -ErrorAction SilentlyContinue).Source)"
+            if ($bad) { "::error::парsing нашёл ошибки" } else { "parse all ok" }
+            if ($bad) { exit 1 }
+          } catch {
+            "::error::parsecheck crashed: $($_.Exception.Message)"
+            exit 1
           }
-          "pwsh version: $((Get-Command pwsh -ErrorAction SilentlyContinue).Source)"
-          if ($bad) { exit 1 }
