@@ -626,7 +626,7 @@ $Tools += @{
             $old = "$f.bad-it-csl"
             try {
                 $clean = "$tmp\$n"
-                if ($repo -match '^https?://') { Save-Web "$repo/$tag/$n" $clean 0 1 } else { Copy-Item -LiteralPath (Join-Path $repo "$tag\$n") $clean -Force }
+                if ($repo -match '^https?://') { Save-Web "$repo/$tag/$(Split-Path $n -Leaf)" $clean 0 1 } else { Copy-Item -LiteralPath (Join-Path $repo "$tag\$(Split-Path $n -Leaf)") $clean -Force }
                 $csig = Get-AuthenticodeSignature -LiteralPath $clean
                 if ("$($csig.Status)" -ne 'Valid' -or "$($csig.SignerCertificate.Subject)" -notmatch 'Microsoft') { throw "скачанная копия не подписана Microsoft: $($csig.Status)" }
                 $null = Invoke-Program takeown.exe "/f `"$f`" /A" -Quiet
