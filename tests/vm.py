@@ -129,7 +129,8 @@ class Machine:
             time.sleep(1)
         else:
             self.shot('timeout')
-            fail(self.name, f'задание не закончилось за {minutes} мин')
+            tail = ''.join(self.out)[-400:].replace('\r', '').replace('\n', ' | ')
+            fail(self.name, f'задание не закончилось за {minutes} мин. Остановилось на: {tail}')
         return ''.join(self.out)
 
     def do(self, name, *args):
