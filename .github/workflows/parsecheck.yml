@@ -6,7 +6,7 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
-      - shell: pwsh
+      - shell: powershell
         run: |
           $bad = $false
           foreach ($f in 'diag.ps1', 'tools.ps1', 'tests\test.ps1', 'tests\tools.ps1') {
@@ -17,4 +17,5 @@ jobs:
                   foreach ($e in $errs) { "::error::parse $f: строка $($e.Extent.StartLineNumber): $($e.Message)" }
               } else { "parse ok: $f" }
           }
+          "pwsh version: $((Get-Command pwsh -ErrorAction SilentlyContinue).Source)"
           if ($bad) { exit 1 }
