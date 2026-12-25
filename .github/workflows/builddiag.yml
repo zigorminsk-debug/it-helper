@@ -9,12 +9,12 @@ jobs:
       - shell: bash
         run: |
           {
-            echo "== source diag.ps1 =="
-            pwsh -NoProfile -Command "try { \$env:DIAG_TEST = 1; . ./diag.ps1; Remove-Item Env:DIAG_TEST; Write-Output 'SOURCE OK' } catch { Write-Output ('SOURCE FAILED: ' + \$_.Exception.Message); Write-Output ('STACK: ' + \$_.ScriptStackTrace) }"
+            echo "== which pwsh =="
+            command -v pwsh || echo "pwsh NOT FOUND"
+            echo "== source diag.ps1 via powershell =="
+            powershell -NoProfile -Command "try { \$env:DIAG_TEST = 1; . ./diag.ps1; Remove-Item Env:DIAG_TEST; Write-Output 'SOURCE OK' } catch { Write-Output ('SOURCE FAILED: ' + \$_.Exception.Message); Write-Output ('STACK: ' + \$_.ScriptStackTrace) }"
             echo "== regex checks =="
-            pwsh -NoProfile -Command "\$t = [IO.File]::ReadAllText('diag.ps1'); \$m = [regex]::Matches(\$t, '(?m)^(\$Build = |BUILD=)0(?=\s)'); Write-Output ('diag.ps1 count: ' + \$m.Count); \$t2 = [IO.File]::ReadAllText('diag.sh'); \$m2 = [regex]::Matches(\$t2, '(?m)^(\$Build = |BUILD=)0(?=\s)'); Write-Output ('diag.sh count: ' + \$m2.Count)"
-            echo "== build.ps1 sourcing step =="
-            pwsh -NoProfile -Command "try { \$script = & { \$env:DIAG_TEST = 1; . ./diag.ps1; Remove-Item Env:DIAG_TEST; \$text = [IO.File]::ReadAllText('diag.ps1'); Write-Output ('SOURCE2 OK, len ' + \$text.Length) } catch { Write-Output ('SOURCE2 FAILED: ' + \$_.Exception.Message) }}"
+            powershell -NoProfile -Command "\$t = [IO.File]::ReadAllText('diag.ps1'); \$m = [regex]::Matches(\$t, '(?m)^(\$Build = |BUILD=)0(?=\s)'); Write-Output ('diag.ps1 count: ' + \$m.Count)"
           } > builddiag-result.txt 2>&1
           git config user.email "builddiag@example.com"
           git config user.name "builddiag"
