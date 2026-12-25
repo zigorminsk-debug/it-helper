@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Находит сбои на ПК и серверах Windows, называет вероятную причину и порядок ремонта.
 .DESCRIPTION
@@ -1700,7 +1700,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 if (-not (Test-Path -LiteralPath $f)) { continue }
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $f
-                    if ("$($sig.Status)" -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch 'Microsoft') { $broken += "$($d -replace '^.*\\', '')\$n: $(if ($sig.SignerCertificate) { 'подпись не Microsoft' } else { "подпись: $($sig.Status)" })" }
+                    if ("$($sig.Status)" -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch 'Microsoft') { $broken += "$($d -replace '^.*\\', '')\${n}: $(if ($sig.SignerCertificate) { 'подпись не Microsoft' } else { "подпись: $($sig.Status)" })" }
                 } catch { }
             }
         }

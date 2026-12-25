@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Инструменты программы IT CSL Helper: печать, сеть, ремонт Windows, сведения о компьютере.
 .DESCRIPTION
@@ -616,12 +616,12 @@ $Tools += @{
         $done = 0; $skip = @(); $fail = @()
         foreach ($n in $names) {
             Step "Проверяю $n"; $f = if ([IO.Path]::IsPathRooted($n)) { $n } else { "$dir\$n" }
-            if (-not (Test-Path -LiteralPath $f)) { Say "$n на компьютере нет: чинить нечего."; $skip += "$n: файла нет"; continue }
+            if (-not (Test-Path -LiteralPath $f)) { Say "$n на компьютере нет: чинить нечего."; $skip += "${n}: файла нет"; continue }
             $entry = $files.PSObject.Properties[$n]
-            if (-not $entry) { Say "$n нет в манифесте для $tag: из репозитория его не скачаем."; $fail += "$n: нет в манифесте"; continue }
+            if (-not $entry) { Say "$n нет в манифесте для ${tag}: из репозитория его не скачаем."; $fail += "${n}: нет в манифесте"; continue }
             $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
             $sig = Get-AuthenticodeSignature -LiteralPath $f
-            if ("$($sig.Status)" -eq 'Valid' -and "$($entry.Value.sha256)" -eq $hash) { Say "$n в порядке."; $skip += "$n: в порядке"; continue }
+            if ("$($sig.Status)" -eq 'Valid' -and "$($entry.Value.sha256)" -eq $hash) { Say "$n в порядке."; $skip += "${n}: в порядке"; continue }
             Step "Скачиваю чистую копию $n"
             $old = "$f.bad-it-csl"
             try {
@@ -637,7 +637,7 @@ $Tools += @{
                 catch { if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath $old $f -Force } ; throw }
                 Say "Заменил $n."
                 $done++
-            } catch { Say "$n не починился: $(Get-Reason $_)"; $fail += "$n: не починился" }
+            } catch { Say "$n не починился: $(Get-Reason $_)"; $fail += "${n}: не починился" }
         }
         if ($fail) { Say "Заменено $done, не удалось: $($fail -join ', ')." } elseif ($done) { Say "Заменено $done файла. Остальные в порядке." } else { Say 'Все проверенные файлы в порядке.' }
         Send @{ Data = @{ Tag = $tag; Repo = $repo; Replaced = $done; Skipped = $skip; Failed = $fail } }
