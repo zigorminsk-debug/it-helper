@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Инструменты программы IT CSL Helper: печать, сеть, ремонт Windows, сведения о компьютере.
 .DESCRIPTION
