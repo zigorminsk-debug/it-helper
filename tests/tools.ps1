@@ -208,6 +208,8 @@ Remove-Item C:\repair-test, C:\repo-test -Recurse -Force
 $null = fsutil file createnew C:\big-test.bin 900000000; Use 'disk-usage'; Want 'что занимает место' ($said -match 'Диск C:\\ занято' -and $said -match 'C:\\big-test\.bin' -and $said -match 'ГБ  C:\\Windows' -and -not $bad) "$said $bad"; Remove-Item C:\big-test.bin
 $old = "$env:windir\Temp\old-test.tmp"; $new = "$env:windir\Temp\new-test.tmp"; $null = fsutil file createnew $old 5000000; $null = fsutil file createnew $new 5000000; $f = Get-Item $old; $f.CreationTime = $f.LastWriteTime = (Get-Date).AddDays(-10)
 Use 'disk-clean'; Want 'старые временные файлы удалены, новые остались' (-not (Test-Path $old) -and (Test-Path $new) -and $said -match 'Освободилось' -and -not $bad) "$said $bad"
+Use 'disk-check'; Want 'проверка всех дисков без сбоя' ($said -match 'диск' -and -not $bad) "$said $bad"
+Use 'disk-check' '99'; Want 'нет диска 99' ($said -match 'Диска 99 нет' -and -not $bad) "$said $bad"
 $mark = "$env:windir\SoftwareDistribution\mark.txt"; Set-Content $mark 'x'
 Use 'wu-reset'; Want 'Центр обновления начат заново' (-not (Test-Path $mark) -and -not (Test-Path "$env:windir\SoftwareDistribution.old") -and "$((Get-Service cryptsvc).Status)" -eq 'Running' -and -not $bad) "$said $bad"
 

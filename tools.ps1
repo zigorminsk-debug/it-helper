@@ -704,6 +704,81 @@ public class Tree {
         $after = & $free; Say "Освободилось $(Format-Size ([math]::Max([double]$done.Size, $after - $before))), теперь свободно $(Format-Size $after)."
         $bin = Get-PathSize "$env:SystemDrive\`$Recycle.Bin"; if ($bin -gt 100MB) { Say "В корзинах пользователей ещё $(Format-Size $bin): их программа не трогает." }
     }
+    'disk-check' = {
+        # Проверка дисков по принципу HD Sentinel: SMART, температура, наработка, скорость чтения, оценка здоровья.
+        # Name — номер диска, «поверхность» (поверхностная проверка секторов) или пусто — все диски.
+        $sel = if ($a.Name) { "$($a.Name)" } else { '' }
+        $scan = $sel -match 'поверхность|scan'
+        $only = if ($sel -match '^\d+$') { [int]$sel } else { -1 }
+        try { $disks = @(Get-PhysicalDisk | Where-Object { "$($_.OperationalStatus)" -notmatch 'Lost Communication' }) } catch { $disks = @() }
+        if ($only -ge 0) { $disks = @($disks | Where-Object { $_.DiskNumber -eq $only }) }
+        if (-not $disks) { Say "Диска $(if ($only -ge 0) { $only } else { 'ни одного' }) нет: проверить нечего."; return }
+        $drives = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue)
+        $smart = @{}; $pred = @{}
+        foreach ($s in Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictData -ErrorAction SilentlyContinue) {
+            $d = $drives | Where-Object { $s.InstanceName.StartsWith($_.PNPDeviceID, 'OrdinalIgnoreCase') } | Select-Object -First 1
+            if ($d) { $smart[[int]$d.Index] = $s }
+        }
+        foreach ($s in Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue) {
+            $d = $drives | Where-Object { $s.InstanceName.StartsWith($_.PNPDeviceID, 'OrdinalIgnoreCase') } | Select-Object -First 1
+            if ($d) { $pred[[int]$d.Index] = [bool]$s.PredictFailure }
+        }
+        $names = @{ 9 = 'наработка, ч'; 5 = 'переназначено секторов'; 187 = 'неисправимые ошибки'; 194 = 'температура'; 197 = 'секторы на замене'; 198 = 'секторы не читаются'; 179 = 'запас секторов' }
+        $rows = New-Object Collections.Generic.List[object]
+        foreach ($p in $disks) {
+            $name = "диск $($p.DiskNumber)"; $model = "$($p.FriendlyName)"; $kind = "$($p.MediaType)"; $size = Format-Size $p.Size
+            $notes = @(); $level = 'ok'
+            $s = $smart[[int]$p.DiskNumber]; $at = @{}
+            if ($s) {
+                $at = Read-Smart $s.VendorSpecific
+                $parts = @(foreach ($k in 9, 5, 187, 194, 197, 198, 179) { if ($at[$k]) { "$($names[$k]): $($at[$k])" } })
+                Say "$name ($model, $kind, $size): $(if ($parts.Count) { $parts -join ', ' } else { 'SMART не пришёл' })"
+                if ($pred[[int]$p.DiskNumber]) { $level = 'crit'; $notes += 'диск предсказывает отказ' }
+                foreach ($k in 187, 198) { if ($at[$k]) { $level = 'crit'; $notes += "$($names[$k]): $($at[$k])" } }
+                if ($at[197]) { $level = $(if ($level -eq 'ok') { 'warn' } else { $level }); $notes += "секторов на замене: $($at[197])" }
+                if ($at[5]) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "переназначено секторов: $($at[5])" }
+                if ($at[194] -and $at[194] -ge 60) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "температура $($at[194])" }
+                if ($at[9] -gt 43800) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "наработка $($at[9]) ч" }
+            } else { Say "$name ($model, $kind, $size): SMART не пришёл" }
+            $c = $p | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+            if ($c -and $null -ne $c.Wear) {
+                if ($c.Wear -ge 95) { $level = 'crit'; $notes += "ресурс SSD на $($c.Wear)%" }
+                elseif ($c.Wear -ge 80) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "ресурс SSD на $($c.Wear)%" }
+                if ($c.ReadErrorsUncorrected) { $level = 'crit'; $notes += "неисправимые ошибки чтения: $($c.ReadErrorsUncorrected)" }
+            }
+            Step "Проверяю скорость чтения $name"
+            $speed = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
+            try {
+                $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$($p.DiskNumber)"); $buf = New-Object byte[] 256MB; $read = 0
+                try { while ($read -lt $buf.Length) { $n = $h.Read($buf, $read, $buf.Length - $read); if ($n -le 0) { break }; $read += $n } } finally { $h.Close() }
+                $sw.Stop(); $speed = [math]::Round($read / 1MB / [math]::Max(0.001, $sw.Elapsed.TotalSeconds))
+                Say "$name: читается $speed МБ/с"
+            } catch { Say "$name: скорость не получить: $(Get-Reason $_)" }
+            if ($scan) {
+                if ($kind -ne 'HDD') { Say "$name: поверхностная проверка для SSD не нужна." }
+                else {
+                    Step "Проверяю поверхность $name, это долго"; $errs = 0; $got = 0L; $last = 0L
+                    try {
+                        $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$($p.DiskNumber)"); $buf = New-Object byte[] 64MB
+                        try {
+                            while ($true) {
+                                try { $n = $h.Read($buf, 0, $buf.Length) } catch { $errs++; try { $h.Position = $h.Position + 1 } catch { break }; continue }
+                                if ($n -le 0) { break }; $got += $n
+                                if ($got -ge $last + 1GB) { $last = $got; Send @{ Part = [math]::Min(0.99, $got / [math]::Max(1, $p.Size)) } }
+                            }
+                        } finally { $h.Close() }
+                        Say "$name: проверено $([math]::Round($got / 1GB, 1)) ГБ, ошибок чтения: $errs"
+                    } catch { Say "$name: поверхностная проверка не получить: $(Get-Reason $_)" }
+                }
+            }
+            $rows.Add([pscustomobject]@{ Disk = $p.DiskNumber; Name = $model; Kind = $kind; Size = $size; Level = $level; Notes = @($notes); Speed = $speed })
+        }
+        foreach ($r in $rows) {
+            $word = switch ($r.Level) { 'crit' { 'Сбой' } 'warn' { 'Следить' } default { 'Хорошо' } }
+            Say "$($r.Disk): $($r.Name), $($r.Kind) — $word$(if ($r.Notes.Count) { ": $($r.Notes -join '; ')" })"
+        }
+        Send @{ Data = @{ Disks = @($rows.ToArray()) } }
+    }
     'info-apps' = {
         Step 'Читаю список программ'; $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'
         $list = @(Get-ItemProperty "HKLM:\SOFTWARE\$u", "HKLM:\SOFTWARE\WOW6432Node\$u", "$((Get-Person).Hive)\SOFTWARE\$u" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ParentKeyName } | Sort-Object DisplayName, DisplayVersion -Unique)
