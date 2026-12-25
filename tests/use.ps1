@@ -5,15 +5,11 @@ function Use([string]$Name, $Arguments, [string]$As) {
     # $As — запустить процесс под другой учётной записью: для проверки прав, которые есть у администратора, но не у обычного пользователя.
     $script:said = ''; $script:data = $null; $script:bad = ''; $clock = [Diagnostics.Stopwatch]::StartNew()
     $i = New-Object Diagnostics.ProcessStartInfo "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe", '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$a = @{ Do = $env:DIAG_DO; With = $env:DIAG_WITH }; & $env:DIAG_FILE @a"'
-    if ($As) { $i.UserName = $As; $i.Password = (ConvertTo-SecureString 'Csl-Test-Pw26!' -AsPlainText -Force); $i.WorkingDirectory = "$env:SystemDrive\" }   # у другой учётной записи нет переменных родителя и доступа к рабочей директории родителя: передаём параметры прямо в команду
+    if ($As) { $i.UserName = $As; $i.Password = (ConvertTo-SecureString 'Csl-Test-Pw26!' -AsPlainText -Force); $i.WorkingDirectory = "$env:SystemDrive\" }   # у другой учётной записи нет доступа к рабочей директории родителя: переключаемся на C:\
     $i.UseShellExecute = $false; $i.CreateNoWindow = $i.RedirectStandardOutput = $i.RedirectStandardError = $true; $i.StandardOutputEncoding = [Text.Encoding]::UTF8
     $with = ConvertTo-Json -InputObject $(if ($Arguments) { $Arguments } else { @{} }) -Compress
     $i.EnvironmentVariables['DIAG_DO'] = $Name; $i.EnvironmentVariables['DIAG_FILE'] = $toolsFile; $i.EnvironmentVariables['DIAG_WITH'] = $with
-    if ($As) {
-        $bDo = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Name))
-        $bWith = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($with))
-        $i.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$a = @{ Do = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''$bDo'')); With = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''$bWith'')) }; & "' + $toolsFile + '" @a"'
-    }
+
     $p = [Diagnostics.Process]::Start($i); $errors = $p.StandardError.ReadToEndAsync()
     while ($null -ne ($l = $p.StandardOutput.ReadLine())) {
         if ($l -notmatch '^\{') { $script:bad += "$l "; continue }
