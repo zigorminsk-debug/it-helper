@@ -8,16 +8,19 @@ jobs:
       - uses: actions/checkout@v7
       - shell: pwsh
         run: |
+          $sum = $env:GITHUB_STEP_SUMMARY
           try {
+            "### parsecheck start" | Out-File $sum -Encoding utf8
             foreach ($f in 'diag.ps1', 'tools.ps1', 'tests/test.ps1', 'tests/tools.ps1') {
                 $errs = $null
                 $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
                 if ($errs) {
-                    foreach ($e in $errs) { "::error::parse $f: строка $($e.Extent.StartLineNumber): $($e.Message)" }
-                } else { "parse ok: $f" }
+                    "### $f: $($errs.Count) ошибок" | Out-File $sum -Encoding utf8 -Append
+                    foreach ($e in $errs) { "- строка $($e.Extent.StartLineNumber): $($e.Message)" | Out-File $sum -Encoding utf8 -Append }
+                } else { "### parse ok: $f" | Out-File $sum -Encoding utf8 -Append }
             }
-            "parse done"
+            "### parse done" | Out-File $sum -Encoding utf8 -Append
           } catch {
-            "::error::parsecheck crashed: $($_.Exception.Message)"
+            "### parsecheck crashed: $($_.Exception.Message)" | Out-File $sum -Encoding utf8 -Append
             exit 1
           }
