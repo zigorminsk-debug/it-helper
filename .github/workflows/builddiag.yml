@@ -24,7 +24,7 @@ jobs:
             echo "== run disk-check 99 direct =="
             powershell -NoProfile -ExecutionPolicy Bypass -Command "& { \$a = @{ Do = 'disk-check'; With = '{\"Name\": \"99\"}' }; & ./tools.ps1 @a }" 2>&1 | head -5
             echo "== run tests/tools.ps1 =="
-            CI=true powershell -NoProfile -ExecutionPolicy Bypass -File tests/tools.ps1 2>&1 | grep -E "СБОЙ|::error|Тест прервался|Сбоев|net user|csltest|user csltest" || true
+            CI=true powershell -NoProfile -ExecutionPolicy Bypass -File tests/tools.ps1 2>&1 | grep -E "СБОЙ|::error|Тест прервался|Сбоев|net user|csltest|user csltest|DIAG_WITH_DEBUG" || true
           } > builddiag-result.txt 2>&1
           git config user.email "builddiag@example.com"
           git config user.name "builddiag"

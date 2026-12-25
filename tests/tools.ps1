@@ -164,6 +164,7 @@ $open = @($prot.Access | Where-Object { $_.IdentityReference -eq ([Security.Prin
 $ea = $ErrorActionPreference; $ErrorActionPreference = 'SilentlyContinue'   # у net.exe stderr при Stop падает в PS 5.1 даже через 2>&1
 net.exe user csltest /delete 2>$null; $nu = net.exe user csltest 'Csl-Test-Pw26!' /add 2>&1; if ($LASTEXITCODE -ne 0) { throw "не создал пользователя csltest: $nu" }; $ErrorActionPreference = $ea   # обычный пользователь: админ с SeBackupPrivilege читает всё, он — нет; удаление в начале на случай, если предыдущий прогон пал раньше
 icacls.exe "$root" /grant:r "csltest:(OI)(CI)R" 2>$null   # дать ему читать скрипты в рабочей директории
+Write-Output ("DIAG_WITH_DEBUG: " + (ConvertTo-Json -InputObject @{ Name = '\\localhost\\Склад 1\\closed' } -Compress))
 Use 'net-share' @{ Name = '\\localhost\\Склад 1\\closed' } 'csltest'; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
 net.exe user csltest /delete 2>$null
 Use 'net-share' @{ Name = '\\192.0.2.50\docs' }; Want 'до сервера нет связи' ($said -match 'Порт 445 закрыт' -and -not $bad) "$said $bad"
