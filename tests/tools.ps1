@@ -161,7 +161,9 @@ Use 'net-share' @{ Name = '\\localhost\нет такой' }; Want 'сетево�
 $null = New-Item C:\share\closed -ItemType Directory; $acl = (Get-Item C:\share\closed).GetAccessControl(); $acl.SetAccessRuleProtection($true, $false); $null = $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.SecurityIdentifier]'S-1-5-18', 'FullControl', 'Allow'))); (Get-Item C:\share\closed).SetAccessControl($acl)
 $prot = (Get-Item C:\share\closed).GetAccessControl()
 $open = @($prot.Access | Where-Object { $_.IdentityReference -eq ([Security.Principal.WindowsIdentity]::GetCurrent().User) -or $_.IdentityReference -eq 'Everyone' }); if ($open) { throw "закрытая папка разрешает доступ $((($open | ForEach-Object { "$($_.IdentityReference):$($_.FileSystemRights)" }) -join ', ')): $(icacls C:\share\closed)" }   # читать как админ нельзя: у токена администратора включён SeBackupPrivilege, он игнорирует ACL, поэтому смотрим на ACL напрямую
-Use 'net-share' @{ Name = '\\localhost\Склад 1\closed' }; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
+net.exe user csltest csl-test-pw /add 2>$null   # обычный пользователь: админ с SeBackupPrivilege читает всё, он — нет
+Use 'net-share' @{ Name = '\\localhost\\Склад 1\\closed' } 'csltest'; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
+net.exe user csltest /delete 2>$null
 Use 'net-share' @{ Name = '\\192.0.2.50\docs' }; Want 'до сервера нет связи' ($said -match 'Порт 445 закрыт' -and -not $bad) "$said $bad"
 Use 'net-share' @{ Name = '\\nohost.invalid\docs' }; Want 'сервера нет в DNS' ($said -match 'имени nohost.invalid нет' -and -not $bad) "$said $bad"
 Use 'net-share' @{ Name = 'docs' }; Want 'не путь' ($bad -match 'Впишите путь целиком') "$said $bad"
@@ -195,7 +197,7 @@ $test = 'C:\repair-test\where.exe'; $null = New-Item 'C:\repair-test' -ItemType 
 Copy-Item $clean $test
 [IO.File]::WriteAllBytes($test, [byte[]]::new(500))   # портим: хеш и подпись больше не совпадают
 Use 'files-repair' @{ Files = @($test); Repo = $repo }
-Want 'файл системы заменён чистой копией' ($said -match 'Заменил where\.exe' -and -not $bad -and ((Get-AuthenticodeSignature $test).Status -eq 'Valid')) "$said $bad"
+Want 'файл системы заменён чистой копией' ($said -match 'Заменил .*where\.exe' -and -not $bad -and ((Get-AuthenticodeSignature $test).Status -eq 'Valid')) "$said $bad"
 Use 'files-repair' @{ Files = @($test); Repo = $repo }
 Want 'уже в порядке' ($said -match 'в порядке' -and -not $bad) "$said $bad"
 Use 'files-repair' @{ Files = @('C:\repair-test\none.exe'); Repo = $repo }
