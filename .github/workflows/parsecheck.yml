@@ -1,6 +1,6 @@
 name: parsecheck
 on: { push: { branches: ['**'] } }
-permissions: { contents: read }
+permissions: { contents: write }
 jobs:
   parse:
     runs-on: ubuntu-24.04
@@ -9,12 +9,13 @@ jobs:
       - shell: bash
         run: |
           {
-            echo "### probe start"
             echo "pwsh: $(command -v pwsh || echo MISSING)"
             if command -v pwsh > /dev/null; then
-              pwsh -NoProfile -Command '"pwsh runs ok"' > /tmp/pwsh.out 2>&1
-              echo "pwsh exit: $?"
-              cat /tmp/pwsh.out
+              pwsh -NoProfile -Command "foreach (\$f in 'diag.ps1', 'tools.ps1', 'tests/test.ps1', 'tests/tools.ps1') { \$errs = \$null; \$null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path \$f), [ref]\$null, [ref]\$errs); if (\$errs) { Write-Output ('PARSE ' + \$f + ': ' + \$errs.Count + ' ошибок'); foreach (\$e in \$errs) { Write-Output ('  строка ' + \$e.Extent.StartLineNumber + ': ' + \$e.Message) } } else { Write-Output ('PARSE ' + \$f + ': ok') } }"
             fi
-            echo "### probe done"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > parsecheck-result.txt 2>&1
+          git config user.email "parsecheck@example.com"
+          git config user.name "parsecheck"
+          git add parsecheck-result.txt
+          git commit -q -m "parsecheck result"
+          git push -q origin HEAD:refs/heads/parsecheck-result
