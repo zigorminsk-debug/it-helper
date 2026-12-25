@@ -161,7 +161,7 @@ Use 'net-share' @{ Name = '\\localhost\нет такой' }; Want 'сетево�
 $null = New-Item C:\share\closed -ItemType Directory; $acl = (Get-Item C:\share\closed).GetAccessControl(); $acl.SetAccessRuleProtection($true, $false); $null = $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.SecurityIdentifier]'S-1-5-18', 'FullControl', 'Allow'))); (Get-Item C:\share\closed).SetAccessControl($acl)
 $prot = (Get-Item C:\share\closed).GetAccessControl()
 $open = @($prot.Access | Where-Object { $_.IdentityReference -eq ([Security.Principal.WindowsIdentity]::GetCurrent().User) -or $_.IdentityReference -eq 'Everyone' }); if ($open) { throw "закрытая папка разрешает доступ $((($open | ForEach-Object { "$($_.IdentityReference):$($_.FileSystemRights)" }) -join ', ')): $(icacls C:\share\closed)" }   # читать как админ нельзя: у токена администратора включён SeBackupPrivilege, он игнорирует ACL, поэтому смотрим на ACL напрямую
-net.exe user csltest /delete 2>$null; net.exe user csltest 'Csl-Test-Pw-2026!' /add 2>$null   # обычный пользователь: админ с SeBackupPrivilege читает всё, он — нет; удаление в начале на случай, если предыдущий прогон пал раньше
+net.exe user csltest /delete 2>$null; net.exe user csltest 'Csl-Test-Pw-2026!' /add 2>&1 | Out-String   # обычный пользователь: админ с SeBackupPrivilege читает всё, он — нет; удаление в начале на случай, если предыдущий прогон пал раньше
 icacls.exe "$root" /grant:r "csltest:(OI)(CI)R" 2>$null   # дать ему читать скрипты в рабочей директории
 Use 'net-share' @{ Name = '\\localhost\\Склад 1\\closed' } 'csltest'; Want 'сетевая папка без прав' ($said -match 'Код 0x80070005' -and $said -match 'прав нет') "$said $bad"
 net.exe user csltest /delete 2>$null
