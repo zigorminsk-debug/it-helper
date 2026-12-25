@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Инструменты программы IT CSL Helper: печать, сеть, ремонт Windows, сведения о компьютере.
 .DESCRIPTION
@@ -726,14 +726,20 @@ public class Tree {
         $names = @{ 9 = 'наработка, ч'; 5 = 'переназначено секторов'; 187 = 'неисправимые ошибки'; 194 = 'температура'; 197 = 'секторы на замене'; 198 = 'секторы не читаются'; 179 = 'запас секторов' }
         $rows = New-Object Collections.Generic.List[object]
         foreach ($p in $disks) {
-            $name = "диск $($p.DiskNumber)"; $model = "$($p.FriendlyName)"; $kind = "$($p.MediaType)"; $size = Format-Size $p.Size
+            $idx = if ("$($p.DiskNumber)" -match '^\d+$') { [int]$p.DiskNumber } else { $null }   # на виртуальных машинах DiskNumber бывает пуст
+            if ($null -eq $idx) {   # нумерацию берём из Win32_DiskDrive по PNP-ному или серийному номеру
+                $d = $drives | Where-Object { $_.PNPDeviceID -and $_.PNPDeviceID -eq "$($p.DeviceId)" } | Select-Object -First 1
+                if (-not $d) { $d = $drives | Where-Object { $_.SerialNumber -and $_.SerialNumber -eq "$($p.SerialNumber)" } | Select-Object -First 1 }
+                if ($d) { $idx = [int]$d.Index }
+            }
+            $name = "диск $(if ($idx -ge 0) { $idx } else { "$($p.DeviceId)" })"; $model = "$($p.FriendlyName)"; $kind = "$($p.MediaType)"; $size = Format-Size $p.Size
             $notes = @(); $level = 'ok'
-            $s = $smart[[int]$p.DiskNumber]; $at = @{}
+            $s = if ($null -ne $idx) { $smart[$idx] } else { $null }; $at = @{}
             if ($s) {
                 $at = Read-Smart $s.VendorSpecific
                 $parts = @(foreach ($k in 9, 5, 187, 194, 197, 198, 179) { if ($at[$k]) { "$($names[$k]): $($at[$k])" } })
                 Say "$name ($model, $kind, $size): $(if ($parts.Count) { $parts -join ', ' } else { 'SMART не пришёл' })"
-                if ($pred[[int]$p.DiskNumber]) { $level = 'crit'; $notes += 'диск предсказывает отказ' }
+                if ($pred[$idx]) { $level = 'crit'; $notes += 'диск предсказывает отказ' }
                 foreach ($k in 187, 198) { if ($at[$k]) { $level = 'crit'; $notes += "$($names[$k]): $($at[$k])" } }
                 if ($at[197]) { $level = $(if ($level -eq 'ok') { 'warn' } else { $level }); $notes += "секторов на замене: $($at[197])" }
                 if ($at[5]) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "переназначено секторов: $($at[5])" }
@@ -749,7 +755,7 @@ public class Tree {
             Step "Проверяю скорость чтения $name"
             $speed = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
             try {
-                $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$($p.DiskNumber)"); $buf = New-Object byte[] 256MB; $read = 0
+                $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$idx"); $buf = New-Object byte[] 256MB; $read = 0
                 try { while ($read -lt $buf.Length) { $n = $h.Read($buf, $read, $buf.Length - $read); if ($n -le 0) { break }; $read += $n } } finally { $h.Close() }
                 $sw.Stop(); $speed = [math]::Round($read / 1MB / [math]::Max(0.001, $sw.Elapsed.TotalSeconds))
                 Say "${name}: читается $speed МБ/с"
@@ -759,7 +765,7 @@ public class Tree {
                 else {
                     Step "Проверяю поверхность $name, это долго"; $errs = 0; $got = 0L; $last = 0L
                     try {
-                        $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$($p.DiskNumber)"); $buf = New-Object byte[] 64MB
+                        $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$idx"); $buf = New-Object byte[] 64MB
                         try {
                             while ($true) {
                                 try { $n = $h.Read($buf, 0, $buf.Length) } catch { $errs++; try { $h.Position = $h.Position + 1 } catch { break }; continue }
@@ -771,7 +777,7 @@ public class Tree {
                     } catch { Say "${name}: поверхностная проверка не получить: $(Get-Reason $_)" }
                 }
             }
-            $rows.Add([pscustomobject]@{ Disk = $p.DiskNumber; Name = $model; Kind = $kind; Size = $size; Level = $level; Notes = @($notes); Speed = $speed })
+            $rows.Add([pscustomobject]@{ Disk = $(if ($idx -ge 0) { $idx } else { "$($p.DeviceId)" }); Name = $model; Kind = $kind; Size = $size; Level = $level; Notes = @($notes); Speed = $speed })
         }
         foreach ($r in $rows) {
             $word = switch ($r.Level) { 'crit' { 'Сбой' } 'warn' { 'Следить' } default { 'Хорошо' } }
