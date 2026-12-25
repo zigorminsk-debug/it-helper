@@ -11,7 +11,7 @@ jobs:
           $sum = $env:GITHUB_STEP_SUMMARY
           try {
             "### parsecheck start" | Out-File $sum -Encoding utf8
-            foreach ($f in 'diag.ps1', 'tools.ps1', 'tests/test.ps1', 'tests/tools.ps1') {
+            foreach ($f in "diag.ps1", "tools.ps1", "tests/test.ps1", "tests/tools.ps1") {
                 $errs = $null
                 $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
                 if ($errs) {
