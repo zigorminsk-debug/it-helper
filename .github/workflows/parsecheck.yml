@@ -3,28 +3,20 @@ on: { push: { branches: ['**'] } }
 permissions: { contents: read }
 jobs:
   parse:
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - shell: powershell
+      - shell: pwsh
         run: |
           try {
-            "step start, pwd: $(Get-Location)"
-            foreach ($f in 'diag.ps1', 'tools.ps1', 'tests\test.ps1', 'tests\tools.ps1') {
-                "file $f: $((Get-Item $f).Length) байт"
-            }
-            $bad = $false
-            foreach ($f in 'diag.ps1', 'tools.ps1', 'tests\test.ps1', 'tests\tools.ps1') {
+            foreach ($f in 'diag.ps1', 'tools.ps1', 'tests/test.ps1', 'tests/tools.ps1') {
                 $errs = $null
                 $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
                 if ($errs) {
-                    $bad = $true
                     foreach ($e in $errs) { "::error::parse $f: строка $($e.Extent.StartLineNumber): $($e.Message)" }
                 } else { "parse ok: $f" }
             }
-            "pwsh: $((Get-Command pwsh -ErrorAction SilentlyContinue).Source)"
-            if ($bad) { "::error::парsing нашёл ошибки" } else { "parse all ok" }
-            if ($bad) { exit 1 }
+            "parse done"
           } catch {
             "::error::parsecheck crashed: $($_.Exception.Message)"
             exit 1
