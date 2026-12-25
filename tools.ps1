@@ -617,7 +617,7 @@ $Tools += @{
         foreach ($n in $names) {
             Step "Проверяю $n"; $f = if ([IO.Path]::IsPathRooted($n)) { $n } else { "$dir\$n" }
             if (-not (Test-Path -LiteralPath $f)) { Say "$n на компьютере нет: чинить нечего."; $skip += "${n}: файла нет"; continue }
-            $entry = $files.PSObject.Properties[$n]
+            $entry = $files.PSObject.Properties[(Split-Path $n -Leaf)]
             if (-not $entry) { Say "$n нет в манифесте для ${tag}: из репозитория его не скачаем."; $fail += "${n}: нет в манифесте"; continue }
             $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
             $sig = Get-AuthenticodeSignature -LiteralPath $f
