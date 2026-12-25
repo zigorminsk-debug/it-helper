@@ -23,6 +23,8 @@ jobs:
             powershell -NoProfile -ExecutionPolicy Bypass -Command "& { \$a = @{ Do = 'disk-check'; With = '{}' }; & ./tools.ps1 @a } 2>&1" | head -40
             echo "== run disk-check 99 direct =="
             powershell -NoProfile -ExecutionPolicy Bypass -Command "& { \$a = @{ Do = 'disk-check'; With = '{\"Name\": \"99\"}' }; & ./tools.ps1 @a }" 2>&1 | head -5
+            echo "== run tests/tools.ps1 =="
+            CI=true powershell -NoProfile -ExecutionPolicy Bypass -File tests/tools.ps1 2>&1 | tail -60
           } > builddiag-result.txt 2>&1
           git config user.email "builddiag@example.com"
           git config user.name "builddiag"
