@@ -784,6 +784,20 @@ function Get-Web([string]$Url, [string]$Post, [int]$Timeout = 30000) {
     try { (New-Object IO.StreamReader $r.GetResponseStream(), ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $r.Close() }
 }
 
+function Get-SystemFiles {
+    # Файлы Windows, которые вирусы чаще всего портят или подменяют: EXE-процессы и ядерные DLL из System32.
+    # Этот список — и для проверки, и для ремонта, и для репозитория чистых файлов: где-то один раз, где-то в трёх.
+    return @('svchost.exe', 'explorer.exe', 'cmd.exe', 'services.exe', 'winlogon.exe', 'csrss.exe', 'taskmgr.exe', 'taskhostw.exe', 'dllhost.exe', 'conhost.exe',
+        'ntdll.dll', 'kernel32.dll', 'advapi32.dll', 'gdi32.dll', 'user32.dll', 'shell32.dll', 'ole32.dll', 'jscript.dll', 'KernelBase.dll')
+}
+
+function Get-RepoTag {
+    # Идентификатор репозитория чистых файлов для этой Windows: сборка и архитектура. Как в Find-Package: сначала 32-разрядная подсистема, потом эта.
+    $arch = switch -Regex ("$env:PROCESSOR_ARCHITEW6432 $env:PROCESSOR_ARCHITECTURE") { 'ARM64' { 'arm64'; break } '64' { 'x64'; break } default { 'x86' } }
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    return "win$($cv.CurrentBuildNumber)-$arch"
+}
+
 function Get-Threats {
     # Скачивает таблицу: какими уязвимостями пользуются в атаках и с какой сборки они закрыты. Источники открытые, без ключей.
     # Сама Microsoft отмечает атаки не всегда: у CVE-2026-145705 о них сказано только в истории правок. Поэтому список дополняет каталог CISA.
@@ -1675,6 +1689,29 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             }
         }
         if ($old) { Found @{ key = 'av'; level = 'warn'; title = 'Антивирусные базы устарели'; seen = $old; why = 'Свежие угрозы антивирус не узнает.'; fix = 'Обновите базы. Для Defender: `Update-MpSignature`.', 'Не обновляются: проверьте прокси, сервер управления антивирусом или WSUS.' } }
+    }
+
+    Check 'Файлы системы' {
+        # Вирусы портят системные файлы или подменяют их копиями в папках пользователя. Чистая копия — только от Microsoft, с подписью.
+        $broken = @(); $ghost = @()
+        foreach ($d in "$env:SystemRoot\System32", "$env:SystemRoot\SysWOW64") {
+            foreach ($n in Get-SystemFiles) {
+                $f = "$d\$n"
+                if (-not (Test-Path -LiteralPath $f)) { continue }
+                try {
+                    $sig = Get-AuthenticodeSignature -LiteralPath $f
+                    if ("$($sig.Status)" -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch 'Microsoft') { $broken += "$($d -replace '^.*\\', '')\${n}: $(if ($sig.SignerCertificate) { 'подпись не Microsoft' } else { "подпись: $($sig.Status)" })" }
+                } catch { }
+            }
+        }
+        foreach ($d in "$env:TEMP", "$env:APPDATA", "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Desktop") {
+            foreach ($n in Get-SystemFiles) { if (Test-Path -LiteralPath "$d\$n") { $ghost += "$d\$n" } }
+        }
+        if ($broken -or $ghost) {
+            Found @{ key = 'files'; level = $(if ($broken) { 'crit' } else { 'warn' }); title = $(if ($broken) { 'Файлы системы повреждены' } else { 'Подозрительные копии системных файлов' })
+                why = $(if ($broken) { 'Системный файл перезаписан вредоносной программой или сбит: Windows начинает сбоить, а сама такое не чинит.' } else { 'То же имя системного файла стоит в папке пользователя: так вредоносные программы обманывают те, кто запускает их по имени.' })
+                seen = @($broken) + @($ghost)
+                fix = 'Починить: инструмент «Починить файлы системы» — скачает чистую копию для этой Windows и заменит повреждённую.', 'Сначала бескровная проверка: «Восстановить файлы Windows» (DISM и SFC) — она возьмёт файлы из хранилища компонентов.', 'Проверьте компьютер антивирусом полной проверки: сбитые файлы — часто часть вируса, и заменить их недостаточно.' } }
     }
 
     Check 'Сертификаты Secure Boot' {

@@ -596,6 +596,53 @@ $Tools += @{
         Step 'Проверяю системные файлы'; $null = Invoke-Program sfc.exe '/scannow' ([Text.Encoding]::Unicode)
         Say $(if ($code) { 'DISM закончил с ошибкой 0x{0:x8}. Подробности: C:\Windows\Logs\DISM\dism.log' -f $code } else { 'Готово. Подробности: C:\Windows\Logs\CBS\CBS.log' })
     }
+    'files-repair' = {
+        # Files — какие файлы чинить (без параметра — все из Get-SystemFiles); Repo — адрес репозитория чистых файлов.
+        $repo = if ($a.Repo) { "$($a.Repo)" } else { 'https://github.com/zigorminsk-debug/it-helper-files/raw/main' }
+        $tag = Get-RepoTag
+        try {
+            Step 'Скачиваю манифест чистых файлов'
+            $text = if ($repo -match '^https?://') { Get-Web "$repo/manifest.json" } else { [IO.File]::ReadAllText((Join-Path $repo 'manifest.json')) }
+            $manifest = $text | ConvertFrom-Json
+            $one = $manifest.os.PSObject.Properties[$tag]
+            if (-not $one) { throw "в репозитории нет манифеста для $tag" }
+            $files = $one.Value.files
+        } catch {
+            Say "Репозиторий чистых файлов недоступен: $(Get-Reason $_). Составьте его по README репозитория и запустите make-repo.ps1 на чистой Windows."
+            return
+        }
+        $dir = "$env:SystemRoot\System32"; $tmp = "$env:windir\Temp\it-csl-files"; $null = New-Item $tmp -ItemType Directory -Force -ErrorAction SilentlyContinue
+        $names = @(if ($a.Files) { @($a.Files) } else { Get-SystemFiles })
+        $done = 0; $skip = @(); $fail = @()
+        foreach ($n in $names) {
+            Step "Проверяю $n"; $f = if ([IO.Path]::IsPathRooted($n)) { $n } else { "$dir\$n" }
+            if (-not (Test-Path -LiteralPath $f)) { Say "$n на компьютере нет: чинить нечего."; $skip += "${n}: файла нет"; continue }
+            $entry = $files.PSObject.Properties[(Split-Path $n -Leaf)]
+            if (-not $entry) { Say "$n нет в манифесте для ${tag}: из репозитория его не скачаем."; $fail += "${n}: нет в манифесте"; continue }
+            $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
+            $sig = Get-AuthenticodeSignature -LiteralPath $f
+            if ("$($sig.Status)" -eq 'Valid' -and "$($entry.Value.sha256)" -eq $hash) { Say "$n в порядке."; $skip += "${n}: в порядке"; continue }
+            Step "Скачиваю чистую копию $n"
+            $old = "$f.bad-it-csl"
+            try {
+                $clean = Join-Path $tmp (Split-Path $n -Leaf)
+                if ($repo -match '^https?://') { Save-Web "$repo/$tag/$(Split-Path $n -Leaf)" $clean 0 1 } else { Copy-Item -LiteralPath (Join-Path $repo "$tag\$(Split-Path $n -Leaf)") $clean -Force }
+                $csig = Get-AuthenticodeSignature -LiteralPath $clean
+                if ("$($csig.Status)" -ne 'Valid' -or "$($csig.SignerCertificate.Subject)" -notmatch 'Microsoft') { throw "скачанная копия не подписана Microsoft: $($csig.Status)" }
+                $null = Invoke-Program takeown.exe "/f `"$f`" /A" -Quiet
+                $null = Invoke-Program icacls.exe "/grant `"*S-1-5-32-544:F`" `"$f`"" -Quiet
+                if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+                Rename-Item -LiteralPath $f $old -ErrorAction SilentlyContinue
+                try { Copy-Item -LiteralPath $clean $f -Force; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower() -ne "$($entry.Value.sha256)") { throw 'хеш заменённого файла не совпадает с манифестом' } }
+                catch { if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath $old $f -Force } ; throw }
+                Say "Заменил $n."
+                $done++
+            } catch { Say "$n не починился: $(Get-Reason $_)"; $fail += "${n}: не починился" }
+        }
+        if ($fail) { Say "Заменено $done, не удалось: $($fail -join ', ')." } elseif ($done) { Say "Заменено $done файла. Остальные в порядке." } else { Say 'Все проверенные файлы в порядке.' }
+        Send @{ Data = @{ Tag = $tag; Repo = $repo; Replaced = $done; Skipped = $skip; Failed = $fail } }
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
     'wu-reset' = {
         $names = 'wuauserv', 'usosvc', 'bits', 'cryptsvc'; Step 'Останавливаю службы обновления'
         foreach ($n in $names) { Stop-Service $n -Force -ErrorAction SilentlyContinue }
@@ -656,6 +703,87 @@ public class Tree {
         if ($code -notin 0, 3010) { Say "Замещённые компоненты Windows остались: $(if (Test-Restart) { 'сначала перезагрузите компьютер' } else { Get-Code $code })" }
         $after = & $free; Say "Освободилось $(Format-Size ([math]::Max([double]$done.Size, $after - $before))), теперь свободно $(Format-Size $after)."
         $bin = Get-PathSize "$env:SystemDrive\`$Recycle.Bin"; if ($bin -gt 100MB) { Say "В корзинах пользователей ещё $(Format-Size $bin): их программа не трогает." }
+    }
+    'disk-check' = {
+        # Проверка дисков по принципу HD Sentinel: SMART, температура, наработка, скорость чтения, оценка здоровья.
+        # Name — номер диска, «поверхность» (поверхностная проверка секторов) или пусто — все диски.
+        $sel = if ($a.Name) { "$($a.Name)" } else { '' }
+        $scan = $sel -match 'поверхность|scan'
+        $only = if ($sel -match '^\d+$') { [int]$sel } else { -1 }
+        try { $disks = @(Get-PhysicalDisk | Where-Object { "$($_.OperationalStatus)" -notmatch 'Lost Communication' }) } catch { $disks = @() }
+        if ($only -ge 0) { $disks = @($disks | Where-Object { $_.DiskNumber -eq $only }) }
+        if (-not $disks) { Say "Диска $(if ($only -ge 0) { $only } else { 'ни одного' }) нет: проверить нечего."; return }
+        $drives = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue)
+        $smart = @{}; $pred = @{}
+        foreach ($s in Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictData -ErrorAction SilentlyContinue) {
+            $d = $drives | Where-Object { $s.InstanceName.StartsWith($_.PNPDeviceID, 'OrdinalIgnoreCase') } | Select-Object -First 1
+            if ($d) { $smart[[int]$d.Index] = $s }
+        }
+        foreach ($s in Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue) {
+            $d = $drives | Where-Object { $s.InstanceName.StartsWith($_.PNPDeviceID, 'OrdinalIgnoreCase') } | Select-Object -First 1
+            if ($d) { $pred[[int]$d.Index] = [bool]$s.PredictFailure }
+        }
+        $names = @{ 9 = 'наработка, ч'; 5 = 'переназначено секторов'; 187 = 'неисправимые ошибки'; 194 = 'температура'; 197 = 'секторы на замене'; 198 = 'секторы не читаются'; 179 = 'запас секторов' }
+        $rows = New-Object Collections.Generic.List[object]
+        foreach ($p in $disks) {
+            $idx = if ("$($p.DiskNumber)" -match '^\d+$') { [int]$p.DiskNumber } else { $null }   # на виртуальных машинах DiskNumber бывает пуст
+            if ($null -eq $idx) {   # нумерацию берём из Win32_DiskDrive по PNP-ному или серийному номеру
+                $d = $drives | Where-Object { $_.PNPDeviceID -and $_.PNPDeviceID -eq "$($p.DeviceId)" } | Select-Object -First 1
+                if (-not $d) { $d = $drives | Where-Object { $_.SerialNumber -and $_.SerialNumber -eq "$($p.SerialNumber)" } | Select-Object -First 1 }
+                if ($d) { $idx = [int]$d.Index }
+            }
+            $name = "диск $(if ($idx -ge 0) { $idx } else { "$($p.DeviceId)" })"; $model = "$($p.FriendlyName)"; $kind = "$($p.MediaType)"; $size = Format-Size $p.Size
+            $notes = @(); $level = 'ok'
+            $s = if ($null -ne $idx) { $smart[$idx] } else { $null }; $at = @{}
+            if ($s) {
+                $at = Read-Smart $s.VendorSpecific
+                $parts = @(foreach ($k in 9, 5, 187, 194, 197, 198, 179) { if ($at[$k]) { "$($names[$k]): $($at[$k])" } })
+                Say "$name ($model, $kind, $size): $(if ($parts.Count) { $parts -join ', ' } else { 'SMART не пришёл' })"
+                if ($pred[$idx]) { $level = 'crit'; $notes += 'диск предсказывает отказ' }
+                foreach ($k in 187, 198) { if ($at[$k]) { $level = 'crit'; $notes += "$($names[$k]): $($at[$k])" } }
+                if ($at[197]) { $level = $(if ($level -eq 'ok') { 'warn' } else { $level }); $notes += "секторов на замене: $($at[197])" }
+                if ($at[5]) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "переназначено секторов: $($at[5])" }
+                if ($at[194] -and $at[194] -ge 60) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "температура $($at[194])" }
+                if ($at[9] -gt 43800) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "наработка $($at[9]) ч" }
+            } else { Say "$name ($model, $kind, $size): SMART не пришёл" }
+            $c = $p | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+            if ($c -and $null -ne $c.Wear) {
+                if ($c.Wear -ge 95) { $level = 'crit'; $notes += "ресурс SSD на $($c.Wear)%" }
+                elseif ($c.Wear -ge 80) { $level = $(if ($level -in 'ok', 'warn') { 'warn' } else { $level }); $notes += "ресурс SSD на $($c.Wear)%" }
+                if ($c.ReadErrorsUncorrected) { $level = 'crit'; $notes += "неисправимые ошибки чтения: $($c.ReadErrorsUncorrected)" }
+            }
+            Step "Проверяю скорость чтения $name"
+            $speed = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
+            try {
+                $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$idx"); $buf = New-Object byte[] 256MB; $read = 0
+                try { while ($read -lt $buf.Length) { $n = $h.Read($buf, $read, $buf.Length - $read); if ($n -le 0) { break }; $read += $n } } finally { $h.Close() }
+                $sw.Stop(); $speed = [math]::Round($read / 1MB / [math]::Max(0.001, $sw.Elapsed.TotalSeconds))
+                Say "${name}: читается $speed МБ/с"
+            } catch { Say "${name}: скорость не получить: $(Get-Reason $_)" }
+            if ($scan) {
+                if ($kind -ne 'HDD') { Say "${name}: поверхностная проверка для SSD не нужна." }
+                else {
+                    Step "Проверяю поверхность $name, это долго"; $errs = 0; $got = 0L; $last = 0L
+                    try {
+                        $h = [IO.File]::OpenRead("\\\\.\\PhysicalDrive$idx"); $buf = New-Object byte[] 64MB
+                        try {
+                            while ($true) {
+                                try { $n = $h.Read($buf, 0, $buf.Length) } catch { $errs++; try { $h.Position = $h.Position + 1 } catch { break }; continue }
+                                if ($n -le 0) { break }; $got += $n
+                                if ($got -ge $last + 1GB) { $last = $got; Send @{ Part = [math]::Min(0.99, $got / [math]::Max(1, $p.Size)) } }
+                            }
+                        } finally { $h.Close() }
+                        Say "${name}: проверено $([math]::Round($got / 1GB, 1)) ГБ, ошибок чтения: $errs"
+                    } catch { Say "${name}: поверхностная проверка не получить: $(Get-Reason $_)" }
+                }
+            }
+            $rows.Add([pscustomobject]@{ Disk = $(if ($idx -ge 0) { $idx } else { "$($p.DeviceId)" }); Name = $model; Kind = $kind; Size = $size; Level = $level; Notes = @($notes); Speed = $speed })
+        }
+        foreach ($r in $rows) {
+            $word = switch ($r.Level) { 'crit' { 'Сбой' } 'warn' { 'Следить' } default { 'Хорошо' } }
+            Say "$($r.Disk): $($r.Name), $($r.Kind) — $word$(if ($r.Notes.Count) { ": $($r.Notes -join '; ')" })"
+        }
+        Send @{ Data = @{ Disks = @($rows.ToArray()) } }
     }
     'info-apps' = {
         Step 'Читаю список программ'; $u = 'Microsoft\Windows\CurrentVersion\Uninstall\*'

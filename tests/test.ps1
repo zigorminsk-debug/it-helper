@@ -144,7 +144,9 @@ Write-Typed 'Microsoft-Windows-Ntfs' 98 @{ 0 = 'Q:' } 4   # «том испра�
 Write-Classic 'System' 'disk' 157 '\Device\Harddisk77\DR77', '77'   # образ, который отпустила программа копирования
 Write-Classic 'Veeam Backup' 'Veeam MP' 190 @("Backup job 'Ночная копия' finished with Failed.")
 
-$expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; 'eol-office' = 'Office 2010 из дистрибутива'; backup = 'задание Veeam' }
+$task = "$env:SystemRoot\System32\taskmgr.exe"   # диспетчер задач не лежит в памяти: файл можно безопасно портить
+if (Test-Path $task) { $null = takeown.exe /f $task /A; $null = icacls.exe $task /grant "*S-1-5-32-544:F"; [IO.File]::WriteAllBytes($task, [byte[]]::new(400)); "        портил $task" }
+$expect = [ordered]@{ 'svc-down' = 'служба не запускается'; hosts = 'запись в hosts'; printer = 'принтер выключен'; space = 'диск заполнен'; bsod = 'синий экран'; power = 'выключение без завершения'; update = 'обновление не встало'; profile = 'временный профиль'; 'eol-office' = 'Office 2010 из дистрибутива'; backup = 'задание Veeam'; files = 'Файлы системы повреждены' }
 if (-not (Get-Printer -Name 'Бухгалтерия' -ErrorAction SilentlyContinue)) { $expect.Remove('printer'); '        принтер: нет подходящего драйвера' }
 $raw = "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $diag -Json -Seconds 2 -Days 1)"; $code = $LASTEXITCODE
 $one = $raw | ConvertFrom-Json
