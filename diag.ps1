@@ -1085,9 +1085,9 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
             $top = $byCpu[0]
             Found @{ key = 'cpu'; level = 'warn'; title = 'Процессор загружен почти полностью'; url = $MSPerf
                 seen = "За $Seconds с загрузка в среднем $([math]::Round($l.Cpu))%", "Больше всех: $(($byCpu | ForEach-Object { "$($_.Name) $(Format-Number $_.Cpu)%" }) -join ', ')",
-                    $(if ($top.Name -eq 'svchost') { "Службы внутри svchost: $((($services | Where-Object ProcessId -eq $top.Id).Name) -join ', ')" })
+                    "$(if ($top.Name -eq 'svchost') { "Службы внутри svchost: $((($services | Where-Object ProcessId -eq $top.Id).Name) -join ', ')" })"
                 why = 'Остальным программам не хватает времени процессора, всё работает рывками.'
-                fix = $(if ($ProcessHints[$top.Name]) { "$($top.Name): $($ProcessHints[$top.Name])." }),
+                fix = "$(if ($ProcessHints[$top.Name]) { "$($top.Name): $($ProcessHints[$top.Name])." })",
                     'Проверьте, держится ли нагрузка минутами: `resmon`, вкладка «ЦП».', 'Перезапустите или обновите эту программу. Незнакомый процесс проверьте антивирусом.' }
         }
         if ($free -lt [math]::Min($total * 0.1, 4GB) -or $commit -ge 85) {
@@ -1581,7 +1581,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($n.Bare) {
             Found @{ key = 'cve-guard'; level = $(if ($n.Guard) { 'info' } else { 'crit' }); title = 'Exchange Server: заплатки ещё нет, есть только временная защита'; url = "https://msrc.microsoft.com/update-guide/vulnerability/$($n.Bare[0])"
                 seen = ($n.Bare -join ', '), $(if ($n.Guard) { 'Служба временной защиты работает' } else { 'Служба временной защиты MSExchangeMitigation не работает' }); why = 'Этими уязвимостями уже пользуются, а обновления Microsoft ещё не выпустила.'
-                fix = $(if (-not $n.Guard) { 'Запустите службу: `Set-Service MSExchangeMitigation -StartupType Automatic; Start-Service MSExchangeMitigation`. Серверу нужен доступ к `officeclient.microsoft.com`.' }), 'Проверьте, что защита применилась: `Get-ExchangeServer | Format-List Name, MitigationsApplied`.', 'Сервер без интернета: выполните на нём скрипт EOMT с сайта Microsoft.' }
+                fix = "$(if (-not $n.Guard) { 'Запустите службу: `Set-Service MSExchangeMitigation -StartupType Automatic; Start-Service MSExchangeMitigation`. Серверу нужен доступ к `officeclient.microsoft.com`.' })", 'Проверьте, что защита применилась: `Get-ExchangeServer | Format-List Name, MitigationsApplied`.', 'Сервер без интернета: выполните на нём скрипт EOMT с сайта Microsoft.' }
         }
     }
 
@@ -1595,7 +1595,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($x.Defender.Open) {
             Found @{ key = 'cve-defender'; level = 'warn'; title = 'Защитник Windows: не закрыта уязвимость, которой уже пользуются'; url = "https://msrc.microsoft.com/update-guide/vulnerability/$(@($x.Defender.Cve)[-1])"
                 seen = "Стоит $($x.Defender.Have), безопасно с $($x.Defender.Need)", ($x.Defender.Cve -join ', '); why = 'Антивирус работает с правами системы: через его ошибку программа без прав становится администратором.'
-                fix = $(if ($x.Defender.Engine) { 'Обновите ядро и базы: `Update-MpSignature`.' }), $(if ($x.Defender.Platform) { 'Обновите саму программу: Параметры → Центр обновления Windows, «Обновление платформы защиты от вредоносных программ» (KB4052623).' }),
+                fix = "$(if ($x.Defender.Engine) { 'Обновите ядро и базы: `Update-MpSignature`.' })", "$(if ($x.Defender.Platform) { 'Обновите саму программу: Параметры → Центр обновления Windows, «Обновление платформы защиты от вредоносных программ» (KB4052623).' })",
                     'Не обновляется: проверьте WSUS (нужны «Определения» для Microsoft Defender Antivirus) и доступ в интернет.' }
         }
         if ($bad) {
