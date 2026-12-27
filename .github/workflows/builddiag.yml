@@ -13,13 +13,16 @@ jobs:
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           . ./diag.ps1 2>&1 | Out-File -FilePath parse-out.txt -Encoding utf8
-          if (Test-Path parse-out.txt) { "captured" } else { "no output" | Out-File parse-out.txt -Encoding utf8 }
+          if (-not (Test-Path parse-out.txt)) { "no output" | Out-File parse-out.txt -Encoding utf8 }
+        continue-on-error: true
       - name: Ответ
         shell: bash
         if: always()
         run: |
           git config user.email "diag@example.com"; git config user.name "diag"
-          git checkout -b builddiag-result 2>/dev/null || git checkout builddiag-result
+          BR="builddiag-result-$(date +%s)"
+          git checkout -b "$BR"
           cat parse-out.txt
           cp parse-out.txt diag-diag.txt
-          git add diag-diag.txt && git commit -m "builddiag" --allow-empty && git push origin HEAD:refs/heads/builddiag-result
+          git add diag-diag.txt && git commit -m "builddiag $BR" --allow-empty
+          git push origin "HEAD:refs/heads/$BR"
