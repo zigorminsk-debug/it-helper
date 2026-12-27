@@ -1710,7 +1710,7 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         } else {
             $st = if ($svc) { $svc.State } else { 'нет данных' }
             Found @{ key = 'wdac'; level = 'info'; title = 'App Control активен'; url = 'https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-defender-application-control/app-control-for-business/app-control-for-business-design-guide'
-                seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $st",
+                seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $st";
                 why = 'Программы запускаются только по подписанной политике: это сильная защита от неизвестов и вирусов.' }
         }
     }
