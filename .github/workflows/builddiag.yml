@@ -12,7 +12,7 @@ jobs:
         env: { DIAG_TEST: '1' }
         run: |
           # Парсим в отдельном процессе: parse-ошибка не останавливает captura
-          out=$(powershell -NoProfile -Command ". ./diag.ps1" 2>&1)
+          out=$(powershell -NoProfile -Command ". ./diag.ps1" 2>&1 || true)
           rc=$?
           { echo "exit=$rc"; echo "$out"; } > parse-out.txt
           echo "captured, rc=$rc"; head -20 parse-out.txt
