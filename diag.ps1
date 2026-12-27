@@ -1708,8 +1708,9 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $($svc.State)"; why = 'Служба AppIDSvc проверяет каждый запуск по политике. Без неё блокировки не выполняются.'
                 fix = 'Запустите службу: `Set-Service AppIDSvc -StartupType Automatic; Start-Service AppIDSvc`. Не запускается: проверьте журнал «Система».' }
         } else {
+            $st = if ($svc) { $svc.State } else { 'нет данных' }
             Found @{ key = 'wdac'; level = 'info'; title = 'App Control активен'; url = 'https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-defender-application-control/app-control-for-business/app-control-for-business-design-guide'
-                seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $(if ($svc) { $svc.State } else { 'нет данных' })",
+                seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $st",
                 why = 'Программы запускаются только по подписанной политике: это сильная защита от неизвестов и вирусов.' }
         }
     }
