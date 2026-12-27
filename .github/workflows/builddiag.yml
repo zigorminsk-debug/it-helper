@@ -1,6 +1,6 @@
 # Временная диагностика: только синтаксис diag.ps1 без сети. Снята после использования.
 name: builddiag
-on: { push: { branches: ['arena/**'] } }
+on: { workflow_dispatch: {} }
 permissions: { contents: write }
 jobs:
   parse:
@@ -9,21 +9,21 @@ jobs:
       - uses: actions/checkout@v7
       - name: Parse diag.ps1
         shell: pwsh
+        id: parse
         env: { DIAG_TEST: '1' }
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          try {
-            . ./diag.ps1
-            "PARSE_OK"
-          } catch {
-            "PARSE_FAIL: $($_.Exception.Message)"
-            "LINE: $($_.InvocationInfo.Line)"
-            exit 1
+          $out = & {
+            try { . ./diag.ps1; "PARSE_OK" }
+            catch { "PARSE_FAIL: $($_.Exception.Message)"; "LINE: $($_.InvocationInfo.Line)" }
           }
+          $out | Out-File -FilePath parse-out.txt -Encoding utf8
       - name: Ответ
         shell: bash
+        if: always()
         run: |
           git config user.email "diag@example.com"; git config user.name "diag"
           git checkout -b builddiag-result 2>/dev/null || git checkout builddiag-result
-          echo "diagnostic done" >> diag-diag.txt
+          cat parse-out.txt
+          cp parse-out.txt diag-diag.txt
           git add diag-diag.txt && git commit -m "builddiag" --allow-empty && git push origin HEAD:refs/heads/builddiag-result
