@@ -9,15 +9,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Parse diag.ps1
         shell: pwsh
-        id: parse
         env: { DIAG_TEST: '1' }
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          $out = & {
-            try { . ./diag.ps1; "PARSE_OK" }
-            catch { "PARSE_FAIL: $($_.Exception.Message)"; "LINE: $($_.InvocationInfo.Line)" }
-          }
-          $out | Out-File -FilePath parse-out.txt -Encoding utf8
+          . ./diag.ps1 2>&1 | Out-File -FilePath parse-out.txt -Encoding utf8
+          if (Test-Path parse-out.txt) { "captured" } else { "no output" | Out-File parse-out.txt -Encoding utf8 }
       - name: Ответ
         shell: bash
         if: always()
