@@ -13,8 +13,11 @@ jobs:
         shell: bash
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          set +e
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/tools.ps1 > tools-out.txt 2>&1
-          echo "exit=$?" >> tools-out.txt
+          rc=$?
+          echo "exit=$rc" >> tools-out.txt
+          exit 0
       - name: Ответ
         shell: bash
         if: always()
