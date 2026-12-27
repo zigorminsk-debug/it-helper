@@ -1,0 +1,30 @@
+# Временная диагностика: запуск tests/tools.ps1 на windows-11-arm, лог в ветку. Снята после использования.
+name: builddiag-arm
+on: { push: { branches: ['arena/**'] } }
+permissions: { contents: write }
+jobs:
+  tools:
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Тесты инструментов
+        shell: pwsh
+        env: { CI: 'true', SHOW: '1' }
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File tests\tools.ps1 2>&1
+          $rc = $LASTEXITCODE
+          { echo "exit=$rc"; $out } | Out-File -FilePath tools-out.txt -Encoding utf8
+          echo "done rc=$rc"
+          exit 0
+      - name: Ответ
+        shell: bash
+        if: always()
+        run: |
+          git config user.email "diag@example.com"; git config user.name "diag"
+          BR="builddiag-arm-$(date +%s)"
+          git checkout -b "$BR"
+          cp tools-out.txt diag-diag.txt
+          git add diag-diag.txt && git commit -m "builddiag-arm $BR" --allow-empty
+          git push origin "HEAD:refs/heads/$BR"
