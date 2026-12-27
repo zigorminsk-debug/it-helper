@@ -6,18 +6,15 @@ jobs:
   tools:
     runs-on: windows-11-arm
     timeout-minutes: 40
+    env: { CI: 'true', SHOW: '1' }
     steps:
       - uses: actions/checkout@v7
       - name: Тесты инструментов
-        shell: pwsh
-        env: { CI: 'true', SHOW: '1' }
+        shell: bash
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File tests\tools.ps1 2>&1
-          $rc = $LASTEXITCODE
-          { echo "exit=$rc"; $out } | Out-File -FilePath tools-out.txt -Encoding utf8
-          echo "done rc=$rc"
-          exit 0
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/tools.ps1 > tools-out.txt 2>&1
+          echo "exit=$?" >> tools-out.txt
       - name: Ответ
         shell: bash
         if: always()
