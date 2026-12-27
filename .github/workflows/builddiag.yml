@@ -1,0 +1,29 @@
+# Временная диагностика: только синтаксис diag.ps1 без сети. Снята после использования.
+name: builddiag
+on: { push: { branches: ['arena/**'] } }
+permissions: { contents: write }
+jobs:
+  parse:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - name: Parse diag.ps1
+        shell: pwsh
+        env: { DIAG_TEST: '1' }
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          try {
+            . ./diag.ps1
+            "PARSE_OK"
+          } catch {
+            "PARSE_FAIL: $($_.Exception.Message)"
+            "LINE: $($_.InvocationInfo.Line)"
+            exit 1
+          }
+      - name: Ответ
+        shell: bash
+        run: |
+          git config user.email "diag@example.com"; git config user.name "diag"
+          git checkout -b builddiag-result 2>/dev/null || git checkout builddiag-result
+          echo "diagnostic done" >> diag-diag.txt
+          git add diag-diag.txt && git commit -m "builddiag" --allow-empty && git push origin HEAD:refs/heads/builddiag-result
