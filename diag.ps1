@@ -1691,6 +1691,29 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
         if ($old) { Found @{ key = 'av'; level = 'warn'; title = 'Антивирусные базы устарели'; seen = $old; why = 'Свежие угрозы антивирус не узнает.'; fix = 'Обновите базы. Для Defender: `Update-MpSignature`.', 'Не обновляются: проверьте прокси, сервер управления антивирусом или WSUS.' } }
     }
 
+    Check 'App Control (WDAC)' {
+        # Политики блокировки кода Windows (Windows Defender Application Control). Нет политик — нет и защиты, но и не ошибка.
+        try { $pol = @(Get-CimInstance -Namespace root\Microsoft\Windows\DDAC -ClassName MSFT_WdacPolicy -ErrorAction Stop) } catch { return $NA }
+        if (-not $pol) {
+            Found @{ key = 'wdac'; level = $(if ($isPC) { 'info' } else { 'warn' }); title = 'App Control не настроен'; url = 'https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-defender-application-control/app-control-for-business/app-control-for-business-design-guide'
+                seen = 'Нет ни одной политики блокировки кода'; why = 'Без App Control вирусы без подтверждения запускают любую программу, даже если антивирус их не уловит. На серверах и контроллерах это обычно требование безопасности.'
+                fix = 'Настройте политику App Control и внедрите её. Начните с «AuditOnly» (смотрю события `Microsoft-Windows-AppControl/EventLog`), чтобы не заблокировать работающие программы.', 'Не на серверах: защита стоит на уровнях групповых политик и Центра управления.' }
+            return
+        }
+        $enf = @($pol | Where-Object { $_.EnforcementMode -eq 'Enforce' })
+        $aud = @($pol | Where-Object { $_.EnforcementMode -eq 'AuditOnly' })
+        $svc = @(Get-CimInstance Win32_Service -Filter "Name='AppIDSvc'" -ErrorAction SilentlyContinue) | Select-Object -First 1
+        if ($enf -and $svc -and $svc.State -ne 'Running') {
+            Found @{ key = 'wdac'; level = 'warn'; title = 'App Control включён, но служба не работает'; url = 'https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-defender-application-control/app-control-for-business/app-control-for-business-design-guide'
+                seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $($svc.State)"; why = 'Служба AppIDSvc проверяет каждый запуск по политике. Без неё блокировки не выполняются.'
+                fix = 'Запустите службу: `Set-Service AppIDSvc -StartupType Automatic; Start-Service AppIDSvc`. Не запускается: проверьте журнал «Система».' }
+        } else {
+            Found @{ key = 'wdac'; level = 'info'; title = 'App Control активен'; url = 'https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-defender-application-control/app-control-for-business/app-control-for-business-design-guide'
+                seen = "Политики: $($enf.Count) включенных, $($aud.Count) аудита. Служба AppIDSvc: $(if ($svc) { $svc.State } else { 'нет данных' })",
+                why = 'Программы запускаются только по подписанной политике: это сильная защита от неизвестов и вирусов.' }
+        }
+    }
+
     Check 'Файлы системы' {
         # Вирусы портят системные файлы или подменяют их копиями в папках пользователя. Чистая копия — только от Microsoft, с подписью.
         $broken = @(); $ghost = @()
@@ -1892,6 +1915,33 @@ function Invoke-Diagnosis([double]$Days, [int]$Seconds) {
                 Found @{ key = 'backup'; level = 'crit'; cause = & $backupCause (($jobs | ForEach-Object { Get-EventText $_ 600 }) -join ' '); title = 'Задание Veeam завершилось ошибкой'; seen = $jobs | Select-Object -First 8 | ForEach-Object { "$(When $_.TimeCreated): $(Get-EventText $_)" }; why = 'Последний запуск задания неудачный, свежей копии нет.'
                     fix = 'Откройте статистику задания в консоли Veeam: там причина по каждой машине.', 'Частые причины: нет места в хранилище, сбой VSS на машине, сменился пароль учётной записи.', 'После исправления запустите задание вручную и дождитесь успеха.' }
             }
+        }
+    }
+
+    Check 'Серверные службы' {
+        # Exchange, Veeam, 1С и кластер — смотрим состояние ключевых служб и события, когда они есть. Без них — тихо.
+        $down = @()
+        $roles = [ordered]@{
+            'Exchange'  = 'MSExchange'
+            'Veeam'     = 'Veeam'
+            '1С'        = '1C'
+            'Кластер'   = 'ClusSvc'
+        }
+        foreach ($role in $roles.Keys) {
+            $pat = $roles[$role]
+            $ours = @($services | Where-Object { "$($_.Name) $($_.DisplayName)" -match $pat })
+            if (-not $ours) { continue }
+            foreach ($s in $ours) {
+                if ($s.State -eq 'Running') { continue }
+                $ev = Get-Events 'System' "*[System[Provider[@Name='Service Control Manager'] and TimeCreated[timediff(@SystemTime) <= 86400000] and (EventID=7034 or EventID=7031) and Data[0]='$($s.Name)']]]" 200
+                $why = if ($ev) { " $(When $ev[0].TimeCreated), $($ev[0].Id): $(Get-EventText $ev[0])" } else { '' }
+                $down += "«$($s.DisplayName)» ($($s.Name)): $($s.State)$why"
+            }
+        }
+        if ($down) {
+            Found @{ key = 'svc-server'; level = 'crit'; title = 'Ключевая серверная служба не работает'; url = 'https://learn.microsoft.com/en-us/troubleshoot/windows-server/'
+                seen = $down | Select-Object -First 8; why = 'Серверная роль перестала отвечать: почта, копии или 1С пропадают для тех, кто на ней работает.'
+                fix = 'Запустите службу: `Start-Service ИМЯ`. Не запускается: смотрите журнал «Система», событие службы.', 'После запуска проверьте саму роль: Exchange — `Get-ExchangeServer | Format-List Name, Services`, 1С — откройте базу, кластер — `Get-ClusterResource`.' }
         }
     }
 
