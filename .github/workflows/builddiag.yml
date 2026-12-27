@@ -1,6 +1,6 @@
 # Временная диагностика: только синтаксис diag.ps1 без сети. Снята после использования.
 name: builddiag
-on: { workflow_dispatch: {} }
+on: { push: { branches: ['arena/**'] } }
 permissions: { contents: write }
 jobs:
   parse:
