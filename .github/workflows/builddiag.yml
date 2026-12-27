@@ -12,7 +12,6 @@ jobs:
       - name: Тесты инструментов
         shell: bash
         run: |
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
           set +e
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/tools.ps1 > tools-out.txt 2>&1
           rc=$?
