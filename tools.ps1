@@ -608,7 +608,12 @@ $Tools += @{
             if (-not $one) { throw "в репозитории нет манифеста для $tag" }
             $files = $one.Value.files
         } catch {
-            Say "Репозиторий чистых файлов недоступен: $(Get-Reason $_). Составьте его по README репозитория и запустите make-repo.ps1 на чистой Windows."
+            Say "Репозиторий чистых файлов недоступен: $(Get-Reason $_). Скачивать чистые копии из него не получится."
+            Step 'Падаю на стандартный ремонт Windows: DISM и SFC берут чистые файлы из хранилища компонентов, им репозиторий не нужен'
+            $code = Invoke-Program dism.exe '/online /cleanup-image /restorehealth'
+            Step 'Проверяю системные файлы'; $null = Invoke-Program sfc.exe '/scannow' ([Text.Encoding]::Unicode)
+            Say $(if ($code) { "DISM закончил с ошибкой 0x{0:x8}. Подробности: C:\Windows\Logs\DISM\dism.log. Чтобы починить конкретные файлы вручную, составьте репозиторий чистых файлов по README и запустите make-repo.ps1 на чистой Windows." -f $code } else { 'Готово. Файлы системы восстановлены стандартным способом. Подробности: C:\Windows\Logs\CBS\CBS.log. Репозиторий чистых файлов для точечной замены файла всё равно нужен: составьте его по README и запустите make-repo.ps1 на чистой Windows.' })
+            Send @{ Data = @{ Tag = $tag; Repo = $repo; Replaced = 0; Skipped = @(); Failed = @("repo: $(Get-Reason $_)") } }
             return
         }
         $dir = "$env:SystemRoot\System32"; $tmp = "$env:windir\Temp\it-csl-files"; $null = New-Item $tmp -ItemType Directory -Force -ErrorAction SilentlyContinue
